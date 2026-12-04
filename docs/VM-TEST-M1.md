@@ -13,6 +13,29 @@ Each part ends with a **Report** line. Copy those results into the report templa
 
 ## Part 0: One-time VM setup
 
+### Fast path (recommended): automated with two scripts
+Do the manual steps below only if this fails, or if you use VMware or VirtualBox.
+
+1. **Download a Windows 11 ISO** (see 0.2). Choose **English (United States)**, or pass the matching `-Locale` (for example `en-GB` for English International).
+2. Open **PowerShell as Administrator** at the repo root and run:
+   ```powershell
+   .\tools\new-test-vm.ps1 -IsoPath "$env:USERPROFILE\Downloads\<your>.iso"
+   ```
+   - **If Hyper-V isn't on yet:** the script turns it on and asks you to **reboot**. Reboot, then run the same command again.
+   - **Then it works on its own:**
+     - creates the VM (Gen 2, TPM, Secure Boot off, 4 GB, 2 CPUs, 64 GB);
+     - installs Windows 11 Pro with a local `tester` account;
+     - turns on test signing and installs Audacity and DebugView;
+     - powers the VM off and takes the `clean-testmode` checkpoint.
+   - **Time and login:** it takes 30–60 minutes and you don't need to touch the VM. The login is saved to `out\vm\VCable-Test-login.txt`.
+3. **Copy the test bundle into the VM.** Run this; it builds the driver and copies the files to `C:\vcable`:
+   ```powershell
+   .\tools\copy-bundle-to-vm.ps1
+   ```
+4. **Connect.** In Hyper-V Manager, right-click **VCable-Test → Connect**. In the dialog, open Show Options → Local Resources → Remote audio → **Play on this computer**, then Connect. Log in with the saved password. The desktop corner shows **"Test Mode"**.
+5. Continue with **Part 2**. You can skip Part 1, because step 3 already did it.
+
+### Manual path
 These steps use **Hyper-V**, which is built into Windows 11 Pro. VMware and VirtualBox notes are at the end of this part. Plan on about an hour, most of it spent waiting for Windows to install.
 
 ### 0.1 Turn on Hyper-V (host, once)
