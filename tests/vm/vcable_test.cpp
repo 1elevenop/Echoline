@@ -23,6 +23,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <endpointvolume.h>
+#include <audiopolicy.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmsystem.h>
 #include <stdio.h>
@@ -32,6 +33,7 @@
 #include <vector>
 #include <unordered_map>
 #include <algorithm>
+#include <math.h>
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "winmm.lib")
@@ -205,6 +207,127 @@ struct Capture
     }
 };
 
+// ---------------------------------------------------------------- diagnostics
+static void PrintFormat(const wchar_t* label, const WAVEFORMATEX* w)
+{
+    if (!w) { wprintf(L"  %-28s: unknown\n", label); return; }
+    const wchar_t* kind = L"PCM";
+    if (w->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) kind = L"float";
+    if (w->wFormatTag == WAVE_FORMAT_EXTENSIBLE && w->cbSize >= 22)
+    {
+        const WAVEFORMATEXTENSIBLE* x = (const WAVEFORMATEXTENSIBLE*)w;
+        if (x->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT) kind = L"float";
+    }
+    wprintf(L"  %-28s: %lu Hz, %u-bit %s, %u ch\n", label, w->nSamplesPerSec, w->wBitsPerSample, kind, w->nChannels);
+}
+
+static void PrintDeviceFormats(IMMDevice* dev, const wchar_t* side)
+{
+    std::wstring l1 = std::wstring(side) + L" device format";
+    std::wstring l2 = std::wstring(side) + L" engine mix format";
+    IPropertyStore* ps = nullptr;
+    if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &ps)))
+    {
+        PROPVARIANT v; PropVariantInit(&v);
+        if (SUCCEEDED(ps->GetValue(PKEY_AudioEngine_DeviceFormat, &v)) && v.vt == VT_BLOB)
+            PrintFormat(l1.c_str(), (const WAVEFORMATEX*)v.blob.pBlobData);
+        else PrintFormat(l1.c_str(), nullptr);
+        PropVariantClear(&v);
+        ps->Release();
+    }
+    IAudioClient* ac = nullptr;
+    if (SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&ac)))
+    {
+        WAVEFORMATEX* mix = nullptr;
+        if (SUCCEEDED(ac->GetMixFormat(&mix))) { PrintFormat(l2.c_str(), mix); CoTaskMemFree(mix); }
+        ac->Release();
+    }
+}
+
+// Lists other programs that currently have an ACTIVE audio stream on this endpoint.
+// For a clean loopback test there must be none on the playback side.
+static unsigned ListActiveSessions(IMMDevice* dev, const wchar_t* side)
+{
+    unsigned active = 0;
+    IAudioSessionManager2* mgr = nullptr;
+    IAudioSessionEnumerator* en = nullptr;
+    if (FAILED(dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr))) return 0;
+    if (SUCCEEDED(mgr->GetSessionEnumerator(&en)))
+    {
+        int n = 0; en->GetCount(&n);
+        for (int i = 0; i < n; i++)
+        {
+            IAudioSessionControl* sc = nullptr; IAudioSessionControl2* sc2 = nullptr;
+            if (FAILED(en->GetSession(i, &sc))) continue;
+            AudioSessionState st = AudioSessionStateInactive;
+            sc->GetState(&st);
+            if (st == AudioSessionStateActive && SUCCEEDED(sc->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&sc2)))
+            {
+                DWORD pid = 0; sc2->GetProcessId(&pid);
+                wchar_t path[MAX_PATH] = L"(unknown)"; DWORD len = MAX_PATH;
+                HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+                if (h) { QueryFullProcessImageNameW(h, 0, path, &len); CloseHandle(h); }
+                const wchar_t* exe = wcsrchr(path, L'\\');
+                wprintf(L"  %s is in use by: %s (PID %lu)\n", side, exe ? exe + 1 : path, pid);
+                active++;
+                sc2->Release();
+            }
+            sc->Release();
+        }
+        en->Release();
+    }
+    mgr->Release();
+    return active;
+}
+
+// The recording is not a bit-exact copy. Say how it differs: first frames, and the best
+// normalized correlation of the left channel against the signal (same audio but altered
+// volume/format gives r close to 1; resampled or unrelated audio gives r near 0).
+static void Diagnose(const std::vector<uint32_t>& c, size_t i0)
+{
+    // Skip a low-level noise floor: start where real signal energy appears (|sample| > 256).
+    size_t loud = i0;
+    while (loud < c.size() && abs((int16_t)(c[loud] & 0xFFFF)) <= 256 && abs((int16_t)(c[loud] >> 16)) <= 256) loud++;
+    if (loud < c.size() && loud > i0)
+    {
+        unsigned maxNoise = 0;
+        for (size_t n = i0; n < loud; n++)
+        {
+            unsigned a = (unsigned)abs((int16_t)(c[n] & 0xFFFF)), b = (unsigned)abs((int16_t)(c[n] >> 16));
+            maxNoise = std::max(maxNoise, std::max(a, b));
+        }
+        wprintf(L"\nDiagnosis:\n  %zu low-level frames (max |sample| %u) before the signal: a noise floor is present.\n", loud - i0, maxNoise);
+        i0 = loud;
+    }
+    else wprintf(L"\nDiagnosis:\n");
+    wprintf(L"  first received frames (L,R)  vs  expected start of signal:\n");
+    for (int k = 0; k < 4 && i0 + k < c.size(); k++)
+    {
+        uint32_t got = c[i0 + k], exp = SeqFrame((uint64_t)k);
+        wprintf(L"    (%6d,%6d)   vs   (%6d,%6d)\n", (int16_t)(got & 0xFFFF), (int16_t)(got >> 16), (int16_t)(exp & 0xFFFF), (int16_t)(exp >> 16));
+    }
+    const size_t M = 4800;
+    if (i0 + M >= c.size()) return;
+    double bestR = 0, bestGain = 0; int bestK = -1;
+    for (int k = 0; k < 4800; k++)
+    {
+        double sxy = 0, sxx = 0, syy = 0;
+        for (size_t n = 0; n < M; n++)
+        {
+            double x = (int16_t)(c[i0 + n] & 0xFFFF);
+            double y = (int16_t)(SeqFrame((uint64_t)k + n) & 0xFFFF);
+            sxy += x * y; sxx += x * x; syy += y * y;
+        }
+        double r = (sxx > 0 && syy > 0) ? sxy / sqrt(sxx * syy) : 0;
+        if (fabs(r) > fabs(bestR)) { bestR = r; bestK = k; bestGain = sxy / syy; }
+    }
+    wprintf(L"  best match: signal frame %d, correlation r = %.3f, gain = %.3f (%.1f dB)\n",
+            bestK, bestR, bestGain, bestGain > 0 ? 20 * log10(bestGain) : -999.0);
+    if (fabs(bestR) > 0.98)      wprintf(L"  -> same audio, but its level/format was changed on the way (volume, effects, bit depth).\n");
+    else if (fabs(bestR) > 0.3)  wprintf(L"  -> partly the same audio: likely resampled (rate mismatch) or processed by effects.\n");
+    else                         wprintf(L"  -> not recognisably the played signal: resampled, mixed with other audio, or wrong endpoint pair.\n");
+}
+
 // ---------------------------------------------------------------- main test
 static int Run(int seconds, const std::wstring& renderMatch, const std::wstring& captureMatch, bool listOnly)
 {
@@ -225,6 +348,12 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         return 2;
     }
     wprintf(L"Playback  (Input):  %s\nRecording (Output): %s\n", rEp.name.c_str(), cEp.name.c_str());
+    wprintf(L"Formats (bit-exact needs 48000 Hz on both sides; 16-bit or float mix is fine):\n");
+    PrintDeviceFormats(rEp.dev, L"Playback");
+    PrintDeviceFormats(cEp.dev, L"Recording");
+    unsigned others = ListActiveSessions(rEp.dev, L"Playback side") + ListActiveSessions(cEp.dev, L"Recording side");
+    if (others == 0) wprintf(L"  No other programs are using the cable.\n");
+    else wprintf(L"  warning: other programs are using the cable; their audio will mix into the test (playback side).\n");
 
     VolumeGuard rVol, cVol;
     if (!rVol.Set(rEp.dev)) wprintf(L"warning: could not set playback volume\n");
@@ -324,15 +453,31 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     }
     std::unordered_map<uint32_t, uint64_t> head;            // first 5 s of the signal -> index
     for (uint64_t n = 0; n < total && n < 5ull * RATE; n++) head.emplace(SeqFrame(n), n);
-    auto it = head.find(c[i0]);
-    if (it == head.end())
+    // The first non-zero frame should be signal frame 0. Allow a few odd frames before it
+    // (counted as corrupt) so one stray sample doesn't hide an otherwise perfect run.
+    size_t junkBeforeSignal = 0;
+    // Sync only on 4 consecutive matching frames: a single 32-bit match can be chance.
+    bool synced = false;
+    uint64_t k0 = 0;
+    for (size_t j = i0; j + 3 < c.size() && j < i0 + RATE; j++)
     {
-        wprintf(L"\nRESULT: FAIL - recorded audio does not match the played signal (corrupted or altered).\n");
+        if (c[j] == 0) continue;
+        auto it = head.find(c[j]);
+        if (it == head.end()) continue;
+        uint64_t k = it->second;
+        if (c[j + 1] == SeqFrame(k + 1) && c[j + 2] == SeqFrame(k + 2) && c[j + 3] == SeqFrame(k + 3))
+        { junkBeforeSignal = j - i0; i0 = j; k0 = k; synced = true; break; }
+    }
+    if (!synced)
+    {
+        Diagnose(c, i0);
+        if (idleNonZero) wprintf(L"  note: the cable was NOT silent before the test started, so other audio is being mixed in.\n");
+        wprintf(L"\nRESULT: FAIL - recorded audio is not a bit-exact copy of the played signal.\n");
         return 1;
     }
-    uint64_t k0 = it->second;
+    if (junkBeforeSignal) wprintf(L"note: %zu unexpected frames before the signal start\n", junkBeforeSignal);
 
-    uint64_t matched = 0, dropped = 0, repeated = 0, corrupt = 0, silentInside = 0, silentRuns = 0;
+    uint64_t matched = 0, dropped = 0, repeated = 0, corrupt = junkBeforeSignal, silentInside = 0, silentRuns = 0;
     uint64_t e = k0;
     size_t i = i0;
     while (i < c.size() && e < total)
