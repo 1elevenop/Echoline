@@ -157,6 +157,9 @@ function Row([string]$id, [string]$name, [scriptblock]$body) {
 Say "Connecting to '$VMName'..." Cyan
 Open-Session
 VM { New-Item -ItemType Directory -Force C:\vcable | Out-Null; Get-Process vcable_test -ErrorAction SilentlyContinue | Stop-Process -Force }
+$missing = VM { @('C:\vcable\install.ps1', 'C:\vcable\uninstall.ps1', 'C:\vcable\package\SimpleAudioSample.inf') |
+                Where-Object { -not (Test-Path $_) } }
+if ($missing) { Close-Session; throw "The driver bundle is missing in the VM ($($missing -join ', ')). Run .\tools\install-in-vm.ps1 first." }
 Copy-Item -ToSession $script:session -Path $exe -Destination 'C:\vcable\vcable_test.exe' -Force
 $vmStart = VM { Get-Date }
 $verifierOn = $false
@@ -164,10 +167,13 @@ $verifierOn = $false
 try {
     if ($Verifier) {
         Row '7.0' 'Driver Verifier on + reboot' {
+            # Recovery point: if Verifier makes the VM blue-screen on every boot, restore this.
+            Say "  checkpoint 'pre-stress-verifier' (recovery point)..."
+            Checkpoint-VM -Name $VMName -SnapshotName 'pre-stress-verifier'
             $o = VM { verifier.exe /standard /driver SimpleAudioSample.sys 2>&1 | Out-String }
             Log $o
+            $script:verifierOn = $true      # set before the reboot, so 'finally' always resets it
             Restart-Guest
-            $script:verifierOn = $true
             $q = VM { verifier.exe /querysettings 2>&1 | Out-String }
             Log $q
             if ($q -match '(?i)simpleaudiosample\.sys') { Add-Result '7.0' 'Driver Verifier on + reboot' 'PASS' 'Verifier active for SimpleAudioSample.sys' }
@@ -277,7 +283,12 @@ finally {
             Restart-Guest
             Say "  Verifier is off again."
         }
-        catch { Say "  could not turn Verifier off: $($_.Exception.Message). In the VM run:  verifier /reset  then restart." Red }
+        catch {
+            Say "  could not turn Verifier off: $($_.Exception.Message)" Red
+            Say "  If the VM keeps crashing on boot, restore the recovery point (host, Administrator):" Red
+            Say "    Stop-VM -Name $VMName -TurnOff -Force; Restore-VMCheckpoint -VMName $VMName -Name pre-stress-verifier -Confirm:`$false" Red
+            Say "  Otherwise, in the VM run:  verifier /reset   then restart it." Red
+        }
     }
     Close-Session
 }

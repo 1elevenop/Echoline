@@ -263,6 +263,8 @@ Note: Audacity applies its own latency correction (**Preferences â†’ Recording â
 
 ## Part 6: Stress and stability
 
+**Automated:** on the host (Administrator PowerShell) run `.	ools\stress-in-vm.ps1`. It runs rows 6.1, 6.2, 6.4-6.7 plus a blue-screen check and prints a PASS/FAIL table (saved to `outm\last-stress-report.txt`). Add `-Verifier` for Part 7 (two extra reboots, checkpoint `pre-stress-verifier` first). Row 6.3 stays manual.
+
 Do these in order. Keep Audacity or a media player streaming into CABLE Input while the recorder or "Listen" reads CABLE Output, unless a step says otherwise.
 
 | # | Test | Pass |
