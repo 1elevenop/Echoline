@@ -9,12 +9,14 @@ Abstract:
     CCable: one virtual audio cable = one render (Input) stream feeding one
     capture (Output) stream through a time-indexed ring.
 
-    Both streams are mapped onto ONE cable clock (QPC-derived frame count), so
-    they can never drift apart. Every position update of either stream calls
-    into the cable under a single spinlock; a capture update first pulls the
-    render DMA buffer up to "now", then fills the capture DMA buffer from the
-    ring. Render and capture therefore move in lock-step and the driver adds no
-    buffering beyond the configured safety margin (default 0 frames).
+    All synchronisation logic lives in CableCore.h (plain C, unit-tested and
+    simulated in user mode). CCable only adds what the kernel needs:
+    non-paged ring memory, the QPC epoch, and a spinlock around every call.
+
+    Both streams are mapped onto ONE cable clock, so they never drift apart.
+    A capture update first pulls the render DMA buffer up to "now", then fills
+    the capture DMA buffer, so render and capture move in lock-step and the
+    driver adds no buffering beyond the safety margin (default 0 frames).
 
     Lock order: stream m_PositionSpinLock -> CCable::m_Lock. The cable never
     calls back into a stream.
@@ -24,7 +26,7 @@ Abstract:
 #ifndef _VCABLE_CABLE_H_
 #define _VCABLE_CABLE_H_
 
-#include "CableRingCore.h"
+#include "CableCore.h"
 
 //
 // v1 locked format. Both endpoint wave tables must match these values.
@@ -42,7 +44,14 @@ Abstract:
 #define VCABLE_CHUNK_FRAMES             64
 #define VCABLE_CHUNK_COUNT              1024
 
-#define VCABLE_DEFAULT_SAFETY_FRAMES    0
+//
+// Safety margin between render and capture, in frames. Must be at least
+// 1 ms + 1 frame: the stream position math (ms-truncated, with a sub-ms carry
+// that survives pause/run) can report a position up to that far ahead of the
+// cable clock. With 0 the capture side reads frames render has not produced
+// yet (proven by tests/cable_sim_test.c). 49 frames = ~1.02 ms at 48 kHz.
+//
+#define VCABLE_DEFAULT_SAFETY_FRAMES    (VCABLE_SAMPLE_RATE / 1000 + 1)
 
 #define VCABLE_POOLTAG                  'lbaC'
 
@@ -113,42 +122,15 @@ public:
     );
 
     // Diagnostics (read without the lock; values are monotonic counters).
-    ULONGLONG GetUnderrunFrames() const     { return m_UnderrunFrames; }
-    ULONGLONG GetRenderSkippedFrames() const { return m_RenderSkippedFrames; }
+    ULONGLONG GetUnderrunFrames() const      { return m_Core.UnderrunFrames; }
+    ULONGLONG GetRenderSkippedFrames() const { return m_Core.RenderSkippedFrames; }
 
 private:
-    LONGLONG CableFrameAt(_In_ LARGE_INTEGER Qpc) const
-    {
-        return CableClock_FramesAt(Qpc.QuadPart, m_EpochQpc, m_QpcFrequency, m_SampleRate);
-    }
-
-    VOID PushRenderLocked(_In_ LONGLONG TargetFrame);
-
     KSPIN_LOCK      m_Lock;
-    CABLE_RING      m_Ring;
+    CABLE_CORE      m_Core;         // guarded by m_Lock
     PVOID           m_RingMemory;
-
     ULONG           m_SampleRate;
     ULONG           m_BlockAlign;
-    ULONG           m_SafetyFrames;
-    LONGLONG        m_EpochQpc;
-    LONGLONG        m_QpcFrequency;
-
-    // Render (cable Input) state. Cable frame f lives at render linear byte
-    // (f - m_RenderFrameOffset) * m_BlockAlign.
-    PVOID           m_RenderOwner;
-    PBYTE           m_RenderDma;
-    ULONG           m_RenderDmaSize;
-    LONGLONG        m_RenderFrameOffset;
-    LONGLONG        m_RenderPushedUpTo;     // first cable frame not yet copied into the ring
-
-    // Capture (cable Output) state. Capture linear byte p holds cable frame
-    // m_CaptureFrameOffset + p / m_BlockAlign.
-    PVOID           m_CaptureOwner;
-    LONGLONG        m_CaptureFrameOffset;
-
-    ULONGLONG       m_UnderrunFrames;       // capture asked for frames render had not provided yet
-    ULONGLONG       m_RenderSkippedFrames;  // render frames dropped because nobody advanced the cable in time
 };
 
 typedef CCable* PCCABLE;

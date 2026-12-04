@@ -22,7 +22,7 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 
 ## Core design (do not regress)
 1. **One clock per cable.** `cableFrame = (QPC_now - epoch) * rate / QPC_freq`. Render and capture positions both come from it, so they never drift. Never give streams their own clocks, and never use free-running FIFOs between them.
-2. **Lock-step `CCable::Advance(now)`.** Under the cable spinlock, any position update (timer DPC or `GetPosition`) first copies render DMA → ring for `[lastRender, now)`, then ring → capture DMA for `[lastCapture - L, now - L)`. `L` is the safety margin in frames: default 0, configurable.
+2. **Lock-step advance (`CableCore_OnCaptureAdvance` / `_OnRenderAdvance`).** Under the cable spinlock, any position update (timer DPC or `GetPosition`) first copies render DMA → ring up to `now`, then ring → capture DMA, delayed by `L` = safety margin. **`L` defaults to 1 ms + 1 frame (49 frames at 48 kHz) and must not go lower.** The sample's position math can report up to that much ahead of the cable clock, and `L = 0` underruns, as `tests/cable_sim_test.c` proves.
 3. **Time-indexed ring with chunk tags.** The ring is indexed by absolute frame `mod N` (N = 1 s). It is split into 1 ms chunks, each tagged with the absolute chunk number that last wrote it. A chunk whose tag doesn't match reads as **zeros**. That means silence when idle, no stale replay, and no Reset race.
 4. Copies always handle **DMA buffer wrap** (two-piece copy) and use **whole frames only**.
 5. **Multi-cable means one root devnode per cable** (hardware ID `ROOT\VirtualAudioCable`). Per-cable config lives in the devnode's `Device Parameters` key: `CableName`, `SampleRate`, `BitsPerSample`, `Channels`, `SafetyFrames`. Endpoint names are "<CableName> Input" and "<CableName> Output". The defaults are "CABLE Input" and "CABLE Output".
@@ -49,7 +49,7 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 
 ## Verification
 VM test guide for M1: [docs/VM-TEST-M1.md](docs/VM-TEST-M1.md). Build the VM bundle with `.\tools\make-vm-bundle.ps1`, which creates `out\vm-bundle-<Config>\` (package, cert, devcon, and the VM scripts in `tools\vm\`). The `tools\vm\*.ps1` scripts are for the **VM only**.
-- **Here, every step:** review the diff against the kernel rules. Grep the audio path for paged allocations, `std::` and blocking calls. Check the `.vcxproj` file lists. From M2 on, run the ring unit tests.
+- **Here, every step:** review the diff against the kernel rules. Grep the audio path for paged allocations, `std::` and blocking calls. Check the `.vcxproj` file lists. Run `tests/ring_test.c` and `tests/cable_sim_test.c`. Both must pass. Run a Code Analysis build for driver changes.
 - **On the VM (the user):**
   1. Build `Debug|x64`.
   2. Run `bcdedit /set testsigning on` and reboot.
@@ -89,7 +89,8 @@ Blueprint names differ from the real tree. Use these:
 | Render formats (CABLE Input) | [driver/Source/Filters/speakerwavtable.h](driver/Source/Filters/speakerwavtable.h): already 48k/16-bit/2ch |
 | Capture formats (CABLE Output) | [driver/Source/Filters/micarraywavtable.h](driver/Source/Filters/micarraywavtable.h): 48k / 16-bit / 2ch (changed from 32-bit in M1) |
 | Cable ring (pure C, unit-tested) | [driver/Source/Inc/CableRingCore.h](driver/Source/Inc/CableRingCore.h). Tests are in [tests/ring_test.c](tests/ring_test.c) |
-| Cable clock and lock-step logic | [driver/Source/Inc/cable.h](driver/Source/Inc/cable.h), [driver/Source/Main/cable.cpp](driver/Source/Main/cable.cpp) (`CCable`, owned by `CAdapterCommon::m_pCable`) |
+| Cable sync logic (pure C, simulated) | [driver/Source/Inc/CableCore.h](driver/Source/Inc/CableCore.h). Simulation in [tests/cable_sim_test.c](tests/cable_sim_test.c) |
+| Kernel wrapper (spinlock, memory, QPC) | [driver/Source/Inc/cable.h](driver/Source/Inc/cable.h), [driver/Source/Main/cable.cpp](driver/Source/Main/cable.cpp) (`CCable`, owned by `CAdapterCommon::m_pCable`) |
 | Topology filters | `Source/Filters/speakertopo*`, `micarraytopo*`, `micarray1toptable.h`, `minipairs.h` |
 | INF (UTF-16 `.inx`, **no** `Package\*.inf` in source) | [driver/Source/Main/SimpleAudioSample.inx](driver/Source/Main/SimpleAudioSample.inx): HWID `ROOT\SimpleAudioSample`, `[Strings]` `SIMPLEAUDIOSAMPLE_SA.DeviceDesc` and `*.szPname` filter names, `TODO-Set-Provider`/`MfgName` |
 | Pool `new` operators | `Source/Inc/NewDelete.h`, `Source/Main/NewDelete.cpp` |
@@ -103,6 +104,11 @@ Blueprint names differ from the real tree. Use these:
     - Leaving RUN, STOP and the destructor all unregister it.
     - `UpdatePosition` → `ReadBytes(qpc)` → `CCable::OnRenderAdvance` for render, and `WriteBytes(qpc, bytes)` → `CCable::OnCaptureAdvance` for capture.
   - The tone generator and SaveData are no longer used by the streams. Their sources are still compiled.
+- **M2 (host part) in progress:**
+  - WDK Code Analysis is clean for the cable code. Run `MSBuild … /p:RunCodeAnalysis=true`. The remaining warnings are all upstream sample code: C26495 uninitialized members (pool memory is zeroed), `adapter.cpp` C6387 (intentional NULL test), `minwavert.cpp` C28182 (false positive), and `tonegenerator.cpp` (unused).
+  - **Simulation:** `tests/cable_sim_test.c` runs the real `CableCore.h` against a model of the sample's position, timer and notification math and of the audio engine. The model includes jitter, late DPCs, GetPosition polling and pause/resume. Build with `cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c`, then run `cable_sim_test.exe [minutes]`.
+  - Result: 1.5 h simulated with 0 lost, repeated or stale frames, a constant 49-frame latency, and 0 underruns.
+  - The informational scenarios show `L = 0` underrunning, and a 30 ms-starved engine glitching on any driver.
 - **Known leftovers for M3:**
   - `NewAdapterCommon` still allows only **one adapter instance** (`m_AdapterInstances`), because of `CSaveData` statics. Remove both before multi-cable work.
   - The sys/INF file names are still `simpleaudiosample.*`.
