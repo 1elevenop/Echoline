@@ -170,5 +170,5 @@ Rules carried over for this project:
 - **Shared mode** (`.\tools\test-in-vm.ps1`, no switch) still shows +/-1 LSB differences and a ramp at start/stop. That is the Windows audio engine's float processing, not the driver: exclusive mode (engine bypassed) is bit-exact.
 - **Open issues, in order:**
   1. ~~Silence after reboot~~: checked 2026-12-05, a VM restart followed by the exclusive test PASSES without reinstalling. The overnight all-zeros run was a one-off (likely a saved-state resume); recheck if it comes back after a Hyper-V Save/Start.
-  2. M1 stress tests and Driver Verifier: run `.	ools\stress-in-vm.ps1` (host, Administrator), then `.	ools\stress-in-vm.ps1 -Verifier`. Details: `docs/VM-TEST-M1.md` Parts 6-7.
+  2. M1 stress tests and Driver Verifier: run `.\tools\stress-in-vm.ps1` (host, Administrator), then `.\tools\stress-in-vm.ps1 -Verifier`. Details: `docs/VM-TEST-M1.md` Parts 6-7.
 - The VM window's Enhanced Session only shows "Remote Audio". Use View > untick Enhanced session to see the cable devices in Settings / mmsys.cpl.
