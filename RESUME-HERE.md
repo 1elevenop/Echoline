@@ -116,13 +116,20 @@ Run the git command in section 3, then `.\build.ps1`.
    - **Two windows, don't mix them up:**
      - Commands with `C:\src\…` run on **your PC**.
      - Commands with `C:\vcable` run **inside the VM**, in the window titled "VCable-Test on MYPC – Virtual Machine Connection".
-2. **Connect to the VM:** Hyper-V Manager → right-click **VCable-Test** → **Connect** → Connect, and log in with the saved password. Sound plays on your PC by default.
-3. Follow `docs/VM-TEST-M1.md` (restored in Step C), Parts 2–7:
+2. **Run the automatic loopback test from your PC** (Administrator PowerShell):
+   ```powershell
+   .	ools	est-in-vm.ps1            # 30 s;  -Seconds 600 for a 10-minute soak
+   ```
+   - It plays a numbered test signal into the cable and records the other end.
+   - It reports PASS/FAIL, bit-exactness, dropped/repeated frames, silence before and after, and latency.
+   - The tester source is `testsmcable_test.cpp`; it builds with `toolsuild-tester.ps1`.
+3. **Connect to the VM:** Hyper-V Manager → right-click **VCable-Test** → **Connect** → Connect, and log in with the saved password. Sound plays on your PC by default.
+4. Follow `docs/VM-TEST-M1.md` (restored in Step C), Parts 2–7:
    - check the device and endpoint names;
    - record a 1 kHz tone through the cable in Audacity;
    - check for silence when idle;
    - run the stress tests and Driver Verifier.
-4. Fill in the report template at the bottom of that guide and give it to Claude.
+5. Fill in the report template at the bottom of that guide and give it to Claude.
 
 ### Step E: Then, in order
 - Fix whatever the VM test finds.
