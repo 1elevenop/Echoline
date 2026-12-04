@@ -122,7 +122,7 @@ Run the git command in section 3, then `.\build.ps1`.
    ```
    - It plays a numbered test signal into the cable and records the other end.
    - It reports PASS/FAIL, bit-exactness, dropped/repeated frames, silence before and after, and latency.
-   - The tester source is `testsmcable_test.cpp`; it builds with `toolsuild-tester.ps1`.
+   - The tester source is `tests\vm\vcable_test.cpp`; it builds with `tools\build-tester.ps1`.
 3. **Connect to the VM:** Hyper-V Manager → right-click **VCable-Test** → **Connect** → Connect, and log in with the saved password. Sound plays on your PC by default.
 4. Follow `docs/VM-TEST-M1.md` (restored in Step C), Parts 2–7:
    - check the device and endpoint names;
