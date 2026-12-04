@@ -4,13 +4,15 @@
 #
 #   .\tools\test-in-vm.ps1                  # 30-second test
 #   .\tools\test-in-vm.ps1 -Seconds 600     # 10-minute soak test
+#   .\tools\test-in-vm.ps1 -Exclusive       # exclusive mode: Windows mixer bypassed, driver alone
 #
 # If audio can't be opened from this remote session, the script tells you the one
 # command to run in the VM window instead.
 #Requires -RunAsAdministrator
 param(
     [string]$VMName = 'VCable-Test',
-    [int]$Seconds = 30
+    [int]$Seconds = 30,
+    [switch]$Exclusive
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -42,9 +44,11 @@ try {
     Copy-Item -ToSession $session -Path $exe -Destination 'C:\vcable\vcable_test.exe' -Force
     Write-Host "Running the loopback test in '$VMName' ($Seconds s)...`n" -ForegroundColor Cyan
     # Return the report as text: Out-Host inside a remote session prints in the VM, not here.
-    $res = Invoke-Command -Session $session -ArgumentList $Seconds -ScriptBlock {
-        param($Seconds)
-        $text = & C:\vcable\vcable_test.exe --seconds $Seconds 2>&1 | Out-String
+    $testArgs = @('--seconds', "$Seconds")
+    if ($Exclusive) { $testArgs += '--exclusive' }
+    $res = Invoke-Command -Session $session -ArgumentList (,$testArgs) -ScriptBlock {
+        param($testArgs)
+        $text = & C:\vcable\vcable_test.exe @testArgs 2>&1 | Out-String
         [pscustomobject]@{ Text = $text; Rc = $LASTEXITCODE }
     }
     Write-Host $res.Text
@@ -59,6 +63,6 @@ switch ($rc) {
     default {
         Write-Host "`nThe test could not open audio from this remote session." -ForegroundColor Yellow
         Write-Host "Run it in the VM window instead (Start -> 'cmd' -> Enter):"
-        Write-Host "  C:\vcable\vcable_test.exe --seconds $Seconds"
+        Write-Host "  C:\vcable\vcable_test.exe $($testArgs -join ' ')"
     }
 }

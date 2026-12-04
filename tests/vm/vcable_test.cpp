@@ -11,7 +11,7 @@
 //   5. Records 1.5 s after playback stops       -> must be exact silence again.
 //   6. Measures latency (play time of frame 0 -> capture time of frame 0).
 //
-// Usage: vcable_test.exe [--seconds N] [--render <name part>] [--capture <name part>] [--list]
+// Usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list]
 // Exit code: 0 = PASS, 1 = FAIL, 2 = could not run.
 //
 // Build (VS x64 tools prompt): cl /nologo /W4 /EHsc /O2 vcable_test.cpp ole32.lib
@@ -163,12 +163,57 @@ struct Stream
     IAudioCaptureClient* capture = nullptr;
     IAudioClock* clock = nullptr;
     UINT32 bufferFrames = 0;
+    bool pcm16 = false;              // exclusive mode: raw 16-bit frames, no engine in between
     ~Stream() { SafeRelease(render); SafeRelease(capture); SafeRelease(clock); SafeRelease(client); }
 };
+
+// --exclusive: open both endpoints in WASAPI exclusive mode with the cable's own format
+// (48 kHz 16-bit stereo). The Windows mixer, its effects, limiter and float conversion are
+// all bypassed, so whatever differs between played and recorded frames is the driver's.
+static bool g_exclusive = false;
+
+static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
+{
+    WAVEFORMATEX wf = {};
+    wf.wFormatTag = WAVE_FORMAT_PCM;
+    wf.nChannels = CH;
+    wf.nSamplesPerSec = RATE;
+    wf.wBitsPerSample = 16;
+    wf.nBlockAlign = CH * 2;
+    wf.nAvgBytesPerSec = RATE * wf.nBlockAlign;
+    REFERENCE_TIME dur = isRender ? 1000000 : 2000000;
+    HRESULT hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, 0, &wf, nullptr);
+    if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED)
+    {
+        UINT32 n = 0;
+        CHECK_HR(s.client->GetBufferSize(&n), L"GetBufferSize (align)");
+        dur = (REFERENCE_TIME)(10000000.0 * n / RATE + 0.5);
+        SafeRelease(s.client);
+        CHECK_HR(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&s.client), L"Activate IAudioClient (align)");
+        hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, 0, &wf, nullptr);
+    }
+    if (hr == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED)
+        fwprintf(stderr, L"ERROR: exclusive mode is turned off for this device (mmsys.cpl > Properties > Advanced > "
+                         L"\"Allow applications to take exclusive control\").\n");
+    if (hr == AUDCLNT_E_DEVICE_IN_USE)
+        fwprintf(stderr, L"ERROR: another program is using the device, so exclusive mode is not available.\n");
+    CHECK_HR(hr, L"IAudioClient::Initialize (exclusive, 48 kHz 16-bit stereo)");
+    s.pcm16 = true;
+    return true;
+}
 
 static bool OpenStream(IMMDevice* dev, bool isRender, Stream& s)
 {
     CHECK_HR(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&s.client), L"Activate IAudioClient");
+    if (g_exclusive)
+    {
+        if (!OpenExclusive(dev, isRender, s)) return false;
+        CHECK_HR(s.client->GetBufferSize(&s.bufferFrames), L"GetBufferSize");
+        if (isRender) CHECK_HR(s.client->GetService(__uuidof(IAudioRenderClient), (void**)&s.render), L"GetService(render)");
+        else          CHECK_HR(s.client->GetService(__uuidof(IAudioCaptureClient), (void**)&s.capture), L"GetService(capture)");
+        CHECK_HR(s.client->GetService(__uuidof(IAudioClock), (void**)&s.clock), L"GetService(clock)");
+        return true;
+    }
     // Use the engine's own mix format (32-bit float). Asking for 16-bit PCM with
     // AUTOCONVERTPCM inserts a resampler filter even at 48 -> 48 kHz, which smooths and
     // delays the signal (seen as r=0.979, -0.6 dB, 31-frame lag on two different cables).
@@ -219,8 +264,10 @@ struct Capture
             packetsSeen++;
             packets.push_back({ frames.size(), qpc });
             const float* src = (const float*)data;
+            const uint32_t* raw = (const uint32_t*)data;
             for (UINT32 i = 0; i < n; i++)
-                frames.push_back((fl & AUDCLNT_BUFFERFLAGS_SILENT) ? 0u : PackFloats(src[2 * i], src[2 * i + 1]));
+                frames.push_back((fl & AUDCLNT_BUFFERFLAGS_SILENT) ? 0u
+                                 : s.pcm16 ? raw[i] : PackFloats(src[2 * i], src[2 * i + 1]));
             CHECK_HR(s.capture->ReleaseBuffer(n), L"Capture ReleaseBuffer");
         }
     }
@@ -373,6 +420,8 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         return 2;
     }
     wprintf(L"Playback  (Input):  %s\nRecording (Output): %s\n", rEp.name.c_str(), cEp.name.c_str());
+    wprintf(L"Mode: %s\n", g_exclusive ? L"EXCLUSIVE (48 kHz 16-bit straight to the driver, Windows mixer bypassed)"
+                                       : L"shared (through the Windows audio engine, like normal apps)");
     wprintf(L"Formats (bit-exact needs 48000 Hz on both sides; 16-bit or float mix is fine):\n");
     PrintDeviceFormats(rEp.dev, L"Playback");
     PrintDeviceFormats(cEp.dev, L"Recording");
@@ -424,6 +473,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         for (UINT32 i = 0; i < n; i++)
         {
             uint32_t fr = SeqFrame(written + i);
+            if (rs.pcm16) { dst[i] = fr; continue; }
             fdst[2 * i]     = (float)(int16_t)(fr & 0xFFFF) / 32768.0f;
             fdst[2 * i + 1] = (float)(int16_t)(fr >> 16) / 32768.0f;
         }
@@ -599,7 +649,8 @@ int wmain(int argc, wchar_t** argv)
         else if (s == L"--render" && a + 1 < argc) renderMatch = argv[++a];
         else if (s == L"--capture" && a + 1 < argc) captureMatch = argv[++a];
         else if (s == L"--list") list = true;
-        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--render <name part>] [--capture <name part>] [--list]\n"); return 2; }
+        else if (s == L"--exclusive") g_exclusive = true;
+        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list]\n"); return 2; }
     }
     if (seconds < 3) seconds = 3;
     if (seconds > 1200) seconds = 1200;
