@@ -28,7 +28,7 @@ if (Get-Command winget -ErrorAction SilentlyContinue) {
         "winget $id exit $LASTEXITCODE" | Out-File -Append C:\vcable\firstboot-tools.txt
     }
 } else {
-    "winget not available; install Audacity and DebugView by hand (see docs\VM-TEST-M1.md 0.9)" |
+    "winget not available; install Audacity and DebugView by hand" |
         Out-File -Append C:\vcable\firstboot-tools.txt
 }
 

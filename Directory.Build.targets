@@ -1,7 +1,0 @@
-<Project>
-  <!-- The x64 WDK NuGet package only ships bin\<ver>\x64 tools (stampinf, inf2cat, ...),
-       but the WDK props add only the x86 bin folder to ExecutablePath. Add the x64 one. -->
-  <PropertyGroup Condition="'$(WDK_NuGet)' == 'true'">
-    <ExecutablePath>$(ExecutablePath);$(WDKContentRoot)bin\$(TargetPlatformVersion)\x64</ExecutablePath>
-  </PropertyGroup>
-</Project>

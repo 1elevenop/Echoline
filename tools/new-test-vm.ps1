@@ -2,7 +2,7 @@
 # installs Windows 11 unattended, turns on test signing, installs Audacity + DebugView,
 # and takes the 'clean-testmode' checkpoint. Hands-off after you start it (~30-60 min).
 #
-#   .\tools\new-test-vm.ps1 -IsoPath C:\Users\you\Downloads\Win11_25H2_English_x64.iso
+#   .\tools\new-test-vm.ps1 -IsoPath C:\Users\you\Downloads\Windows11.iso
 #
 # Options: -VMName VCable-Test  -Locale en-US  -Edition "Windows 11 Pro"
 #          -MemoryGB 4  -Cpu 2  -DiskGB 64  -VhdFolder <path>
@@ -47,6 +47,21 @@ if (-not $VhdFolder) { $VhdFolder = (Get-VMHost).VirtualHardDiskPath }
 New-Item -ItemType Directory -Force $VhdFolder | Out-Null
 $vhdPath = Join-Path $VhdFolder "$VMName.vhdx"
 if (Test-Path $vhdPath) { throw "$vhdPath already exists. Remove it or pick another -VMName." }
+
+# Check that the ISO actually contains the requested edition (mounts it read-only for a moment).
+$mount = Mount-DiskImage -ImagePath $IsoPath -PassThru
+try {
+    $drive = ($mount | Get-Volume).DriveLetter
+    $wim = @("${drive}:\sources\install.wim", "${drive}:\sources\install.esd") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $wim) { throw "No sources\install.wim/.esd on the ISO - not a Windows install ISO?" }
+    $editions = (Get-WindowsImage -ImagePath $wim).ImageName
+    if ($editions -notcontains $Edition) {
+        throw "Edition '$Edition' is not on this ISO. Available: $($editions -join ', '). Re-run with -Edition '<one of these>'."
+    }
+    Write-Host "ISO OK: contains '$Edition'"
+} finally {
+    Dismount-DiskImage -ImagePath $IsoPath | Out-Null
+}
 
 # ---------------------------------------------------------------- 1. Test account
 Step "Creating the VM login"
@@ -110,7 +125,7 @@ Set-VM          -Name $VMName -AutomaticCheckpointsEnabled $false -CheckpointTyp
 Set-VMKeyProtector -VMName $VMName -NewLocalKeyProtector
 Enable-VMTPM    -VMName $VMName
 Set-VMFirmware  -VMName $VMName -EnableSecureBoot Off          # test-signed drivers need this
-Enable-VMIntegrationService -VMName $VMName -Name 'Guest Service Interface'   # for copy-bundle-to-vm.ps1
+Enable-VMIntegrationService -VMName $VMName -Name 'Guest Service Interface'   # host -> VM file copy
 Set-VMHost -EnableEnhancedSessionMode $true                     # sound (Remote Audio) + clipboard
 
 $winDvd = Add-VMDvdDrive -VMName $VMName -Path $IsoPath -Passthru
@@ -149,5 +164,4 @@ Checkpoint-VM -Name $VMName -SnapshotName 'clean-testmode'
 Step "Done"
 Write-Host "VM '$VMName' is ready, with test signing on and the clean-testmode checkpoint."
 Write-Host "Login: see $loginFile"
-Write-Host "Next: .\tools\copy-bundle-to-vm.ps1   (builds the driver and copies the bundle to C:\vcable in the VM)"
-Write-Host "Then connect with Hyper-V Manager -> Connect -> Enhanced Session, and follow docs\VM-TEST-M1.md Part 2."
+Write-Host "Connect: Hyper-V Manager -> right-click '$VMName' -> Connect (Show Options -> Local Resources -> Remote audio -> Play on this computer)."
