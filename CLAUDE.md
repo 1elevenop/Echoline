@@ -97,7 +97,7 @@ Blueprint names differ from the real tree. Use these:
 
 ## Status
 - **M0 done.**
-- **M1 code done. Debug and Release builds are clean (warnings are errors, InfVerif and ApiValidator pass). Not VM-tested yet.**
+- **M1 code done. Debug and Release builds are clean (warnings are errors, InfVerif and ApiValidator pass). VM loopback test passes bit-exact in exclusive mode (2026-12-05, `tools	est-in-vm.ps1 -Exclusive`). Open: cable silent after VM reboot until reinstall; M1 stress/Verifier not run.**
   - Ring and clock tests pass on the host. Build them from a VS x64 prompt in `tests/` with `cl /nologo /W4 /WX /I..\driver\Source\Inc ring_test.c`.
   - Stream wiring:
     - `SetState(RUN)` registers the stream with the cable at the same QPC used for its DMA timestamp.

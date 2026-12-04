@@ -164,19 +164,11 @@ Rules carried over for this project:
 
 ---
 
-## 8. LATEST STATUS (2026-12-04, 13:50) - start here next time
+## 8. LATEST STATUS (2026-12-05) - start here next time
 
-- **The driver works in the VM:** device OK, ProblemCode 0, endpoints "Speakers (Virtual Audio Cable (WDM))" and "Microphone Array (Virtual Audio Cable (WDM))".
-- **Loopback test** (`.\tools\test-in-vm.ps1`, Administrator PowerShell on the PC). The last full report, from the older tester:
-  - **Good:** idle silent; 851,007 frames bit-exact; 0 dropped, 0 repeated, 0 gaps; latency 11.6 ms.
-  - **Bad:** 589,056 frames (~41%) not bit-exact. The first 480 frames (10 ms) were missing, and there were 152 non-zero frames after stop.
-- **Tester fixes already made** (in `tests/vm/vcable_test.cpp`):
-  - It uses the float mix format: the 16-bit autoconvert path resampled the signal.
-  - The signal is at -12 dBFS: full scale triggered the Windows engine limiter.
-  - Analysis is fast and indexed, and it prints the first 5 mismatching frames.
-- **Next steps:**
-  1. Run `.\tools\test-in-vm.ps1` and read the "mismatch at signal frame ..." lines in `out\vm\last-loopback-report.txt`.
-  2. Fix the cause. Likely places to look: `CableCore_OnCaptureAdvance` / the render push alignment, or the ring chunk zeroing on a partial write.
-  3. Reinstall with `.\tools\install-in-vm.ps1 -Build -Reinstall`, then repeat until the test passes.
-  4. Do the M1 stress tests (`docs/VM-TEST-M1.md` Part 6–7).
-- **Tell Claude:** "Read RESUME-HERE.md section 8 and continue."
+- **M1 loopback test PASSES in the VM** (`.	ools	est-in-vm.ps1 -Exclusive`): 1,440,000 / 1,440,000 frames bit-exact, 0 lost / dropped / repeated / corrupted, silence when idle and after stop, latency 10.7 ms.
+- **Shared mode** (`.	ools	est-in-vm.ps1`, no switch) still shows +/-1 LSB differences and a ramp at start/stop. That is the Windows audio engine's float processing, not the driver: exclusive mode (engine bypassed) is bit-exact.
+- **Open issues, in order:**
+  1. After the VM was off overnight the cable delivered only zeros until `.	ools\install-in-vm.ps1 -Reinstall`. Reproduce: restart the VM, run the exclusive test. If it fails, it is a driver bug in start-up after boot.
+  2. M1 stress tests and Driver Verifier (`docs/VM-TEST-M1.md` Parts 6-7).
+- The VM window's Enhanced Session only shows "Remote Audio". Use View > untick Enhanced session to see the cable devices in Settings / mmsys.cpl.
