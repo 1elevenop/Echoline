@@ -13,19 +13,107 @@ Each part ends with a **Report** line. Copy those results into the report templa
 
 ## Part 0: One-time VM setup
 
-1. **Create a Windows 11 x64 VM.** Hyper-V, VMware or VirtualBox all work. Give it 4 GB of RAM and 2 or more vCPUs, and enable its virtual sound card so you can hear audio.
-2. **Turn Secure Boot off.** Test-signed drivers can't load with Secure Boot on.
-   - Hyper-V: VM **Settings → Security**, untick **Enable Secure Boot**. The VM must be off.
-   - VMware: **VM Settings → Options → Advanced**, untick Secure Boot.
-3. Boot the VM. In an **elevated** Command Prompt, run:
+These steps use **Hyper-V**, which is built into Windows 11 Pro. VMware and VirtualBox notes are at the end of this part. Plan on about an hour, most of it spent waiting for Windows to install.
+
+### 0.1 Turn on Hyper-V (host, once)
+1. Press **Win**, type `Turn Windows features on or off`, and open it.
+2. Tick **Hyper-V**, with both of its sub-items (Hyper-V Management Tools and Hyper-V Platform), then click OK.
+3. Reboot when asked.
+
+You can also do this from an elevated PowerShell:
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
+```
+If the option is greyed out, virtualization is disabled in your BIOS/UEFI. Turn on Intel VT-x or AMD SVM there.
+
+### 0.2 Download a Windows 11 ISO (host)
+1. Go to **microsoft.com/software-download/windows11**.
+2. Under **Download Windows 11 Disk Image (ISO) for x64 devices**, pick **Windows 11 (multi-edition ISO)**, then your language.
+3. Download the 64-bit ISO, which is about 6–7 GB.
+
+### 0.3 Create the VM (host, Hyper-V Manager)
+1. Press **Win**, type `Hyper-V Manager`, and open it. Select your PC in the left pane.
+2. Go to **Action → New → Virtual Machine…** and click Next.
+3. **Name:** `VCable-Test`.
+4. **Generation:** choose **Generation 2**. This is required for Windows 11.
+5. **Memory:** `4096` MB. Untick **Use Dynamic Memory**.
+6. **Networking:** choose **Default Switch**, which gives the VM internet access.
+7. **Hard disk:** create a new disk of `64` GB.
+8. **Installation options:** choose **Install an operating system from a bootable image file** and browse to the ISO.
+9. Click **Finish**. Don't start the VM yet.
+
+### 0.4 VM settings before the first boot
+Right-click the VM and choose **Settings…**:
+1. **Security:**
+   - Tick **Enable Trusted Platform Module**. Windows 11 setup requires a TPM.
+   - Leave **Enable Secure Boot** ticked for now. Windows 11 setup checks for it; you'll turn it off in step 0.6.
+2. **Processor:** set the number of virtual processors to `2` or more.
+3. **Checkpoints:** untick **Use automatic checkpoints**. That way you only get the checkpoints you take yourself.
+4. Click OK.
+
+### 0.5 Install Windows in the VM
+1. Double-click the VM to open its window, then click **Start**.
+2. When it shows **"Press any key to boot from CD or DVD…"**, click inside the window and press a key straight away.
+   - If you miss it and see a boot error: Action → Reset, then try again.
+3. Go through setup:
+   - **I don't have a product key** is fine for a test VM, because it can run unactivated.
+   - Choose **Windows 11 Pro**, then **Custom: Install Windows only**, and pick the empty 64 GB disk.
+4. After setup reboots, the first-run screens ask you to sign in.
+   - Either sign in with a Microsoft account, or make a local account. For a local account, press **Shift+F10** at the network or sign-in screen, run `start ms-cxh:localonly`, and follow the prompt.
+   - Give the account a password. Enhanced session (step 0.7) needs one.
+5. Finish setup until you reach the desktop. Optionally run Windows Update once, then reboot.
+
+### 0.6 Turn Secure Boot off (test-signed drivers can't load with it on)
+1. Inside the VM: Start → Power → **Shut down**. Wait until Hyper-V Manager shows the VM as **Off**.
+2. Right-click the VM → **Settings… → Security**. **Untick Enable Secure Boot**. Leave the TPM on. Click OK.
+3. Start the VM again and log in.
+
+### 0.7 Use an Enhanced Session (sound and file copy)
+**Hyper-V VMs have no virtual sound card.** The VM gets a **"Remote Audio"** device only when you connect with an *enhanced session*. The same session also lets you copy and paste files from your PC into the VM.
+1. In the VM window menu, go to **View → Enhanced Session**. If it's greyed out, enable it on the host: Hyper-V Manager → **Hyper-V Settings… → Enhanced Session Mode Policy** and **Enhanced Session Mode**, both ticked.
+2. In the connect dialog, open **Show Options → Local Resources → Remote audio → Settings…** and choose **Play on this computer**. Under **Remote audio recording**, choose **Don't record**.
+3. Click **Connect** and log in.
+4. Check: inside the VM, `mmsys.cpl` → Playback shows **Remote Audio**, and a YouTube video plays sound on your PC's speakers.
+
+### 0.8 Turn on test signing (in the VM)
+1. Press **Win**, type `cmd`, right-click **Command Prompt** → **Run as administrator** → Yes.
+2. Run:
    ```
    bcdedit /set testsigning on
+   ```
+   It must print **"The operation completed successfully."**
+   - If it says *"The value is protected by Secure Boot policy"*, Secure Boot is still on. Redo step 0.6.
+3. Reboot:
+   ```
    shutdown /r /t 0
    ```
-   After the reboot, the desktop corner shows "Test Mode". That's expected.
-4. Install **Audacity** in the VM (audacityteam.org).
-5. Optional but recommended for later parts: install **DebugView** from Microsoft Sysinternals, to see driver log messages.
-6. **Take a VM checkpoint/snapshot now** and name it `clean-testmode`. If anything goes wrong, revert to it.
+4. After the reboot, the bottom-right corner of the desktop shows **"Test Mode, Windows 11 Pro, Build …"**. That's expected and means it worked.
+5. Optional check, in the admin prompt: `bcdedit /enum {current}` should list `testsigning Yes`.
+
+### 0.9 Install the test tools (in the VM)
+1. **Audacity:** in the VM's browser, open **audacityteam.org → Download → Windows**. Run the 64-bit installer with the defaults.
+2. **DebugView** (recommended): download it from **learn.microsoft.com/sysinternals/downloads/debugview**. Unzip it to `C:\Tools\DebugView\`. No install is needed.
+3. Create the folder `C:\vcable`. The bundle goes there in Part 1.
+
+### 0.10 Take the clean checkpoint (host)
+1. Shut the VM down cleanly (Start → Power → Shut down), so the checkpoint is a clean state.
+2. In Hyper-V Manager, right-click the VM → **Checkpoint**.
+3. In the **Checkpoints** pane, right-click the new checkpoint → **Rename** → `clean-testmode`.
+4. To go back to it later: right-click `clean-testmode` → **Apply…** → **Apply**. Everything you did after the checkpoint is discarded.
+
+**Report:** Hyper-V/VMware/VirtualBox, Windows build (run `winver` in the VM), and that "Test Mode" shows.
+
+### Other hypervisors
+- **VMware Workstation:**
+  - Make a Windows 11 x64 VM. VMware adds an encrypted TPM for you.
+  - After installing Windows, power it off and go to **VM Settings → Options → Advanced → untick "Enable secure boot"**.
+  - VMware has a real virtual sound card, so you don't need an enhanced session.
+  - Use a VMware **snapshot** instead of a checkpoint.
+- **VirtualBox 7:**
+  - Create a Windows 11 VM with EFI and TPM 2.0.
+  - After installing, power it off and go to **Settings → System → untick Enable Secure Boot**.
+  - Set **Audio → Host Audio Driver: Default, Output enabled**.
+  - Use a **snapshot**.
 
 ---
 
@@ -94,7 +182,7 @@ If it fails:
 ## Part 4: Loopback test (the main test)
 
 ### 4a. Hear it
-1. In `mmsys.cpl` → **Recording** → cable recording device → **Properties → Listen**: tick **Listen to this device**, choose the VM's real speakers, then OK.
+1. In `mmsys.cpl` → **Recording** → cable recording device → **Properties → Listen**: tick **Listen to this device**, choose the VM's speakers (**Remote Audio** in a Hyper-V enhanced session), then OK.
 2. Set the cable's **playback** device as the **Default Device**.
 3. Play any music or a YouTube video in the VM.
 
@@ -160,7 +248,7 @@ Do these in order. Keep Audacity or a media player streaming into CABLE Input wh
 | 6.2 | Start and stop **recording** 10× while playback continues. | No crash. Each new recording starts clean. |
 | 6.3 | Change the default playback device away from the cable and back, 5×, while playing. | No crash. |
 | 6.4 | Device Manager → Virtual Audio Cable → **Disable**, then **Enable**, while streaming. | No crash. Endpoints come back and audio works again. |
-| 6.5 | **Sleep** the VM (Start → Power → Sleep), wake it, then play again. Use Hibernate if Sleep isn't available. | No crash. Audio works after wake. |
+| 6.5 | **Sleep** the VM (Start → Power → Sleep), wake it, then play again. Hyper-V guests often have no Sleep: then use Hyper-V Manager → right-click VM → **Save**, then **Start** (save/restore), or Hibernate if offered. | No crash. Audio works after wake/restore. |
 | 6.6 | Run `.\uninstall.ps1` **while audio is playing**. | No crash. Device and endpoints disappear. |
 | 6.7 | Run `.\install.ps1` again, then repeat 4a. | Works again after reinstall. |
 
