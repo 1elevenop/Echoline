@@ -18,6 +18,7 @@ Abstract:
 #include "hw.h"
 #include "savedata.h"
 #include "endpoints.h"
+#include "cable.h"
 
 //-----------------------------------------------------------------------------
 // CSaveData statics
@@ -50,6 +51,7 @@ class CAdapterCommon :
         static LONG             m_AdapterInstances;     // # of adapter objects.
 
         DWORD                   m_dwIdleRequests;
+        CCable*                 m_pCable;               // Virtual cable (non-paged).
 
     public:
         //=====================================================================
@@ -229,6 +231,8 @@ class CAdapterCommon :
         );
 
         STDMETHODIMP_(VOID) Cleanup();
+
+        STDMETHODIMP_(CCable*) GetCable() { return m_pCable; }
 
         //=====================================================================
         // friends
@@ -436,6 +440,12 @@ Return Value:
         delete m_pHW;
         m_pHW = NULL;
     }
+
+    if (m_pCable)
+    {
+        delete m_pCable;   // ~CCable frees the ring
+        m_pCable = NULL;
+    }
     
     CSaveData::DestroyWorkItems();
     SAFE_RELEASE(m_pPortClsEtwHelper);
@@ -608,6 +618,23 @@ Return Value:
     IF_FAILED_JUMP(ntStatus, Done);
     
     m_pHW->MixerReset();
+
+    //
+    // Create the virtual cable (ring + clock) shared by both endpoints.
+    //
+    m_pCable = new (POOL_FLAG_NON_PAGED, VCABLE_POOLTAG) CCable;
+    if (!m_pCable)
+    {
+        DPF(D_TERSE, ("Insufficient memory for virtual cable"));
+        ntStatus = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    IF_FAILED_JUMP(ntStatus, Done);
+
+    ntStatus = m_pCable->Initialize(VCABLE_SAMPLE_RATE, VCABLE_BLOCK_ALIGN, VCABLE_DEFAULT_SAFETY_FRAMES);
+    IF_FAILED_ACTION_JUMP(
+        ntStatus,
+        DPF(D_ERROR, ("CCable::Initialize failed, 0x%x", ntStatus)),
+        Done);
 
     //
     // Initialize SaveData class.

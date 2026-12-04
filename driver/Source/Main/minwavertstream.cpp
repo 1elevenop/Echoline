@@ -33,9 +33,16 @@ Return Value:
 --*/
 {
     PAGED_CODE();
+
+    if (m_pCable)
+    {
+        m_pCable->Unregister(this);
+        m_pCable = NULL;
+    }
+
     if (NULL != m_pMiniport)
     {
-    
+
         if (m_bUnregisterStream)
         {
             m_pMiniport->StreamClosed(m_ulPin, this);
@@ -194,6 +201,7 @@ Return Value:
     NTSTATUS ntStatus = STATUS_SUCCESS;
 
     m_pMiniport = NULL;
+    m_pCable = NULL;
     m_ulPin = 0;
     m_bUnregisterStream = FALSE;
     m_bCapture = FALSE;
@@ -301,75 +309,23 @@ Return Value:
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    if (m_bCapture)
+    //
+    // Attach to the adapter's virtual cable. Both endpoints must use the cable's
+    // exact format; otherwise this stream stays detached (capture = silence,
+    // render = discarded) instead of corrupting audio.
+    //
     {
-        ReadRegistrySettings();
-        DWORD toneFrequency = 0;
-        DWORD toneAmplitude = 0;
-        DWORD toneDCOffset = 0;
-        DWORD toneInitialPhase = 0;
+        PADAPTERCOMMON pAdapterComm = m_pMiniport->GetAdapterCommObj();
+        CCable* pCable = (pAdapterComm != NULL) ? pAdapterComm->GetCable() : NULL;
 
-        double toneAmplitudeDouble = 0;
-        double toneDCOffsetDouble = 0;
-        double toneInitialPhaseDouble = 0;
-
-        toneFrequency = m_ulHostCaptureToneFrequency;
-        toneAmplitude = m_dwHostCaptureToneAmplitude;
-        toneDCOffset = m_dwHostCaptureToneDCOffset;
-        toneInitialPhase = m_dwHostCaptureToneInitialPhase;
-
-        if (labs(toneAmplitude) > 100)
+        if (pCable != NULL &&
+            pCable->FormatMatches(m_pWfExt->Format.nSamplesPerSec, m_pWfExt->Format.nBlockAlign))
         {
-            toneAmplitude = toneAmplitude > 0 ? 100 : -100;
-        }
-
-        if (labs(toneDCOffset) > 100)
-        {
-            toneDCOffset = toneDCOffset > 0 ? 100 : -100;
-        }
-
-        DWORD abssum = labs(toneAmplitude) + labs(toneDCOffset);
-
-        if (abssum > 100)
-        {
-            toneAmplitudeDouble = ((double)toneAmplitude) / abssum;
-            toneDCOffsetDouble = ((double)toneDCOffset) / abssum;
+            m_pCable = pCable;
         }
         else
         {
-            toneAmplitudeDouble = ((double)toneAmplitude) / 100.0;
-            toneDCOffsetDouble = ((double)toneDCOffset) / 100.0;
-        }
-
-        if (labs(toneInitialPhase) > 31416)
-        {
-            toneInitialPhase = toneInitialPhase > 0 ? 31416 : -31416;
-        }
-
-        toneInitialPhaseDouble = (double)toneInitialPhase / 10000;
-
-        ntStatus = m_ToneGenerator.Init(toneFrequency, toneAmplitudeDouble, toneDCOffsetDouble, toneInitialPhaseDouble, m_pWfExt);
-
-        if (!NT_SUCCESS(ntStatus))
-        {
-            return ntStatus;
-        }
-    }
-    else if (!g_DoNotCreateDataFiles)
-    {
-        //
-        // Create an output file for the render data.
-        //
-        DPF(D_TERSE, ("SaveData %p", &m_SaveData));
-        ntStatus = m_SaveData.SetDataFormat(DataFormat_);
-        if (NT_SUCCESS(ntStatus))
-        {
-            ntStatus = m_SaveData.Initialize();
-        }
-    
-        if (!NT_SUCCESS(ntStatus))
-        {
-            return ntStatus;
+            DPF(D_ERROR, ("Stream format does not match the cable; stream is detached"));
         }
     }
 
@@ -483,19 +439,6 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
 
     RequestedSize_ -= RequestedSize_ % (m_pWfExt->Format.nBlockAlign);
     
-    if (!m_bCapture && (!g_DoNotCreateDataFiles))
-    {
-        NTSTATUS ntStatus;
-        
-        // Simple Audio Sample uses following buffer to hold data before writing to a file.
-        // Allocating larger buffer will reduce File I/O operations.
-        ntStatus = m_SaveData.SetMaxWriteSize(RequestedSize_ * 4);
-        if (!NT_SUCCESS(ntStatus))
-        {
-            return ntStatus;
-        }
-    }
-
     PHYSICAL_ADDRESS highAddress;
     highAddress.HighPart = 0;
     highAddress.LowPart = MAXULONG;
@@ -1198,10 +1141,10 @@ NTSTATUS CMiniportWaveRTStream::SetState
 
             KeReleaseSpinLock(&m_PositionSpinLock, oldIrql);
 
-            // Wait until all work items are completed.
-            if (!m_bCapture && !g_DoNotCreateDataFiles)
+            // Defensive: a stopped stream never feeds or drains the cable.
+            if (m_pCable)
             {
-                m_SaveData.WaitAllWorkItems();
+                m_pCable->Unregister(this);
             }
             break;
 
@@ -1244,6 +1187,13 @@ NTSTATUS CMiniportWaveRTStream::SetState
             }
             // This call updates the linear buffer and presentation positions.
             GetPositions(NULL, NULL, NULL);
+
+            // Leaving RUN: stop feeding/draining the cable. The render DMA buffer
+            // may be freed after this, so the cable must not touch it any more.
+            if (m_pCable)
+            {
+                m_pCable->Unregister(this);
+            }
             break;
 
         case KSSTATE_RUN:
@@ -1251,6 +1201,24 @@ NTSTATUS CMiniportWaveRTStream::SetState
             LARGE_INTEGER ullPerfCounterTemp;
             ullPerfCounterTemp = KeQueryPerformanceCounter(&m_ullPerformanceCounterFrequency);
             m_ullLastDPCTimeStamp = m_ullDmaTimeStamp = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, ullPerfCounterTemp);
+
+            // Join the cable clock at this exact instant and linear position.
+            if (m_pCable)
+            {
+                NTSTATUS cableStatus;
+                if (m_bCapture)
+                {
+                    cableStatus = m_pCable->RegisterCapture(this, m_ullLinearPosition, ullPerfCounterTemp);
+                }
+                else
+                {
+                    cableStatus = m_pCable->RegisterRender(this, m_pDmaBuffer, m_ulDmaBufferSize, m_ullLinearPosition, ullPerfCounterTemp);
+                }
+                if (!NT_SUCCESS(cableStatus))
+                {
+                    DPF(D_ERROR, ("Cable registration failed, 0x%x", cableStatus));
+                }
+            }
 
             if (m_ulNotificationIntervalMs > 0)
             {
@@ -1332,8 +1300,8 @@ VOID CMiniportWaveRTStream::UpdatePosition
 
     if (m_bCapture)
     {
-        // Write sine wave to buffer.
-        WriteBytes(ByteDisplacement);
+        // Fill the capture buffer from the cable (render audio, or silence).
+        WriteBytes(ilQPC, ByteDisplacement);
     }
     else
     {
@@ -1364,11 +1332,8 @@ VOID CMiniportWaveRTStream::UpdatePosition
             m_bLastBufferRendered = TRUE;
         }
 
-        if (!g_DoNotCreateDataFiles)
-        {
-            // Read from buffer and write to a file.
-            ReadBytes(ByteDisplacement);
-        }
+        // Hand the rendered audio to the cable.
+        ReadBytes(ilQPC);
     }
     
     // Increment the DMA position by the number of bytes displaced since the last
@@ -1391,30 +1356,36 @@ VOID CMiniportWaveRTStream::UpdatePosition
 #pragma code_seg()
 VOID CMiniportWaveRTStream::WriteBytes
 (
+    _In_ LARGE_INTEGER ilQPC,
     _In_ ULONG ByteDisplacement
 )
 /*++
 
 Routine Description:
 
-This function writes the audio buffer using a sine wave generator
-
-Arguments:
-
-ByteDisplacement - # of bytes to process.
+Capture path. Fills ByteDisplacement bytes of the DMA buffer, starting at the
+current linear position, with cable audio. Called at DISPATCH_LEVEL with
+m_PositionSpinLock held, before m_ullLinearPosition is advanced.
 
 --*/
 {
-    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
+    if (ByteDisplacement == 0 || m_pDmaBuffer == NULL || m_ulDmaBufferSize == 0)
+    {
+        return;
+    }
 
-    // Normally this will loop no more than once for a single wrap, but if
-    // many bytes have been displaced then this may loops many times.
+    if (m_pCable)
+    {
+        m_pCable->OnCaptureAdvance(this, ilQPC, m_pDmaBuffer, m_ulDmaBufferSize, m_ullLinearPosition, ByteDisplacement);
+        return;
+    }
+
+    // Detached stream: deliver digital silence.
+    ULONG bufferOffset = (ULONG)(m_ullLinearPosition % m_ulDmaBufferSize);
     while (ByteDisplacement > 0)
     {
         ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
-        
-        m_ToneGenerator.GenerateSine(m_pDmaBuffer + bufferOffset, runWrite);
-           	
+        RtlZeroMemory(m_pDmaBuffer + bufferOffset, runWrite);
         bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
         ByteDisplacement -= runWrite;
     }
@@ -1424,30 +1395,21 @@ ByteDisplacement - # of bytes to process.
 #pragma code_seg()
 VOID CMiniportWaveRTStream::ReadBytes
 (
-    _In_ ULONG ByteDisplacement
+    _In_ LARGE_INTEGER ilQPC
 )
 /*++
 
 Routine Description:
 
-This function reads the audio buffer and saves the data in a file.
-
-Arguments:
-
-ByteDisplacement - # of bytes to process.
+Render path. Lets the cable copy everything the audio engine has rendered up to
+ilQPC from the DMA buffer into the cable ring. Called at DISPATCH_LEVEL with
+m_PositionSpinLock held.
 
 --*/
 {
-    ULONG bufferOffset = m_ullLinearPosition % m_ulDmaBufferSize;
-
-    // Normally this will loop no more than once for a single wrap, but if
-    // many bytes have been displaced then this may loops many times.
-    while (ByteDisplacement > 0)
+    if (m_pCable)
     {
-        ULONG runWrite = min(ByteDisplacement, m_ulDmaBufferSize - bufferOffset);
-        m_SaveData.WriteData(m_pDmaBuffer + bufferOffset, runWrite);
-        bufferOffset = (bufferOffset + runWrite) % m_ulDmaBufferSize;
-        ByteDisplacement -= runWrite;
+        m_pCable->OnRenderAdvance(this, ilQPC);
     }
 }
 
@@ -1499,11 +1461,8 @@ Return Value:
         m_ulContentId = ulOldContentId;
     }
 
-    //
-    // Simple Audio Sample writes each stream seperately to disk. If the rights for this
-    // stream indicates that the stream is CopyProtected, stop writing to disk.
-    //
-    m_SaveData.Disable(drmRights->CopyProtect);
+    // The cable never writes audio to disk, so CopyProtect needs no action here.
+    UNREFERENCED_PARAMETER(drmRights);
 
     //
     // From MSDN:

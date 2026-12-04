@@ -14,8 +14,7 @@ Abstract:
 #ifndef _SIMPLEAUDIOSAMPLE_MINWAVERTSTREAM_H_
 #define _SIMPLEAUDIOSAMPLE_MINWAVERTSTREAM_H_
 
-#include "savedata.h"
-#include "ToneGenerator.h"
+#include "cable.h"
 
 //
 // Structure to store notifications events in a protected list
@@ -111,8 +110,7 @@ protected:
     PLONG                       m_plPeakMeter;
     PWAVEFORMATEXTENSIBLE       m_pWfExt;
     ULONG                       m_ulContentId;
-    CSaveData                   m_SaveData;
-    ToneGenerator               m_ToneGenerator;
+    CCable*                     m_pCable;           // cable shared with the opposite endpoint (NULL = detached)
     GUID                        m_SignalProcessingMode;
     BOOLEAN                     m_bEoSReceived;
     BOOLEAN                     m_bLastBufferRendered;
@@ -163,12 +161,13 @@ private:
 
     VOID WriteBytes
     (
+        _In_ LARGE_INTEGER ilQPC,
         _In_ ULONG ByteDisplacement
     );
-        
+
     VOID ReadBytes
     (
-        _In_ ULONG ByteDisplacement
+        _In_ LARGE_INTEGER ilQPC
     );
     
     VOID UpdatePosition

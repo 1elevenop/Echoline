@@ -75,9 +75,24 @@ Blueprint names differ from the real tree. Use these:
 | Stream transfer path | [driver/Source/Main/minwavertstream.cpp](driver/Source/Main/minwavertstream.cpp): `UpdatePosition` (~L1302) calls `WriteBytes` (capture, tone ~L1392) / `ReadBytes` (render, SaveData ~L1425); `TimerNotifyRT` (~L1547, `ExAllocateTimer` ~L243); `SetState` (~L1126+) |
 | Tone / file-save (to remove from the path) | `Source/Utilities/ToneGenerator.*`, `Source/Utilities/savedata.*` (`m_ToneGenerator`, `m_SaveData` in the stream) |
 | Render formats (CABLE Input) | [driver/Source/Filters/speakerwavtable.h](driver/Source/Filters/speakerwavtable.h): already 48k/16-bit/2ch |
-| Capture formats (CABLE Output) | [driver/Source/Filters/micarraywavtable.h](driver/Source/Filters/micarraywavtable.h): **32-bit** 48k 2ch, change to 16-bit |
+| Capture formats (CABLE Output) | [driver/Source/Filters/micarraywavtable.h](driver/Source/Filters/micarraywavtable.h): 48k / 16-bit / 2ch (changed from 32-bit in M1) |
+| Cable ring (pure C, unit-tested) | [driver/Source/Inc/CableRingCore.h](driver/Source/Inc/CableRingCore.h). Tests are in [tests/ring_test.c](tests/ring_test.c) |
+| Cable clock and lock-step logic | [driver/Source/Inc/cable.h](driver/Source/Inc/cable.h), [driver/Source/Main/cable.cpp](driver/Source/Main/cable.cpp) (`CCable`, owned by `CAdapterCommon::m_pCable`) |
 | Topology filters | `Source/Filters/speakertopo*`, `micarraytopo*`, `micarray1toptable.h`, `minipairs.h` |
 | INF (UTF-16 `.inx`, **no** `Package\*.inf` in source) | [driver/Source/Main/SimpleAudioSample.inx](driver/Source/Main/SimpleAudioSample.inx): HWID `ROOT\SimpleAudioSample`, `[Strings]` `SIMPLEAUDIOSAMPLE_SA.DeviceDesc` and `*.szPname` filter names, `TODO-Set-Provider`/`MfgName` |
 | Pool `new` operators | `Source/Inc/NewDelete.h`, `Source/Main/NewDelete.cpp` |
+
+## Status
+- **M0 done.**
+- **M1 code done; not compiled or VM-tested yet.**
+  - Ring and clock tests pass on the host. Build them from a VS x64 prompt in `tests/` with `cl /nologo /W4 /WX /I..\driver\Source\Inc ring_test.c`.
+  - Stream wiring:
+    - `SetState(RUN)` registers the stream with the cable at the same QPC used for its DMA timestamp.
+    - Leaving RUN, STOP and the destructor all unregister it.
+    - `UpdatePosition` → `ReadBytes(qpc)` → `CCable::OnRenderAdvance` for render, and `WriteBytes(qpc, bytes)` → `CCable::OnCaptureAdvance` for capture.
+  - The tone generator and SaveData are no longer used by the streams. Their sources are still compiled.
+- **Known leftovers for M3:**
+  - `NewAdapterCommon` still allows only **one adapter instance** (`m_AdapterInstances`), because of `CSaveData` statics. Remove both before multi-cable work.
+  - The sys/INF file names are still `simpleaudiosample.*`.
 
 Open M1 item: the name Windows shows for an endpoint ("Speakers", "Microphone array", …) comes from the topology pin category/name GUID plus the device description, not only from the `szPname` filter names. Check which one sets "CABLE Input" / "CABLE Output" in `mmsys.cpl`, then make that string per-cable in M3.

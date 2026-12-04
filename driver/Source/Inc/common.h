@@ -235,6 +235,8 @@ typedef struct _ENDPOINT_MINIPAIR
 // Defines
 //=============================================================================
 
+class CCable;   // cable.h
+
 DEFINE_GUID(IID_IAdapterCommon,
 0x7eda2950, 0xbf9f, 0x11d0, 0x87, 0x1f, 0x0, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
 
@@ -457,6 +459,12 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
     );
 
     STDMETHOD_(VOID, Cleanup)();
+
+    // Virtual cable shared by this adapter's render (Input) and capture (Output) endpoints.
+    STDMETHOD_(CCable*, GetCable)
+    (
+        THIS
+    ) PURE;
 
 };
 
