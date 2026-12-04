@@ -511,11 +511,14 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     }
 
     // ---- phase 3: silence after stop
-    wprintf(L"[3/3] Playback finished; recording 1.5 s more (must be silence)...\n");
+    // Stop the render stream like a real player does. A running stream with nothing new
+    // to play is not "stopped": in exclusive mode the device keeps cycling its buffer and
+    // replays the last ~100 ms, which the cable then (correctly) delivers.
+    rs.client->Stop();
+    wprintf(L"[3/3] Playback finished and stopped; recording 1.5 s more (must be silence)...\n");
     t0 = nowMs();
     while (nowMs() - t0 < 1500) { if (!cap.Drain(cs)) return 2; Sleep(2); }
     cap.Drain(cs);
-    rs.client->Stop();
     cs.client->Stop();
     rEp.dev->Release(); cEp.dev->Release();
 
