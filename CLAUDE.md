@@ -7,7 +7,7 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 
 ## Hard project rules
 - **Do not use agy / Antigravity in this project.** This overrides the global CLAUDE.md. Use Claude subagents only.
-- The **WDK is not installed on this host**. Driver code is edited here; the user builds and tests it on a Windows 11 VM. Never run `devcon`, `pnputil`, `bcdedit` or driver installs on the host.
+- The driver **builds on this host** with `.\build.ps1` (see Build setup). **Installing and testing happen only on the Windows 11 VM.** Never run `devcon`, `pnputil`, `bcdedit` or driver installs on the host.
 - Work one milestone step at a time and give a short diff summary after each step.
 - Read the real file before editing. If a symbol, file or macro differs from the docs, follow the repo and update this file.
 
@@ -57,12 +57,23 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
   5. Play a 1 kHz sine into Input and record Output in Audacity. Pass means no dropouts or clicks, and silence on stop.
   6. Run the stress tests with Driver Verifier on.
 
-## Build setup (found in M0)
-The upstream repo builds against the **NuGet WDK** (`Microsoft.Windows.WDK.x64` 10.0.28000.3231). [Directory.Build.props](Directory.Build.props) and [packages.config](packages.config) in the repo root import it from `packages\`. VS 2022 **BuildTools** with MSVC 14.44 is installed on this host, so a local compile can work after these steps:
-1. Install NuGet (`winget install Microsoft.NuGet`), then run `nuget restore packages.config -PackagesDirectory packages` from the repo root.
-2. Add the VS BuildTools component "MSVC v143 Spectre-mitigated libs". It is missing on this host, and WDK drivers link against it by default.
-3. Run `MSBuild driver\SimpleAudioSample.sln /p:Configuration=Debug /p:Platform=x64`.
-If you skip all of this, build on the VM or on a machine with the full WDK instead. Installing still happens on the VM only.
+## Build setup (working on this host since M1)
+**Build:** run `.\build.ps1` (Debug) or `.\build.ps1 -Configuration Release` from the repo root. The test-signed package lands in `driver\x64\<Config>\package\` (`SimpleAudioSample.sys`, `.inf`, `.cat`). Copy that folder to the VM.
+
+Prerequisites, all installed on this host:
+- VS 2022 BuildTools 17.14 with:
+  - MSVC v143 14.44
+  - **MSVC v143 Spectre-mitigated libs** (`Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre`)
+  - **Windows Driver Kit** (`Component.Microsoft.Windows.DriverKit.BuildTools`), which provides the `WindowsKernelModeDriver10.0` toolset
+- NuGet CLI (`winget install Microsoft.NuGet`).
+
+Gotchas that are already handled. Don't undo these fixes:
+- **NuGet WDK version is 10.0.26100.6584** in [packages.config](packages.config) and [Directory.Build.props](Directory.Build.props), together with `Microsoft.Windows.SDK.CPP(.x64)` of the same version, x64 only. Upstream's 10.0.28000.x only ships `DriverKit.Build.Tasks.18.0` (VS 2026) and fails on VS 2022 with MSB4062.
+- **`Directory.Build.props` anchors package paths** to the repo root with `$(MSBuildThisFileDirectory)`.
+- **[Directory.Build.targets](Directory.Build.targets) adds `bin\<ver>\x64` to `ExecutablePath`.** The x64 WDK package has no x86 tools, so without it stampinf isn't found.
+- **Use the 64-bit MSBuild** (`MSBuild\Current\Bin\amd64\MSBuild.exe`). With the 32-bit one, InfVerif/ApiValidator look for x86 tools and fail.
+- **NuGet source:** this host's NuGet.Config has no nuget.org source, so restore passes `-Source https://api.nuget.org/v3/index.json` (build.ps1 does this).
+- **Always build with `/nr:false`** (build.ps1 does this). Leftover MSBuild worker processes block the VS installer (exit code 8006).
 
 ## File map (upstream commit `bc620750290b6bd463a8168ade5e54255ab9cac7`, 2026-12-02)
 Blueprint names differ from the real tree. Use these:
@@ -84,7 +95,7 @@ Blueprint names differ from the real tree. Use these:
 
 ## Status
 - **M0 done.**
-- **M1 code done; not compiled or VM-tested yet.**
+- **M1 code done. Debug and Release builds are clean (warnings are errors, InfVerif and ApiValidator pass). Not VM-tested yet.**
   - Ring and clock tests pass on the host. Build them from a VS x64 prompt in `tests/` with `cl /nologo /W4 /WX /I..\driver\Source\Inc ring_test.c`.
   - Stream wiring:
     - `SetState(RUN)` registers the stream with the cable at the same QPC used for its DMA timestamp.
