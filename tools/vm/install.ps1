@@ -14,8 +14,11 @@ if ($bcd -notmatch 'testsigning\s+Yes') {
 }
 
 # 2. Trust the test certificate (avoids the 'Windows can't verify the publisher' prompt).
+# certutil instead of Import-Certificate: the latter can fail with E_ACCESSDENIED on the
+# machine Root store even when elevated.
 foreach ($store in 'Root', 'TrustedPublisher') {
-    Import-Certificate -FilePath .\VirtualCableTest.cer -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
+    $out = certutil -addstore -f $store .\VirtualCableTest.cer 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "certutil -addstore $store failed (exit $LASTEXITCODE):`n$out" }
 }
 Write-Host "Test certificate trusted."
 
