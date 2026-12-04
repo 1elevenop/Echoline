@@ -234,7 +234,8 @@ try {
     }
 
     Row '6.6' 'Uninstall while audio is playing' {
-        $r = Invoke-WhileStreaming { & C:\vcable\uninstall.ps1 }
+        # The VM's execution policy blocks .ps1 files; bypass it for this one process only.
+        $r = Invoke-WhileStreaming { powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\vcable\uninstall.ps1 }
         Log "---- 6.6 uninstall output:`n$($r.ActionOutput)`n---- background stream (exited=$($r.StreamExited), code=$($r.StreamExit)):`n$($r.StreamText)"
         Start-Sleep -Seconds 3
         $st = DevState; $eps = VM $endpointsSb
@@ -250,7 +251,7 @@ try {
     }
 
     Row '6.7' 'Reinstall, then play' {
-        $o = VM { & C:\vcable\install.ps1 2>&1 | Out-String }
+        $o = VM { powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\vcable\install.ps1 2>&1 | Out-String }
         Log "---- 6.7 install output:`n$o"
         $ready = Wait-CableReady
         if ($ready -and (Test-Loopback 10 'after reinstall')) { Add-Result '6.7' 'Reinstall' 'PASS' 'audio bit-exact after reinstall' }
@@ -265,9 +266,14 @@ try {
                     Where-Object { ($_.Id -eq 1001 -and $_.ProviderName -match 'WER-SystemErrorReporting') -or
                                    ($_.Id -eq 41 -and $_.ProviderName -match 'Kernel-Power') })
             $dumps = @(Get-ChildItem C:\Windows\Minidump -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $since })
-            [pscustomobject]@{ Events = ($ev | ForEach-Object { "$($_.TimeCreated) [$($_.Id)] $($_.Message -replace '\s+', ' ')" }); Dumps = ($dumps.FullName) }
+            # Counts are returned explicitly: an empty list does not survive remoting as "nothing".
+            [pscustomobject]@{
+                Count  = $ev.Count + $dumps.Count
+                Events = [string[]]@($ev | ForEach-Object { "$($_.TimeCreated) [$($_.Id)] $($_.Message -replace '\s+', ' ')" })
+                Dumps  = [string[]]@($dumps | ForEach-Object { $_.FullName })
+            }
         } @($vmStart)
-        if (-not $c.Events -and -not $c.Dumps) { Add-Result 'crash' 'No crash' 'PASS' 'no bugcheck or unexpected restart logged' }
+        if ([int]$c.Count -eq 0) { Add-Result 'crash' 'No crash' 'PASS' 'no bugcheck or unexpected restart logged' }
         else {
             Log "---- crash evidence:`n$($c.Events -join "`n")`n$($c.Dumps -join "`n")"
             Add-Result 'crash' 'No crash' 'FAIL' "blue screen/unexpected restart: $(@($c.Events)[0]) $($c.Dumps -join ', ')"
