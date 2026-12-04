@@ -11,7 +11,7 @@ Read this first when you come back. It covers where things stand, what's where, 
 | Design / blueprint | **Done.** [docs/ROADMAP.md](docs/ROADMAP.md) has the full design and milestones M0–M8. |
 | App look | **Done.** [vcable-manager-mockup.html](vcable-manager-mockup.html): double-click to open. It's an interactive mockup with simulated data. |
 | Driver code (M1) | **Restored from git and rebuilt 2026-12-04 (Step C done).** It builds clean and the tests pass. It has **not yet been installed in the VM.** Next is Step D. |
-| Test VM | **Created 2026-12-04.** The VM is `VCable-Test` (Hyper-V), with Test Mode confirmed in the VM. The login is in `outm\VCable-Test-login.txt`. Steps A and B are done. |
+| Test VM | **Created 2026-12-04.** The VM is `VCable-Test` (Hyper-V), with Test Mode confirmed in the VM. The login is in `out\vm\VCable-Test-login.txt`. Steps A and B are done. |
 | Windows 11 ISO | **Ready.** `Windows11_Client_x64_en-us_26300_9457.iso` is in this folder (8.43 GB, git-ignored). It was checked: Microsoft-signed `setup.exe`, contains **Windows 11 Pro**, build 26300.9457. Step A is done. |
 | Hyper-V on this PC | **Off.** The VM script turns it on (one reboot). |
 
