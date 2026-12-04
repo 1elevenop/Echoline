@@ -1,0 +1,83 @@
+# Virtual Audio Cable (Windows 11 x64, WaveRT kernel driver)
+
+## Goal
+Each cable has an **Input** endpoint (render) and an **Output** endpoint (capture). Everything played into Input comes out of Output with near-zero added latency and no audio loss. Output gives digital silence (zeros) when nothing is playing. You can run as many cables as you want, created and managed by our own `vcable` app.
+
+Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blueprint, superseded where they differ: [docs/blueprint-v0.md](docs/blueprint-v0.md).
+
+## Hard project rules
+- **Do not use agy / Antigravity in this project.** This overrides the global CLAUDE.md. Use Claude subagents only.
+- The **WDK is not installed on this host**. Driver code is edited here; the user builds and tests it on a Windows 11 VM. Never run `devcon`, `pnputil`, `bcdedit` or driver installs on the host.
+- Work one milestone step at a time and give a short diff summary after each step.
+- Read the real file before editing. If a symbol, file or macro differs from the docs, follow the repo and update this file.
+
+## Layout
+- `driver/`: fork of `microsoft/Windows-driver-samples/audio/simpleaudiosample` (upstream commit recorded in the File map below). Solution `SimpleAudioSample.sln`, `x64` (Debug for the VM, Release for packaging).
+- `manager/`: `vcable` core library, CLI and GUI (C# .NET 8, P/Invoke SetupAPI/CfgMgr32). Starts at M4.
+- `tests/`: user-mode unit tests for the ring logic. Starts at M2.
+- `docs/`: roadmap and blueprint.
+
+## Audio format contract (v1, locked)
+48,000 Hz, 16-bit PCM, 2 channels (`KSAUDIO_SPEAKER_STEREO`). That is 4 bytes per frame, 192,000 B/s, and 1,920 B per 10 ms. Both endpoints of a cable must expose exactly the same format, with min = max in the data ranges. More formats come in M6, but the two sides of a cable always share one format and the driver never converts.
+
+## Core design (do not regress)
+1. **One clock per cable.** `cableFrame = (QPC_now - epoch) * rate / QPC_freq`. Render and capture positions both come from it, so they never drift. Never give streams their own clocks, and never use free-running FIFOs between them.
+2. **Lock-step `CCable::Advance(now)`.** Under the cable spinlock, any position update (timer DPC or `GetPosition`) first copies render DMA → ring for `[lastRender, now)`, then ring → capture DMA for `[lastCapture - L, now - L)`. `L` is the safety margin in frames: default 0, configurable.
+3. **Time-indexed ring with chunk tags.** The ring is indexed by absolute frame `mod N` (N = 1 s). It is split into 1 ms chunks, each tagged with the absolute chunk number that last wrote it. A chunk whose tag doesn't match reads as **zeros**. That means silence when idle, no stale replay, and no Reset race.
+4. Copies always handle **DMA buffer wrap** (two-piece copy) and use **whole frames only**.
+5. **Multi-cable means one root devnode per cable** (hardware ID `ROOT\VirtualAudioCable`). Per-cable config lives in the devnode's `Device Parameters` key: `CableName`, `SampleRate`, `BitsPerSample`, `Channels`, `SafetyFrames`. Endpoint names are "<CableName> Input" and "<CableName> Output". The defaults are "CABLE Input" and "CABLE Output".
+6. Glitch counters and peak levels are exposed through a custom KS property set for the manager.
+
+## Kernel rules (never violate)
+1. No user-mode C++: no STL, exceptions, RTTI or global `new`/`delete`. Use the sample's tagged pool `new (POOL_FLAG_NON_PAGED, TAG)`.
+2. Everything touched in the audio path (timer DPC, `Advance`, `ReadBytes`/`WriteBytes` replacements) is **non-paged** memory from `ExAllocatePool2(POOL_FLAG_NON_PAGED, ...)`. Code on that path must not live in a `PAGED_CODE` section.
+3. No sleeping or blocking at `DISPATCH_LEVEL`. Use only `KSPIN_LOCK`, never `KMUTEX`/`FAST_MUTEX` in the timer or position paths.
+4. Clean teardown: every allocation is freed with `ExFreePoolWithTag`, and `Cleanup()` is safe to call twice. Nothing leaks on unload or surprise removal.
+5. Keep SAL annotations (`_In_`, `_Out_`, `_IRQL_requires_max_`, …) so WDK Code Analysis stays clean.
+6. Ring core logic is written so it can be compiled in user mode for unit tests: no kernel calls inside the pure index and copy math.
+
+## Roadmap (summary; details in docs/ROADMAP.md)
+- **M0** Setup: CLAUDE.md, git, pristine sample commit, file map. The user installs WDK 10.0.26100 and sets up the VM.
+- **M1** One working cable: ring, `CCable`, locked format tables, stream wiring, INF rename.
+- **M2** Hardening: ring unit tests, WPP, Driver Verifier, stress, latency measurement.
+- **M3** Multiple cables: per-instance config and per-instance friendly names.
+- **M4** `vcable` CLI: list/add/remove/rename/set/restart.
+- **M5** GUI manager: level meters, glitch counters, tray icon.
+- **M6** More formats.
+- **M7** Low latency: packet mode, small IAudioClient3 periods, 3–6 ms target.
+- **M8** Installer and production signing (the user's EV cert / Partner Center).
+
+## Verification
+- **Here, every step:** review the diff against the kernel rules. Grep the audio path for paged allocations, `std::` and blocking calls. Check the `.vcxproj` file lists. From M2 on, run the ring unit tests.
+- **On the VM (the user):**
+  1. Build `Debug|x64`.
+  2. Run `bcdedit /set testsigning on` and reboot.
+  3. Run `devcon install SimpleAudioSample.inf ROOT\VirtualAudioCable`, or `vcable add` from M4 on.
+  4. Check Device Manager for a clean device and `mmsys.cpl` for the endpoints.
+  5. Play a 1 kHz sine into Input and record Output in Audacity. Pass means no dropouts or clicks, and silence on stop.
+  6. Run the stress tests with Driver Verifier on.
+
+## Build setup (found in M0)
+The upstream repo builds against the **NuGet WDK** (`Microsoft.Windows.WDK.x64` 10.0.28000.3231). [Directory.Build.props](Directory.Build.props) and [packages.config](packages.config) in the repo root import it from `packages\`. VS 2022 **BuildTools** with MSVC 14.44 is installed on this host, so a local compile can work after these steps:
+1. Install NuGet (`winget install Microsoft.NuGet`), then run `nuget restore packages.config -PackagesDirectory packages` from the repo root.
+2. Add the VS BuildTools component "MSVC v143 Spectre-mitigated libs". It is missing on this host, and WDK drivers link against it by default.
+3. Run `MSBuild driver\SimpleAudioSample.sln /p:Configuration=Debug /p:Platform=x64`.
+If you skip all of this, build on the VM or on a machine with the full WDK instead. Installing still happens on the VM only.
+
+## File map (upstream commit `bc620750290b6bd463a8168ade5e54255ab9cac7`, 2026-12-02)
+Blueprint names differ from the real tree. Use these:
+| Concern | Real location |
+|---|---|
+| `IAdapterCommon` interface (add `GetCable()`) | [driver/Source/Inc/common.h](driver/Source/Inc/common.h) (`DECLARE_INTERFACE_(IAdapterCommon…)` ~L248) |
+| `CAdapterCommon` class + `Init`/dtor | [driver/Source/Main/common.cpp](driver/Source/Main/common.cpp) (class ~L35). There is no `adaptercommon.h` |
+| DriverEntry / AddDevice / StartDevice | [driver/Source/Main/adapter.cpp](driver/Source/Main/adapter.cpp) |
+| Stream → adapter | `m_pMiniport->GetAdapterCommObj()` ([minwavert.h](driver/Source/Main/minwavert.h) ~L203, weak ref `m_pAdapterCommon`) |
+| Stream transfer path | [driver/Source/Main/minwavertstream.cpp](driver/Source/Main/minwavertstream.cpp): `UpdatePosition` (~L1302) calls `WriteBytes` (capture, tone ~L1392) / `ReadBytes` (render, SaveData ~L1425); `TimerNotifyRT` (~L1547, `ExAllocateTimer` ~L243); `SetState` (~L1126+) |
+| Tone / file-save (to remove from the path) | `Source/Utilities/ToneGenerator.*`, `Source/Utilities/savedata.*` (`m_ToneGenerator`, `m_SaveData` in the stream) |
+| Render formats (CABLE Input) | [driver/Source/Filters/speakerwavtable.h](driver/Source/Filters/speakerwavtable.h): already 48k/16-bit/2ch |
+| Capture formats (CABLE Output) | [driver/Source/Filters/micarraywavtable.h](driver/Source/Filters/micarraywavtable.h): **32-bit** 48k 2ch, change to 16-bit |
+| Topology filters | `Source/Filters/speakertopo*`, `micarraytopo*`, `micarray1toptable.h`, `minipairs.h` |
+| INF (UTF-16 `.inx`, **no** `Package\*.inf` in source) | [driver/Source/Main/SimpleAudioSample.inx](driver/Source/Main/SimpleAudioSample.inx): HWID `ROOT\SimpleAudioSample`, `[Strings]` `SIMPLEAUDIOSAMPLE_SA.DeviceDesc` and `*.szPname` filter names, `TODO-Set-Provider`/`MfgName` |
+| Pool `new` operators | `Source/Inc/NewDelete.h`, `Source/Main/NewDelete.cpp` |
+
+Open M1 item: the name Windows shows for an endpoint ("Speakers", "Microphone array", …) comes from the topology pin category/name GUID plus the device description, not only from the `szPname` filter names. Check which one sets "CABLE Input" / "CABLE Output" in `mmsys.cpl`, then make that string per-cable in M3.

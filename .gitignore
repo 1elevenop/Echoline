@@ -1,0 +1,10 @@
+packages/
+.vs/
+x64/
+ARM64/
+Debug/
+Release/
+*.user
+*.aps
+*.log
+.claude/
