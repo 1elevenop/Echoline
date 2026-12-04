@@ -28,11 +28,22 @@ function Step($msg) { Write-Host "`n== $msg" -ForegroundColor Cyan }
 
 # ---------------------------------------------------------------- 0. Prerequisites
 Step "Checking prerequisites"
-$hv = Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All
-if ($hv.State -ne 'Enabled') {
-    Write-Host "Hyper-V is not enabled. Enabling it now (needs a reboot)..."
-    Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All -NoRestart | Out-Null
-    Write-Warning "Reboot the PC, then run this script again with the same arguments."
+# dism.exe instead of Get-/Enable-WindowsOptionalFeature: those DISM cmdlets fail with
+# "Class not registered" in PowerShell 7. dism.exe works in every PowerShell.
+# /English keeps the output parseable on non-English Windows.
+$info = & dism.exe /English /Online /Get-FeatureInfo /FeatureName:Microsoft-Hyper-V-All 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw "dism.exe could not query Hyper-V (exit $LASTEXITCODE):`n$info" }
+$state = if ($info -match '(?m)^State\s*:\s*(.+?)\s*$') { $Matches[1] } else { 'Unknown' }
+Write-Host "Hyper-V feature state: $state"
+if ($state -eq 'Enable Pending') {
+    Write-Warning "Hyper-V is installed but waiting for a reboot. Reboot the PC, then run this script again."
+    exit 2
+}
+if ($state -ne 'Enabled') {
+    Write-Host "Hyper-V is not enabled. Enabling it now (takes a few minutes, then needs a reboot)..."
+    & dism.exe /English /Online /Enable-Feature /FeatureName:Microsoft-Hyper-V-All /All /NoRestart
+    if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) { throw "Enabling Hyper-V failed (dism exit $LASTEXITCODE)." }
+    Write-Warning "Hyper-V enabled. Reboot the PC, then run this script again with the same arguments."
     exit 2
 }
 Import-Module Hyper-V
@@ -54,7 +65,20 @@ try {
     $drive = ($mount | Get-Volume).DriveLetter
     $wim = @("${drive}:\sources\install.wim", "${drive}:\sources\install.esd") | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $wim) { throw "No sources\install.wim/.esd on the ISO - not a Windows install ISO?" }
-    $editions = (Get-WindowsImage -ImagePath $wim).ImageName
+    # Read the edition names from the WIM/ESD header's XML block (Get-WindowsImage is a
+    # DISM cmdlet and fails in PowerShell 7). Header field rhXmlData sits at offset 72:
+    # 7-byte size, 1 flag byte, 8-byte offset; the XML is UTF-16 and never compressed.
+    $fs = [IO.File]::OpenRead($wim)
+    try {
+        $br = New-Object IO.BinaryReader($fs)
+        $fs.Position = 72
+        $hdr = $br.ReadBytes(24)
+        $xmlSize = [BitConverter]::ToInt64([byte[]]($hdr[0..6] + [byte]0), 0)
+        $xmlOff  = [BitConverter]::ToInt64($hdr, 8)
+        $fs.Position = $xmlOff
+        $wimXml = [xml]([Text.Encoding]::Unicode.GetString($br.ReadBytes([int]$xmlSize)).TrimStart([char]0xFEFF))
+    } finally { $fs.Close() }
+    $editions = @($wimXml.WIM.IMAGE | ForEach-Object { $_.NAME })
     if ($editions -notcontains $Edition) {
         throw "Edition '$Edition' is not on this ISO. Available: $($editions -join ', '). Re-run with -Edition '<one of these>'."
     }
