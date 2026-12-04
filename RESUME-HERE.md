@@ -106,23 +106,23 @@ Commit history, newest first:
 Run the git command in section 3, then `.\build.ps1`.
 
 ### Step D: Test the cable in the VM (milestone M1)
-1. Copy the driver into the VM, as Administrator:
+1. **Install the driver into the VM from your PC.** Use an Administrator PowerShell **on your PC**, not inside the VM:
    ```powershell
-   .\tools\copy-bundle-to-vm.ps1
+   cd "C:\src\Echoline"
+   .\tools\install-in-vm.ps1
    ```
-2. **Connect to the VM:** Hyper-V Manager → right-click **VCable-Test** → **Connect** → Show Options → Local Resources → Remote audio → **Play on this computer** → Connect. Log in with the saved password.
-3. **Inside the VM:** open PowerShell **as Administrator** and run:
-   ```powershell
-   cd C:\vcable
-   Set-ExecutionPolicy -Scope Process Bypass
-   .\install.ps1
-   ```
-4. Follow `docs/VM-TEST-M1.md` (restored in Step C), Parts 2–7:
+   - **What it does:** starts the VM if needed, copies the bundle to `C:\vcable`, trusts the test certificate, creates the cable device, and prints the device status and the VM's audio endpoints.
+   - **Options:** add `-Build` to rebuild the driver first, or `-Reinstall` to replace an existing cable device.
+   - **Two windows, don't mix them up:**
+     - Commands with `C:\src\…` run on **your PC**.
+     - Commands with `C:\vcable` run **inside the VM**, in the window titled "VCable-Test on MYPC – Virtual Machine Connection".
+2. **Connect to the VM:** Hyper-V Manager → right-click **VCable-Test** → **Connect** → Connect, and log in with the saved password. Sound plays on your PC by default.
+3. Follow `docs/VM-TEST-M1.md` (restored in Step C), Parts 2–7:
    - check the device and endpoint names;
    - record a 1 kHz tone through the cable in Audacity;
    - check for silence when idle;
    - run the stress tests and Driver Verifier.
-5. Fill in the report template at the bottom of that guide and give it to Claude.
+4. Fill in the report template at the bottom of that guide and give it to Claude.
 
 ### Step E: Then, in order
 - Fix whatever the VM test finds.
