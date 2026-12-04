@@ -12,7 +12,7 @@ Read this first when you come back. It covers where things stand, what's where, 
 | App look | **Done.** [vcable-manager-mockup.html](vcable-manager-mockup.html): double-click to open. It's an interactive mockup with simulated data. |
 | Driver code (M1) | **Written, builds clean, simulation-tested, never run on real Windows yet.** It was removed from the folder on request, but is **safe in git** (see section 3). |
 | Test VM | **Script ready, not run yet.** [tools/new-test-vm.ps1](tools/new-test-vm.ps1). It needs the Windows 11 ISO and Hyper-V turned on. |
-| Windows 11 ISO | Download had **not finished** (`Downloads\Unconfirmed 958117.crdownload`, 0.09 GB). Expected file: `Windows11_Client_x64_en-us_26300_9457.iso` (~8.4 GB, Insider build 26300). |
+| Windows 11 ISO | **Ready.** `Windows11_Client_x64_en-us_26300_9457.iso` is in this folder (8.43 GB, git-ignored). It was checked: Microsoft-signed `setup.exe`, contains **Windows 11 Pro**, build 26300.9457. Step A is done. |
 | Hyper-V on this PC | **Off.** The VM script turns it on (one reboot). |
 
 **What has been proven so far** (host-only, no real Windows driver test yet):
@@ -95,7 +95,7 @@ Commit history, newest first:
 1. Open **PowerShell as Administrator**:
    ```powershell
    cd "C:\src\Echoline"
-   .\tools\new-test-vm.ps1 -IsoPath "$env:USERPROFILE\Downloads\Windows11_Client_x64_en-us_26300_9457.iso"
+   .\tools\new-test-vm.ps1 -IsoPath ".\Windows11_Client_x64_en-us_26300_9457.iso"
    ```
 2. **First run:** it turns Hyper-V on and asks you to **reboot**. Reboot, then run the same command again.
 3. **Second run:** it does everything alone. It creates the VM, installs Windows 11 Pro with the local user `tester`, turns on Test Mode, installs Audacity and DebugView, and saves the checkpoint `clean-testmode`. Don't type in the VM while it runs.
