@@ -54,11 +54,13 @@ static uint64_t SplitMix(uint64_t x)
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
     return x ^ (x >> 31);
 }
+// Keep the test signal at about -12 dBFS (|s| <= 8191). A full-scale signal makes the
+// Windows audio engine's output limiter engage (seen as -0.6 dB, 31-frame look-ahead,
+// r = 0.979 on two different cables), which is engine behaviour, not the cable's.
 static int16_t SafeSample(uint16_t v)
 {
-    int16_t s = (int16_t)v;
+    int16_t s = (int16_t)((int)(v % 16383u) - 8191);
     if (s == 0) s = 1;               // never 0, so a real frame is never mistaken for silence
-    if (s == -32768) s = -32767;     // keep symmetric range (exact through float conversion)
     return s;
 }
 // Frame n packed as (L & 0xFFFF) | (R << 16).
@@ -68,6 +70,20 @@ static uint32_t SeqFrame(uint64_t n)
     uint16_t l = (uint16_t)SafeSample((uint16_t)(h & 0xFFFF));
     uint16_t r = (uint16_t)SafeSample((uint16_t)((h >> 16) & 0xFFFF));
     return (uint32_t)l | ((uint32_t)r << 16);
+}
+
+// Captured float sample -> 16-bit value. Exact for values that started as k/32768.
+static int16_t FloatTo16(float x)
+{
+    double v = (double)x * 32768.0;
+    v = v < 0 ? v - 0.5 : v + 0.5;           // round half away from zero
+    if (v > 32767.0) v = 32767.0;
+    if (v < -32768.0) v = -32768.0;
+    return (int16_t)v;
+}
+static uint32_t PackFloats(float l, float r)
+{
+    return (uint32_t)(uint16_t)FloatTo16(l) | ((uint32_t)(uint16_t)FloatTo16(r) << 16);
 }
 
 // ---------------------------------------------------------------- devices
@@ -153,18 +169,26 @@ struct Stream
 static bool OpenStream(IMMDevice* dev, bool isRender, Stream& s)
 {
     CHECK_HR(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&s.client), L"Activate IAudioClient");
-    WAVEFORMATEX wfx = {};
-    wfx.wFormatTag = WAVE_FORMAT_PCM;
-    wfx.nChannels = CH;
-    wfx.nSamplesPerSec = RATE;
-    wfx.wBitsPerSample = 16;
-    wfx.nBlockAlign = CH * 2;
-    wfx.nAvgBytesPerSec = RATE * wfx.nBlockAlign;
-    // Ask for 16-bit PCM; the engine converts exactly (int16 -> float -> int16) and no
-    // resampling happens because the cable runs at 48 kHz too.
-    DWORD flags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    // Use the engine's own mix format (32-bit float). Asking for 16-bit PCM with
+    // AUTOCONVERTPCM inserts a resampler filter even at 48 -> 48 kHz, which smooths and
+    // delays the signal (seen as r=0.979, -0.6 dB, 31-frame lag on two different cables).
+    // Float k/32768 values pass the engine's float <-> 16-bit device conversion exactly.
+    WAVEFORMATEX* mix = nullptr;
+    CHECK_HR(s.client->GetMixFormat(&mix), L"GetMixFormat");
+    bool isFloat = mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
+                   (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+                    ((WAVEFORMATEXTENSIBLE*)mix)->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT);
+    if (!isFloat || mix->wBitsPerSample != 32 || mix->nSamplesPerSec != RATE || mix->nChannels != CH)
+    {
+        fwprintf(stderr, L"ERROR: engine mix format is not 48000 Hz 32-bit float stereo (%lu Hz, %u-bit, %u ch)\n",
+                 mix->nSamplesPerSec, mix->wBitsPerSample, mix->nChannels);
+        CoTaskMemFree(mix);
+        return false;
+    }
     REFERENCE_TIME dur = isRender ? 1000000 : 2000000;   // 100 ms render buffer, 200 ms capture
-    CHECK_HR(s.client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, dur, 0, &wfx, nullptr), L"IAudioClient::Initialize");
+    HRESULT hr = s.client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, dur, 0, mix, nullptr);
+    CoTaskMemFree(mix);
+    CHECK_HR(hr, L"IAudioClient::Initialize");
     CHECK_HR(s.client->GetBufferSize(&s.bufferFrames), L"GetBufferSize");
     if (isRender) CHECK_HR(s.client->GetService(__uuidof(IAudioRenderClient), (void**)&s.render), L"GetService(render)");
     else          CHECK_HR(s.client->GetService(__uuidof(IAudioCaptureClient), (void**)&s.capture), L"GetService(capture)");
@@ -194,8 +218,9 @@ struct Capture
             if ((fl & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) && packetsSeen > 0) discontinuities++;
             packetsSeen++;
             packets.push_back({ frames.size(), qpc });
-            const uint32_t* src = (const uint32_t*)data;
-            for (UINT32 i = 0; i < n; i++) frames.push_back((fl & AUDCLNT_BUFFERFLAGS_SILENT) ? 0u : src[i]);
+            const float* src = (const float*)data;
+            for (UINT32 i = 0; i < n; i++)
+                frames.push_back((fl & AUDCLNT_BUFFERFLAGS_SILENT) ? 0u : PackFloats(src[2 * i], src[2 * i + 1]));
             CHECK_HR(s.capture->ReleaseBuffer(n), L"Capture ReleaseBuffer");
         }
     }
@@ -395,7 +420,13 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         BYTE* buf = nullptr;
         CHECK_HR(rs.render->GetBuffer(n, &buf), L"Render GetBuffer");
         uint32_t* dst = (uint32_t*)buf;
-        for (UINT32 i = 0; i < n; i++) dst[i] = SeqFrame(written + i);
+        float* fdst = (float*)dst;
+        for (UINT32 i = 0; i < n; i++)
+        {
+            uint32_t fr = SeqFrame(written + i);
+            fdst[2 * i]     = (float)(int16_t)(fr & 0xFFFF) / 32768.0f;
+            fdst[2 * i + 1] = (float)(int16_t)(fr >> 16) / 32768.0f;
+        }
         CHECK_HR(rs.render->ReleaseBuffer(n, 0), L"Render ReleaseBuffer");
         written += n;
         return true;
@@ -451,8 +482,14 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         wprintf(L"\nRESULT: FAIL - nothing from the playback side arrived at the recording side.\n");
         return 1;
     }
-    std::unordered_map<uint32_t, uint64_t> head;            // first 5 s of the signal -> index
-    for (uint64_t n = 0; n < total && n < 5ull * RATE; n++) head.emplace(SeqFrame(n), n);
+    // Precompute the whole signal once and index it (frame value -> first index), so the
+    // analysis is O(frames) even when the recording is badly damaged.
+    std::vector<uint32_t> seq((size_t)total);
+    for (uint64_t n = 0; n < total; n++) seq[(size_t)n] = SeqFrame(n);
+    std::unordered_map<uint32_t, uint64_t> head;
+    head.reserve((size_t)total);
+    for (uint64_t n = 0; n < total; n++) head.emplace(seq[(size_t)n], n);
+    auto S = [&](uint64_t n) -> uint32_t { return n < total ? seq[(size_t)n] : 0xFFFFFFFFu; };
     // The first non-zero frame should be signal frame 0. Allow a few odd frames before it
     // (counted as corrupt) so one stray sample doesn't hide an otherwise perfect run.
     size_t junkBeforeSignal = 0;
@@ -465,7 +502,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         auto it = head.find(c[j]);
         if (it == head.end()) continue;
         uint64_t k = it->second;
-        if (c[j + 1] == SeqFrame(k + 1) && c[j + 2] == SeqFrame(k + 2) && c[j + 3] == SeqFrame(k + 3))
+        if (c[j + 1] == S(k + 1) && c[j + 2] == S(k + 2) && c[j + 3] == S(k + 3))
         { junkBeforeSignal = j - i0; i0 = j; k0 = k; synced = true; break; }
     }
     if (!synced)
@@ -480,28 +517,42 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     uint64_t matched = 0, dropped = 0, repeated = 0, corrupt = junkBeforeSignal, silentInside = 0, silentRuns = 0;
     uint64_t e = k0;
     size_t i = i0;
+    int shown = 0;
     while (i < c.size() && e < total)
     {
-        if (c[i] == SeqFrame(e)) { matched++; i++; e++; continue; }
+        if (c[i] == S(e)) { matched++; i++; e++; continue; }
         if (c[i] == 0)
         {
             silentRuns++;
             while (i < c.size() && c[i] == 0) { silentInside++; i++; }
             if (i >= c.size()) break;
         }
-        // resync: find where c[i..i+3] sits in the signal near e
+        // resync: look the frame up in the index and confirm with the next 3 frames
         bool found = false;
         if (i + 4 <= c.size())
         {
-            uint64_t lo = e > 96000 ? e - 96000 : 0, hi = std::min<uint64_t>(total - 4, e + 96000);
-            for (uint64_t j = lo; j <= hi && !found; j++)
-                if (c[i] == SeqFrame(j) && c[i + 1] == SeqFrame(j + 1) && c[i + 2] == SeqFrame(j + 2) && c[i + 3] == SeqFrame(j + 3))
+            auto it = head.find(c[i]);
+            if (it != head.end())
+            {
+                uint64_t j = it->second;
+                if (c[i + 1] == S(j + 1) && c[i + 2] == S(j + 2) && c[i + 3] == S(j + 3))
                 {
                     if (j > e) dropped += j - e; else repeated += e - j;
                     e = j; found = true;
                 }
+            }
         }
-        if (!found) { corrupt++; i++; e++; }
+        if (!found)
+        {
+            if (shown < 5)
+            {
+                uint32_t g = c[i], x = S(e);
+                wprintf(L"  mismatch at signal frame %llu: got (%d,%d) expected (%d,%d)\n", (unsigned long long)e,
+                        (int16_t)(g & 0xFFFF), (int16_t)(g >> 16), (int16_t)(x & 0xFFFF), (int16_t)(x >> 16));
+                shown++;
+            }
+            corrupt++; i++; e++;
+        }
     }
     uint64_t missingAtEnd = total > e ? total - e : 0;
     size_t tailNonZero = 0;

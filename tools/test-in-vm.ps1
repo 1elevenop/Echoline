@@ -35,14 +35,21 @@ while (-not $session) {
     }
 }
 try {
-    Invoke-Command -Session $session { New-Item -ItemType Directory -Force C:\vcable | Out-Null }
+    Invoke-Command -Session $session {
+        New-Item -ItemType Directory -Force C:\vcable | Out-Null
+        Get-Process vcable_test -ErrorAction SilentlyContinue | Stop-Process -Force   # leftover from an interrupted run
+    }
     Copy-Item -ToSession $session -Path $exe -Destination 'C:\vcable\vcable_test.exe' -Force
     Write-Host "Running the loopback test in '$VMName' ($Seconds s)...`n" -ForegroundColor Cyan
-    $rc = Invoke-Command -Session $session -ArgumentList $Seconds -ScriptBlock {
+    # Return the report as text: Out-Host inside a remote session prints in the VM, not here.
+    $res = Invoke-Command -Session $session -ArgumentList $Seconds -ScriptBlock {
         param($Seconds)
-        & C:\vcable\vcable_test.exe --seconds $Seconds 2>&1 | Out-Host
-        $LASTEXITCODE
+        $text = & C:\vcable\vcable_test.exe --seconds $Seconds 2>&1 | Out-String
+        [pscustomobject]@{ Text = $text; Rc = $LASTEXITCODE }
     }
+    Write-Host $res.Text
+    $rc = $res.Rc
+    $res.Text | Set-Content (Join-Path $root 'out\vm\last-loopback-report.txt')
 }
 finally { Remove-PSSession $session -ErrorAction SilentlyContinue }
 
