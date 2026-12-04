@@ -48,6 +48,7 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 - **M8** Installer and production signing (the user's EV cert / Partner Center).
 
 ## Verification
+VM test guide for M1: [docs/VM-TEST-M1.md](docs/VM-TEST-M1.md). Build the VM bundle with `.\tools\make-vm-bundle.ps1`, which creates `out\vm-bundle-<Config>\` (package, cert, devcon, and the VM scripts in `tools\vm\`). The `tools\vm\*.ps1` scripts are for the **VM only**.
 - **Here, every step:** review the diff against the kernel rules. Grep the audio path for paged allocations, `std::` and blocking calls. Check the `.vcxproj` file lists. From M2 on, run the ring unit tests.
 - **On the VM (the user):**
   1. Build `Debug|x64`.
