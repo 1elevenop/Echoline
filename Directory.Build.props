@@ -1,0 +1,10 @@
+<Project>
+  <!-- NuGet WDK/SDK (restore with: nuget restore packages.config -PackagesDirectory packages -Source https://api.nuget.org/v3/index.json).
+       Paths are anchored to this file's folder so projects in subfolders find them. x64 only. -->
+  <PropertyGroup>
+    <VCablePkgs>$(MSBuildThisFileDirectory)packages\</VCablePkgs>
+  </PropertyGroup>
+  <Import Project="$(VCablePkgs)Microsoft.Windows.WDK.x64.10.0.26100.6584\build\native\Microsoft.Windows.WDK.x64.props" Condition="Exists('$(VCablePkgs)Microsoft.Windows.WDK.x64.10.0.26100.6584\build\native\Microsoft.Windows.WDK.x64.props') and '$(Platform)' == 'x64'"/>
+  <Import Project="$(VCablePkgs)Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.x64.props" Condition="Exists('$(VCablePkgs)Microsoft.Windows.SDK.CPP.x64.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.x64.props') and '$(Platform)' == 'x64'"/>
+  <Import Project="$(VCablePkgs)Microsoft.Windows.SDK.CPP.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.props" Condition="Exists('$(VCablePkgs)Microsoft.Windows.SDK.CPP.10.0.26100.6584\build\native\Microsoft.Windows.SDK.cpp.props')"/>
+</Project>
