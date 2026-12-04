@@ -48,8 +48,7 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 - **M8** Installer and production signing (the user's EV cert / Partner Center).
 
 ## Verification
-VM test guide for M1: [docs/VM-TEST-M1.md](docs/VM-TEST-M1.md). **Test VM is automated:** `tools
-ew-test-vm.ps1 -IsoPath <win11.iso>` (host, admin) creates the Hyper-V VM unattended, using the answer file in `toolsmsetup\`. It saves the login to `outm\`. `tools\copy-bundle-to-vm.ps1` copies the bundle in through Guest Services. Build the VM bundle with `.\tools\make-vm-bundle.ps1`, which creates `out\vm-bundle-<Config>\` (package, cert, devcon, and the VM scripts in `tools\vm\`). The `tools\vm\*.ps1` scripts are for the **VM only**.
+VM test guide for M1: [docs/VM-TEST-M1.md](docs/VM-TEST-M1.md). **Test VM is automated:** `tools\new-test-vm.ps1 -IsoPath <win11.iso>` (host, admin) creates the Hyper-V VM unattended, using the answer file in `tools\vmsetup\`. It saves the login to `out\vm\`. `tools\copy-bundle-to-vm.ps1` copies the bundle in through Guest Services. Build the VM bundle with `.\tools\make-vm-bundle.ps1`, which creates `out\vm-bundle-<Config>\` (package, cert, devcon, and the VM scripts in `tools\vm\`). The `tools\vm\*.ps1` scripts are for the **VM only**.
 - **Here, every step:** review the diff against the kernel rules. Grep the audio path for paged allocations, `std::` and blocking calls. Check the `.vcxproj` file lists. Run `tests/ring_test.c` and `tests/cable_sim_test.c`. Both must pass. Run a Code Analysis build for driver changes.
 - **On the VM (the user):**
   1. Build `Debug|x64`.
