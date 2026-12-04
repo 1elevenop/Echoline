@@ -459,20 +459,24 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     bool haveLatencyRef = false;
     UINT64 clockFreq = 0; rs.clock->GetFrequency(&clockFreq);
 
+    // After the signal, play 200 ms of zeros before stopping (longer than the 100 ms render
+    // buffer), like a real player ending a track. Otherwise the stream runs dry between the
+    // last frame and Stop() and the device replays stale buffer content for a moment.
+    const uint64_t feedTotal = total + RATE / 5;
     auto Feed = [&]() -> bool {
         UINT32 pad = 0;
         CHECK_HR(rs.client->GetCurrentPadding(&pad), L"GetCurrentPadding");
         if (pad == 0 && written > 0 && written < total) starved++;
         UINT32 room = rs.bufferFrames - pad;
-        if (room == 0 || written >= total) return true;
-        UINT32 n = (UINT32)std::min<uint64_t>(room, total - written);
+        if (room == 0 || written >= feedTotal) return true;
+        UINT32 n = (UINT32)std::min<uint64_t>(room, feedTotal - written);
         BYTE* buf = nullptr;
         CHECK_HR(rs.render->GetBuffer(n, &buf), L"Render GetBuffer");
         uint32_t* dst = (uint32_t*)buf;
         float* fdst = (float*)dst;
         for (UINT32 i = 0; i < n; i++)
         {
-            uint32_t fr = SeqFrame(written + i);
+            uint32_t fr = (written + i < total) ? SeqFrame(written + i) : 0u;
             if (rs.pcm16) { dst[i] = fr; continue; }
             fdst[2 * i]     = (float)(int16_t)(fr & 0xFFFF) / 32768.0f;
             fdst[2 * i + 1] = (float)(int16_t)(fr >> 16) / 32768.0f;
@@ -497,7 +501,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
                 haveLatencyRef = true;
             }
         }
-        if (written >= total)
+        if (written >= feedTotal)
         {
             UINT32 pad = 0; rs.client->GetCurrentPadding(&pad);
             if (pad == 0) break;                            // everything played
@@ -608,8 +612,16 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         }
     }
     uint64_t missingAtEnd = total > e ? total - e : 0;
-    size_t tailNonZero = 0;
-    for (; i < c.size(); i++) if (c[i]) tailNonZero++;
+    size_t tailNonZero = 0, tailStart = i, tailFirst = 0;
+    for (; i < c.size(); i++) if (c[i]) { if (!tailNonZero) tailFirst = i; tailNonZero++; }
+    if (tailNonZero)
+    {
+        auto it = head.find(c[tailFirst]);
+        wprintf(L"  first non-zero frame after the signal: %zu frames after its end, (%d,%d), %s\n",
+                tailFirst - tailStart, (int16_t)(c[tailFirst] & 0xFFFF), (int16_t)(c[tailFirst] >> 16),
+                it != head.end() ? L"a copy of an earlier signal frame (stale replay)" : L"not a signal frame");
+        if (it != head.end()) wprintf(L"    = signal frame %llu\n", (unsigned long long)it->second);
+    }
 
     double latencyMs = -1;
     if (haveLatencyRef)
