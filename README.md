@@ -7,6 +7,13 @@ Each cable adds two audio devices: whatever you play into **Input (*name*)** com
 Make as many cables as you like, each with its own format (44.1 to 192 kHz, 16/24-bit or
 32-bit float, mono to 7.1), and watch their levels in the Echoline app.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cables-midnight.png">
+  <img alt="The Echoline app showing one cable with its Input and Output devices and level meters" src="docs/screenshots/cables-light.png">
+</picture>
+
+Step-by-step guide: [docs/INSTALL.md](docs/INSTALL.md).
+
 ## Before you install: read the limitations
 
 Echoline's driver is **not signed by Microsoft yet**. Windows only loads unsigned kernel

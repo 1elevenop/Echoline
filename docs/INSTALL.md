@@ -4,8 +4,6 @@ This guide is for Windows 11 on an Intel or AMD PC. Read the
 [limitations in the README](../README.md#before-you-install-read-the-limitations) first: Echoline
 needs **Secure Boot off** and **Windows test mode on** until the driver is signed by Microsoft.
 
-<!-- Screenshots go in docs/images/. Each "Screenshot:" line names the file to add. -->
-
 ## 1. Before you start
 
 | Check | How |
@@ -31,8 +29,6 @@ PC straight into the UEFI/BIOS setup.
 
 The menu names differ by PC maker. Search "<your PC model> disable Secure Boot" if you cannot find it.
 
-Screenshot: `docs/images/install-secure-boot-check.png` (the installer's Secure Boot message)
-
 ## 4. Run the installer
 
 1. Double-click **Install.cmd** and press **Yes** on the Administrator prompt.
@@ -44,8 +40,6 @@ Screenshot: `docs/images/install-secure-boot-check.png` (the installer's Secure 
 You now have one cable named **Echoline**, the app in the Start menu, and the `echoline` command.
 A "Test Mode" watermark shows in the bottom-right corner of the desktop. That is expected.
 
-Screenshot: `docs/images/install-done.png` (the finished installer window)
-
 ## 5. Check that it works
 
 1. Open **Settings > System > Sound**. You see **Input (Echoline)** under Output devices and
@@ -56,8 +50,7 @@ Screenshot: `docs/images/install-done.png` (the finished installer window)
 4. In any recording app (OBS, Audacity, Discord), pick **Output (Echoline)** as the microphone.
    You hear or record the music.
 
-Screenshot: `docs/images/sound-settings.png` (the two Echoline devices in Sound settings)
-Screenshot: `docs/images/app-cables.png` (the Echoline app with a playing cable)
+![The Echoline app with one cable: Input (Echoline) on the left, Output (Echoline) on the right, level meters below](screenshots/cables-light.png)
 
 ## 6. Everyday use
 
@@ -72,7 +65,12 @@ Screenshot: `docs/images/app-cables.png` (the Echoline app with a playing cable)
 
 `echoline help` lists every command. Changing cables needs administrator rights; reading levels does not.
 
-Screenshot: `docs/images/app-add-cable.png` (the Add cable dialog)
+![The Add a cable dialog: name, sample rate, bit depth, channels and safety gap](screenshots/add-cable-light.png)
+
+**Settings** has the theme (System, Light or Midnight), Reduce motion, and whether closing the window
+keeps Echoline in the tray. Each cable's own format and latency are in that cable's settings.
+
+![The Settings page with Theme, Reduce motion and Keep running in the tray](screenshots/settings.png)
 
 ## 7. Uninstall
 
