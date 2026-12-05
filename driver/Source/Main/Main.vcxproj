@@ -316,7 +316,7 @@
     <ClCompile Include="cable.cpp"><WppEnabled>true</WppEnabled><WppScanConfigurationData>..\Inc\trace.h</WppScanConfigurationData><WppKernelMode>true</WppKernelMode><AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(IntDir)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="common.cpp"><WppEnabled>true</WppEnabled><WppScanConfigurationData>..\Inc\trace.h</WppScanConfigurationData><WppKernelMode>true</WppKernelMode><AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(IntDir)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="mintopo.cpp" />
-    <ClCompile Include="minwavert.cpp" />
+    <ClCompile Include="minwavert.cpp"><WppEnabled>true</WppEnabled><WppScanConfigurationData>..\Inc\trace.h</WppScanConfigurationData><WppKernelMode>true</WppKernelMode><AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(IntDir)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="minwavertstream.cpp"><WppEnabled>true</WppEnabled><WppScanConfigurationData>..\Inc\trace.h</WppScanConfigurationData><WppKernelMode>true</WppKernelMode><AdditionalIncludeDirectories>%(AdditionalIncludeDirectories);$(IntDir)</AdditionalIncludeDirectories></ClCompile>
     <ClCompile Include="newdelete.cpp" />
     <ResourceCompile Include="SimpleAudioSample.rc" />

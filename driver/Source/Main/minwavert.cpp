@@ -19,6 +19,8 @@ Abstract:
 #include "minwavert.h"
 #include "minwavertstream.h"
 #include "micarraywavtable.h"
+#include "trace.h"
+#include "minwavert.tmh"
 
 #define EFFECTS_LIST_COUNT 2
 
@@ -226,6 +228,8 @@ Arguments:
     // Virtual cable: every streaming pin supports exactly one format, this cable's
     // (BuildCableFormatTables). Answer with it if the client's range allows it.
     //
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_STREAM, "Intersection pin %lu: client major %!GUID! sub %!GUID! spec %!GUID! size %lu",
+                PinId, &ClientDataRange->MajorFormat, &ClientDataRange->SubFormat, &ClientDataRange->Specifier, ClientDataRange->FormatSize);
     if (!IsEqualGUIDAligned(ClientDataRange->Specifier, KSDATAFORMAT_SPECIFIER_WAVEFORMATEX) ||
         m_pCableTables == NULL)
     {
@@ -1190,6 +1194,12 @@ CMiniportWaveRT::IsFormatSupported
     {
         return STATUS_INVALID_PARAMETER;
     }
+    if (_pDataFormat->FormatSize >= sizeof(KSDATAFORMAT_WAVEFORMATEX))
+    {
+        PWAVEFORMATEX w = reinterpret_cast<PWAVEFORMATEX>(_pDataFormat + 1);
+        TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_STREAM, "IsFormatSupported pin %lu: sub %!GUID! tag %u %lu Hz %u-bit %u ch align %u",
+                    _ulPin, &_pDataFormat->SubFormat, w->wFormatTag, w->nSamplesPerSec, w->wBitsPerSample, w->nChannels, w->nBlockAlign);
+    }
 
     cPinFormats = GetPinSupportedDeviceFormats(_ulPin, &pPinFormats);
 
@@ -1219,8 +1229,9 @@ CMiniportWaveRT::IsFormatSupported
             break;
         }
 
-        // WAVEFORMATEXTENSIBLE VALIDATION
+        // WAVEFORMATEXTENSIBLE VALIDATION (the extensible part must really be there)
         if (pWaveFormat->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) { continue; }
+        if (_pDataFormat->FormatSize < sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE)) { continue; }
 
         PWAVEFORMATEXTENSIBLE pWaveFormatExt = reinterpret_cast<PWAVEFORMATEXTENSIBLE>(pWaveFormat);
         if (pWaveFormatExt->Samples.wValidBitsPerSample != pFormat->WaveFormatExt.Samples.wValidBitsPerSample) { continue; }
@@ -1284,7 +1295,10 @@ CMiniportWaveRT::PropertyHandlerProposedFormat
         return ntStatus;
     }
 
-    cbMinSize = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE);
+    // A proposed format may be a plain WAVEFORMATEX: Windows proposes float formats as
+    // WAVE_FORMAT_IEEE_FLOAT without the extensible part. The sample insisted on the extensible
+    // size, so a float-only cable got no endpoints at all (M6). IsFormatSupported checks the rest.
+    cbMinSize = sizeof(KSDATAFORMAT_WAVEFORMATEX);
    
     // Handle KSPROPERTY_TYPE_BASICSUPPORT query
     if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
@@ -1302,6 +1316,12 @@ CMiniportWaveRT::PropertyHandlerProposedFormat
     }
     if (PropertyRequest->ValueSize < cbMinSize)
     {
+        if (PropertyRequest->ValueSize >= sizeof(KSDATAFORMAT))
+        {
+            PKSDATAFORMAT p = (PKSDATAFORMAT)PropertyRequest->Value;
+            TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_STREAM, "Proposed format too small: %lu bytes, sub %!GUID! spec %!GUID!",
+                        PropertyRequest->ValueSize, &p->SubFormat, &p->Specifier);
+        }
         return STATUS_BUFFER_TOO_SMALL;
     }
 
@@ -1312,6 +1332,10 @@ CMiniportWaveRT::PropertyHandlerProposedFormat
     else if (PropertyRequest->Verb & KSPROPERTY_TYPE_SET)
     {
         pKsFormat = (PKSDATAFORMAT)PropertyRequest->Value;
+        if (pKsFormat->FormatSize > PropertyRequest->ValueSize)
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
         ntStatus = IsFormatSupported(kspPin->PinId, IsSystemCapturePin(kspPin->PinId) || FALSE, pKsFormat);
         if (!NT_SUCCESS(ntStatus))
         {
@@ -1844,6 +1868,9 @@ Return Value:
     {
         ntStatus = PropertyHandler_CableCounters(PropertyRequest, pWaveHelper);
     }
+
+    TraceEvents(TRACE_LEVEL_VERBOSE, TRACE_STREAM, "Filter property %!GUID! id %lu verb 0x%lx -> %!STATUS!",
+                PropertyRequest->PropertyItem->Set, PropertyRequest->PropertyItem->Id, PropertyRequest->Verb, ntStatus);
 
     pWaveHelper->Release();
 

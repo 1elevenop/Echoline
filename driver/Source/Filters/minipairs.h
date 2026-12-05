@@ -74,11 +74,12 @@ PHYSICALCONNECTIONTABLE SpeakerTopologyPhysicalConnections[] =
 //
 // M7: packet size constraints, published on each wave filter's device interface as
 // DEVPKEY_KsAudio_PacketSize_Constraints2. Windows uses them for IAudioClient3 low-latency shared
-// mode: the engine may run this endpoint with periods down to MinPacketPeriodInHns. 2 ms is what
-// tests/cable_sim_test.c (100 ns math, 0.5 ms timer) shows the cable keeps exact at every rate.
+// mode: the engine may run this endpoint with periods down to MinPacketPeriodInHns. 3 ms is what
+// tests/cable_sim_test.c (100 ns math, 0.5 ms timer) keeps exact at every rate for 10 minutes
+// under the heavy-jitter scenario; 2 ms passes at 48/96/192 kHz but not at 44.1 kHz.
 // Each pin lists exactly the processing modes it exposes (render: DEFAULT, capture: RAW).
 //
-#define VCABLE_MIN_PACKET_PERIOD_HNS    20000       // 2 ms
+#define VCABLE_MIN_PACKET_PERIOD_HNS    30000       // 3 ms
 
 static
 KSAUDIO_PACKETSIZE_CONSTRAINTS2 SpeakerWavePacketSizeConstraints =
