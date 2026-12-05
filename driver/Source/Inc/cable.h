@@ -132,6 +132,9 @@ public:
     VOID NoteDetachedStream()                { InterlockedIncrement(&m_DetachedStreams); }
 
 private:
+    _IRQL_requires_max_(DISPATCH_LEVEL)
+    VOID TraceRegister(_In_ PCSTR Side, _In_ PVOID Owner, _In_ int Result);   // WPP, cable.cpp
+
     KSPIN_LOCK      m_Lock;
     CABLE_CORE      m_Core;         // guarded by m_Lock
     PVOID           m_RingMemory;

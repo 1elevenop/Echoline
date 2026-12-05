@@ -4,6 +4,8 @@
 #include "endpoints.h"
 #include "minwavert.h"
 #include "minwavertstream.h"
+#include "trace.h"
+#include "minwavertstream.tmh"
 #define MINWAVERTSTREAM_POOLTAG 'SRWM'
 
 #pragma warning (disable : 4127)
@@ -329,6 +331,10 @@ Return Value:
             // blue-screens a machine with no debugger attached.
             DPF(D_TERSE, ("Stream format does not match the cable; stream is detached (%u Hz, block %u)",
                           m_pWfExt->Format.nSamplesPerSec, m_pWfExt->Format.nBlockAlign));
+            TraceEvents(TRACE_LEVEL_WARNING, TRACE_STREAM,
+                        "%s stream %p detached: format %lu Hz, block %u does not match the cable",
+                        m_bCapture ? "Capture" : "Render", this,
+                        m_pWfExt->Format.nSamplesPerSec, m_pWfExt->Format.nBlockAlign);
             if (pCable != NULL)
             {
                 pCable->NoteDetachedStream();

@@ -14,6 +14,8 @@ Abstract:
 
 #include "definitions.h"
 #include "cable.h"
+#include "trace.h"
+#include "cable.tmh"
 
 #pragma code_seg()
 
@@ -99,6 +101,9 @@ NTSTATUS CCable::Initialize
     {
         ExFreePoolWithTag(mem, VCABLE_POOLTAG);
     }
+    TraceEvents(result == CABLE_CORE_OK ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_ERROR, TRACE_CABLE,
+                "Cable ring init: %lu Hz, %lu B/frame, safety %lu frames -> %!STATUS!",
+                SampleRate, BlockAlign, SafetyFrames, CableCoreToNtStatus(result));
     return CableCoreToNtStatus(result);
 }
 
@@ -118,6 +123,7 @@ VOID CCable::Cleanup()
     if (mem != NULL)
     {
         ExFreePoolWithTag(mem, VCABLE_POOLTAG);
+        TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CABLE, "Cable ring freed");
     }
 }
 
@@ -136,6 +142,7 @@ NTSTATUS CCable::RegisterRender
     KeAcquireSpinLock(&m_Lock, &irql);
     int result = CableCore_RegisterRender(&m_Core, Owner, DmaBuffer, DmaBufferSize, LinearBytes, Qpc.QuadPart);
     KeReleaseSpinLock(&m_Lock, irql);
+    TraceRegister("render", Owner, result);
     return CableCoreToNtStatus(result);
 }
 
@@ -152,6 +159,7 @@ NTSTATUS CCable::RegisterCapture
     KeAcquireSpinLock(&m_Lock, &irql);
     int result = CableCore_RegisterCapture(&m_Core, Owner, LinearBytes, Qpc.QuadPart);
     KeReleaseSpinLock(&m_Lock, irql);
+    TraceRegister("capture", Owner, result);
     return CableCoreToNtStatus(result);
 }
 
@@ -161,8 +169,28 @@ VOID CCable::Unregister(PVOID Owner)
 {
     KIRQL irql;
     KeAcquireSpinLock(&m_Lock, &irql);
+    const BOOLEAN wasRegistered = Owner != NULL && (m_Core.RenderOwner == Owner || m_Core.CaptureOwner == Owner);
     CableCore_Unregister(&m_Core, Owner);
     KeReleaseSpinLock(&m_Lock, irql);
+    if (!wasRegistered)
+    {
+        return;     // Unregister is called on every exit from RUN and again on teardown
+    }
+    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CABLE,
+                "Stream %p unregistered; totals: underrun %I64u, render skipped %I64u, refused %I64u, detached %ld",
+                Owner, m_Core.UnderrunFrames, m_Core.RenderSkippedFrames, m_Core.BusyRejects, m_DetachedStreams);
+}
+
+//=============================================================================
+// Register outcome plus the glitch totals so far; a refused stream is a WARNING.
+// Counters are read without the lock: monotonic 64-bit values, at worst one update old.
+_Use_decl_annotations_
+VOID CCable::TraceRegister(PCSTR Side, PVOID Owner, int Result)
+{
+    TraceEvents(Result == CABLE_CORE_OK ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_WARNING, TRACE_CABLE,
+                "Stream %p register %s -> %!STATUS!; totals: underrun %I64u, render skipped %I64u, refused %I64u, detached %ld",
+                Owner, Side, CableCoreToNtStatus(Result),
+                m_Core.UnderrunFrames, m_Core.RenderSkippedFrames, m_Core.BusyRejects, m_DetachedStreams);
 }
 
 //=============================================================================

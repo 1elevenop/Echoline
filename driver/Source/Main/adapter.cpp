@@ -22,6 +22,8 @@ Abstract:
 #include "definitions.h"
 #include "endpoints.h"
 #include "minipairs.h"
+#include "trace.h"
+#include "adapter.tmh"
 
 typedef void (*fnPcDriverUnload) (PDRIVER_OBJECT);
 fnPcDriverUnload gPCDriverUnloadRoutine = NULL;
@@ -119,6 +121,9 @@ Environment:
     {
         WdfDriverMiniportUnload(WdfGetDriver());
     }
+
+    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "Driver unloaded");
+    WPP_CLEANUP(DriverObject);
 Done:
     return;
 }
@@ -285,6 +290,11 @@ Return Value:
 
     DPF(D_TERSE, ("[DriverEntry]"));
 
+    // WPP first, so every later failure can be traced. Every exit with an error
+    // below goes through 'Done', which calls WPP_CLEANUP; DriverUnload calls it too.
+    WPP_INIT_TRACING(DriverObject, RegistryPathName);
+    TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "Driver loading");
+
     // Copy registry Path name in a global variable to be used by modules inside driver.
     // !! NOTE !! Inside this function we are initializing the registrypath, so we MUST NOT add any failing calls
     // before the following call.
@@ -361,8 +371,11 @@ Done:
         }
 
         ReleaseRegistryStringBuffer();
+
+        TraceEvents(TRACE_LEVEL_ERROR, TRACE_DRIVER, "DriverEntry failed %!STATUS!", ntStatus);
+        WPP_CLEANUP(DriverObject);
     }
-    
+
     return ntStatus;
 } // DriverEntry
 

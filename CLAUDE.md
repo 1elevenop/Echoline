@@ -94,10 +94,12 @@ Blueprint names differ from the real tree. Use these:
 | Topology filters | `Source/Filters/speakertopo*`, `micarraytopo*`, `micarray1toptable.h`, `minipairs.h` |
 | INF (UTF-16 `.inx`, **no** `Package\*.inf` in source) | [driver/Source/Main/SimpleAudioSample.inx](driver/Source/Main/SimpleAudioSample.inx): HWID `ROOT\SimpleAudioSample`, `[Strings]` `SIMPLEAUDIOSAMPLE_SA.DeviceDesc` and `*.szPname` filter names, `TODO-Set-Provider`/`MfgName` |
 | Pool `new` operators | `Source/Inc/NewDelete.h`, `Source/Main/NewDelete.cpp` |
+| Diagnostic counters (KS property for tools) | [driver/Source/Inc/vcableprops.h](driver/Source/Inc/vcableprops.h), handler in `minwavert.cpp` |
+| WPP tracing | [driver/Source/Inc/trace.h](driver/Source/Inc/trace.h) (provider `{57e62192-4086-4873-b2ae-9b602c0f6db6}`). WPP is enabled per file in `Main.vcxproj` (`adapter.cpp`, `cable.cpp`, `minwavertstream.cpp`); a new traced file needs the same metadata plus `#include "<file>.tmh"` after `trace.h`. Capture with `tools\trace-in-vm.ps1` |
 
 ## Status
 - **M0 done.**
-- **M1 code done. Debug and Release builds are clean (warnings are errors, InfVerif and ApiValidator pass). VM loopback test passes bit-exact in exclusive mode (2026-12-05, `tools\test-in-vm.ps1 -Exclusive`). Passes after a VM restart too. Open: M1 stress/Verifier not run.**
+- **M1 code done. Debug and Release builds are clean (warnings are errors, InfVerif and ApiValidator pass). VM loopback test passes bit-exact in exclusive mode (2026-12-05, `tools\test-in-vm.ps1 -Exclusive`). Passes after a VM restart too. Stress and Driver Verifier pass (`tools\stress-in-vm.ps1 -Verifier`).**
   - Ring and clock tests pass on the host. Build them from a VS x64 prompt in `tests/` with `cl /nologo /W4 /WX /I..\driver\Source\Inc ring_test.c`.
   - Stream wiring:
     - `SetState(RUN)` registers the stream with the cable at the same QPC used for its DMA timestamp.
@@ -109,6 +111,8 @@ Blueprint names differ from the real tree. Use these:
   - **Simulation:** `tests/cable_sim_test.c` runs the real `CableCore.h` against a model of the sample's position, timer and notification math and of the audio engine. The model includes jitter, late DPCs, GetPosition polling and pause/resume. Build with `cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c`, then run `cable_sim_test.exe [minutes]`.
   - Result: 1.5 h simulated with 0 lost, repeated or stale frames, a constant 49-frame latency, and 0 underruns.
   - The informational scenarios show `L = 0` underrunning, and a 30 ms-starved engine glitching on any driver.
+  - VM tools: `latency-in-vm.ps1` (exclusive: median 12.0 ms, 10.9–12.3 ms, 2026-12-05), `trace-in-vm.ps1` (WPP), stress row 6.3 via `vcable_test.exe --switch-default` (needs a second playback device: "Remote Audio" in a VMConnect enhanced session).
+  - Shared-mode tests from the remote PowerShell session record silence while nobody is signed in to the VM; exclusive mode is unaffected. Run shared-mode tests while signed in.
 - **Known leftovers for M3:**
   - `NewAdapterCommon` still allows only **one adapter instance** (`m_AdapterInstances`), because of `CSaveData` statics. Remove both before multi-cable work.
   - The sys/INF file names are still `simpleaudiosample.*`.

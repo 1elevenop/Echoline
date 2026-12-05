@@ -15,7 +15,10 @@
 //      mismatch) plays/records only silence, so either counter going up = FAIL.
 //
 // Usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list]
-// Exit code: 0 = PASS, 1 = FAIL, 2 = could not run.
+//                        [--switch-default N]   (stress row 6.3: flip the default playback device
+//                                                 between the cable and another device N times while
+//                                                 playing, then run a 10 s loopback)
+// Exit code: 0 = PASS, 1 = FAIL, 2 = could not run, 3 = --switch-default found no second device.
 //
 // Build (VS x64 tools prompt): cl /nologo /W4 /EHsc /O2 vcable_test.cpp ole32.lib setupapi.lib
 
@@ -515,6 +518,136 @@ static void Diagnose(const std::vector<uint32_t>& c, size_t i0)
     else                         wprintf(L"  -> not recognisably the played signal: resampled, mixed with other audio, or wrong endpoint pair.\n");
 }
 
+// ---------------------------------------------------------------- --switch-default (stress row 6.3)
+// Windows has no public API to change the default device. IPolicyConfig is the
+// undocumented interface the Sound control panel itself uses (stable since Windows 7).
+interface DECLSPEC_UUID("f8679f50-850a-41cf-9c72-430f290290c8") IPolicyConfig : public IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE GetMixFormat(PCWSTR, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetDeviceFormat(PCWSTR, INT, WAVEFORMATEX**) = 0;
+    virtual HRESULT STDMETHODCALLTYPE ResetDeviceFormat(PCWSTR) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDeviceFormat(PCWSTR, WAVEFORMATEX*, WAVEFORMATEX*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetProcessingPeriod(PCWSTR, INT, PINT64, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetProcessingPeriod(PCWSTR, PINT64) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetShareMode(PCWSTR, void*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetPropertyValue(PCWSTR, const PROPERTYKEY&, PROPVARIANT*) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole) = 0;
+    virtual HRESULT STDMETHODCALLTYPE SetEndpointVisibility(PCWSTR, INT) = 0;
+};
+class DECLSPEC_UUID("870af99c-171d-4f9e-af0d-e63df40c2bc9") CPolicyConfigClient;
+
+static std::wstring DeviceId(IMMDevice* d)
+{
+    LPWSTR id = nullptr;
+    std::wstring s;
+    if (SUCCEEDED(d->GetId(&id))) { s = id; CoTaskMemFree(id); }
+    return s;
+}
+
+static bool SetDefaultAll(IPolicyConfig* pc, const std::wstring& id)
+{
+    for (ERole r : { eConsole, eMultimedia, eCommunications })
+        CHECK_HR(pc->SetDefaultEndpoint(id.c_str(), r), L"SetDefaultEndpoint");
+    return true;
+}
+
+// Like a media player that follows the default device: open the CURRENT default, play a
+// tone for `ms`, then drop the stream without Stop() (as an app does when the default
+// moves away under it).
+static bool PlayOnDefault(IMMDeviceEnumerator* en, DWORD ms, std::wstring& playedOn)
+{
+    IMMDevice* d = nullptr;
+    CHECK_HR(en->GetDefaultAudioEndpoint(eRender, eConsole, &d), L"GetDefaultAudioEndpoint");
+    playedOn = DeviceName(d);
+    Stream s;
+    bool ok = OpenStream(d, true, s);
+    d->Release();
+    if (!ok) return false;
+    uint64_t n = 0;
+    auto Feed = [&]() -> bool {
+        UINT32 pad = 0;
+        CHECK_HR(s.client->GetCurrentPadding(&pad), L"GetCurrentPadding");
+        UINT32 room = s.bufferFrames - pad;
+        if (!room) return true;
+        BYTE* buf = nullptr;
+        CHECK_HR(s.render->GetBuffer(room, &buf), L"Render GetBuffer");
+        float* f = (float*)buf;
+        for (UINT32 i = 0; i < room; i++, n++) f[2 * i] = f[2 * i + 1] = 0.25f * (float)sin(2 * 3.14159265 * 440.0 * (double)n / RATE);
+        CHECK_HR(s.render->ReleaseBuffer(room, 0), L"Render ReleaseBuffer");
+        return true;
+    };
+    if (!Feed()) return false;
+    CHECK_HR(s.client->Start(), L"render Start");
+    DWORD t0 = GetTickCount();
+    while (GetTickCount() - t0 < ms) { if (!Feed()) return false; Sleep(5); }
+    return true;   // ~Stream releases the client while it is still running
+}
+
+// Returns 0 = PASS, 1 = FAIL, 2 = could not run, 3 = no second playback device to switch to.
+static int RunSwitchDefault(int cycles, const std::wstring& cableMatch)
+{
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)))
+    { fwprintf(stderr, L"ERROR: cannot create MMDeviceEnumerator\n"); return 2; }
+    std::vector<Endpoint> all;
+    FindEndpoints(en, eRender, L"", all, false);       // "" matches every active playback endpoint
+    std::wstring cableId, otherId, cableName, otherName, adapterId;
+    for (auto& e : all)
+    {
+        if (ContainsI(e.name, cableMatch)) { if (cableId.empty()) { cableId = DeviceId(e.dev); cableName = e.name; adapterId = e.adapter; } }
+        else if (otherId.empty()) { otherId = DeviceId(e.dev); otherName = e.name; }
+    }
+    ReleaseAll(all);
+    if (cableId.empty()) { fwprintf(stderr, L"ERROR: cable playback endpoint not found. Try --list.\n"); en->Release(); return 2; }
+    if (otherId.empty())
+    {
+        wprintf(L"No second playback device is active, so there is no other default to switch to.\n"
+                L"Open the VM in an enhanced session (VMConnect), which adds 'Remote Audio', and run this\n"
+                L"from a command prompt in the VM window.\n");
+        en->Release();
+        return 3;
+    }
+    IMMDevice* def = nullptr;
+    std::wstring originalId;
+    if (SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &def))) { originalId = DeviceId(def); def->Release(); }
+
+    IPolicyConfig* pc = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), (void**)&pc)))
+    { fwprintf(stderr, L"ERROR: cannot create the policy config object\n"); en->Release(); return 2; }
+
+    VCABLE_COUNTERS before = {}, after = {};
+    const bool haveCounters = ReadCableCounters(adapterId, before);
+    wprintf(L"Switching the default playback device %d times while playing:\n  cable: %s\n  other: %s\n",
+            cycles, cableName.c_str(), otherName.c_str());
+    int rc = 0;
+    for (int i = 0; i < cycles && rc == 0; i++)
+    {
+        std::wstring on1, on2;
+        if (!SetDefaultAll(pc, cableId) || !PlayOnDefault(en, 1500, on1) ||
+            !SetDefaultAll(pc, otherId) || !PlayOnDefault(en, 1500, on2)) { rc = 2; break; }
+        bool ok = on1 == cableName && on2 == otherName;
+        wprintf(L"  cycle %d: played on '%s', then on '%s'  %s\n", i + 1, on1.c_str(), on2.c_str(), ok ? L"ok" : L"WRONG DEVICE");
+        if (!ok) rc = 1;
+    }
+    SetDefaultAll(pc, originalId.empty() ? cableId : originalId);
+    pc->Release();
+    en->Release();
+    if (rc == 2) return 2;
+
+    if (haveCounters && ReadCableCounters(adapterId, after))
+    {
+        unsigned long long busy = (unsigned long long)(after.BusyRejects - before.BusyRejects);
+        unsigned long long detached = (unsigned long long)(after.DetachedStreams - before.DetachedStreams);
+        wprintf(L"Driver: streams refused (busy): %llu\nDriver: streams detached      : %llu\n", busy, detached);
+        if (busy || detached) rc = 1;
+    }
+    else wprintf(L"warning: cannot read the driver's cable counters.\n");
+    wprintf(L"Switching: %s\n\nDefault restored. Checking the cable still carries audio bit-exact:\n\n", rc ? L"FAIL" : L"ok");
+    return rc;
+}
+
 // ---------------------------------------------------------------- main test
 static int Run(int seconds, const std::wstring& renderMatch, const std::wstring& captureMatch, bool listOnly)
 {
@@ -810,6 +943,7 @@ int wmain(int argc, wchar_t** argv)
     int seconds = 30;
     std::wstring renderMatch = L"Virtual Audio Cable", captureMatch = L"Virtual Audio Cable";
     bool list = false;
+    int switchCycles = 0;
     for (int a = 1; a < argc; a++)
     {
         std::wstring s = argv[a];
@@ -818,14 +952,27 @@ int wmain(int argc, wchar_t** argv)
         else if (s == L"--capture" && a + 1 < argc) captureMatch = argv[++a];
         else if (s == L"--list") list = true;
         else if (s == L"--exclusive") g_exclusive = true;
-        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list]\n"); return 2; }
+        else if (s == L"--switch-default" && a + 1 < argc) switchCycles = _wtoi(argv[++a]);
+        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list] [--switch-default N]\n"); return 2; }
     }
     if (seconds < 3) seconds = 3;
     if (seconds > 1200) seconds = 1200;
 
     timeBeginPeriod(1);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) { fwprintf(stderr, L"ERROR: CoInitializeEx\n"); return 2; }
-    int rc = Run(seconds, renderMatch, captureMatch, list);
+    int rc;
+    if (switchCycles > 0)
+    {
+        // Stress row 6.3. The switching runs in shared mode (like a normal player), then a
+        // short loopback proves the cable still works after its stream was yanked away.
+        bool exclusive = g_exclusive;
+        g_exclusive = false;
+        int sw = RunSwitchDefault(switchCycles, renderMatch);
+        g_exclusive = exclusive;
+        if (sw >= 2) rc = sw;
+        else { rc = Run(std::min(seconds, 10), renderMatch, captureMatch, false); if (rc == 0 && sw) rc = 1; }
+    }
+    else rc = Run(seconds, renderMatch, captureMatch, list);
     CoUninitialize();
     timeEndPeriod(1);
     return rc;
