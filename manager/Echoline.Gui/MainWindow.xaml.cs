@@ -1,40 +1,75 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Echoline.Core;
+using Echoline.Gui.Controls;
 
 namespace Echoline.Gui;
 
 /// <summary>
-/// The cable list with live meters. Levels are polled 20 times a second; the list, states and
-/// counters every 2 seconds. Device changes run on a worker thread (they can take seconds).
+/// Cables, Settings and About. Levels are polled 20 times a second; the list, states and counters
+/// every 2 seconds, and the apps on each cable every 2 seconds on a worker thread. Device changes
+/// run on a worker thread too (they can take seconds).
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<CableRow> _rows = [];
     private readonly DispatcherTimer _meterTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly DispatcherTimer _listTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _spinTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private double _lastPoll;
-    private bool _busy;
+    private double _lastPoll, _lastSecond;
+    private bool _busy, _scanning, _loadingSettings;
+    private int _spin;
 
     /// <summary>Set by the app when the user picks Exit in the tray, so closing really closes.</summary>
     public bool ReallyClose { get; set; }
 
-    public MainWindow()
+    /// <summary>EcholineManager.exe --preview: shows made-up cables (no devices touched), to check the layout.</summary>
+    public bool Preview { get; set; }
+
+    public AppSettings Settings { get; }
+
+    public MainWindow(AppSettings settings)
     {
+        Settings = settings;
         InitializeComponent();
         CableList.ItemsSource = _rows;
+        FitToScreen();
+
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "";
+        VersionText.Text = $"v{version}";
+        AboutVersion.Text = $"Version {version}";
+        LoadSettingsUi();
+
         _meterTimer.Tick += (_, _) => PollMeters();
-        _listTimer.Tick += (_, _) => { if (!_busy) Reload(); };
-        Loaded += (_, _) => { Reload(); _meterTimer.Start(); _listTimer.Start(); };
-        UpdateButtons();
+        _listTimer.Tick += (_, _) => { if (!_busy) Reload(); ScanApps(); };
+        _spinTimer.Tick += (_, _) => StatusSpinner.Text = "[" + @"-\|/"[_spin++ % 4] + "]";
+        SourceInitialized += (_, _) => ThemeManager.ApplyTitleBar(this);
+        Loaded += (_, _) =>
+        {
+            PreviewBadge.Visibility = Preview ? Visibility.Visible : Visibility.Collapsed;
+            Reload();
+            ScanApps();
+            _meterTimer.Start();
+            _listTimer.Start();
+        };
+    }
+
+    /// <summary>Starts at a size that fits the screen (1366x768 laptops included).</summary>
+    private void FitToScreen()
+    {
+        var area = SystemParameters.WorkArea;
+        Width = Math.Max(MinWidth, Math.Min(Width, area.Width - 40));
+        Height = Math.Max(MinHeight, Math.Min(Height, area.Height - 40));
     }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
-        if (!ReallyClose)
+        if (!ReallyClose && Settings.CloseToTray)
         {
             e.Cancel = true;        // closing the window keeps the app in the tray
             Hide();
@@ -44,8 +79,10 @@ public partial class MainWindow : Window
         _listTimer.Stop();
         foreach (var r in _rows) r.Dispose();
         base.OnClosing(e);
+        if (!ReallyClose) Dispatcher.BeginInvoke(() => ((App)Application.Current).Quit());   // tray off: closing quits
     }
 
+    // ---------------------------------------------------------------- polling
     private void PollMeters()
     {
         double now = _clock.Elapsed.TotalSeconds;
@@ -53,27 +90,46 @@ public partial class MainWindow : Window
         _lastPoll = now;
         if (!IsVisible) return;      // hidden in the tray: no polling work
         foreach (var r in _rows) r.PollLevels(dt);
+        if (now - _lastSecond >= 1)
+        {
+            _lastSecond = now;
+            foreach (var r in _rows) r.UpdateUptime();
+        }
+        UpdateTotals();
     }
 
-    /// <summary>EcholineManager.exe --preview: shows made-up cables (no devices touched), to check the layout.</summary>
-    public bool Preview { get; set; }
+    private void UpdateTotals()
+    {
+        int live = _rows.Count(r => r.Live);
+        TotalCables.Text = _rows.Count.ToString();
+        TotalLive.Text = live.ToString();
+        LiveDot.Visibility = live > 0 ? Visibility.Visible : Visibility.Hidden;
+        ulong drops = 0;
+        foreach (var r in _rows) drops += r.Dropouts;
+        TotalDrops.Text = drops.ToString("N0");
+        TotalDrops.Foreground = (System.Windows.Media.Brush)FindResource(drops > 0 ? "Bad" : "Text.Primary");
+        NavCountText.Text = _rows.Count.ToString();
+    }
 
     private void Reload()
     {
         if (Preview)
         {
-            if (_rows.Count == 0)
-            {
-                _rows.Add(new CableRow(new CableInfo(@"ROOT\MEDIA\0000", CableConfig.Default("CABLE"), CableState.Running, 0), preview: true));
-                _rows.Add(new CableRow(new CableInfo(@"ROOT\MEDIA\0001", new CableConfig("Game", 96000, 24, 6, 97), CableState.Running, 0), preview: true));
-                _rows.Add(new CableRow(new CableInfo(@"ROOT\MEDIA\0002", new CableConfig("Mic loop", 44100, 16, 1, 46), CableState.Disabled, 0), preview: true));
-            }
-            EmptyText.Visibility = Visibility.Collapsed;
+            if (_rows.Count == 0) AddPreviewRows();
+            EmptyState.Visibility = Visibility.Collapsed;
+            DriverText.Text = "Preview mode";
+            UpdateTotals();
             return;
         }
         IReadOnlyList<CableInfo> cables;
         try { cables = CableManager.List(); }
-        catch (CableException e) { Status(e.Message); return; }
+        catch (CableException e)
+        {
+            Status(e.Message, ok: false);
+            DriverDot.Fill = (System.Windows.Media.Brush)FindResource("Bad");
+            DriverText.Text = "Cannot read the cables";
+            return;
+        }
 
         var keep = new HashSet<string>(cables.Select(c => c.InstanceId), StringComparer.OrdinalIgnoreCase);
         foreach (var gone in _rows.Where(r => !keep.Contains(r.Info.InstanceId)).ToList())
@@ -87,83 +143,197 @@ public partial class MainWindow : Window
             if (row == null) _rows.Insert(Math.Min(i, _rows.Count), new CableRow(cables[i]));
             else row.Refresh(cables[i]);
         }
-        EmptyText.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        UpdateButtons();
+        EmptyState.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        int running = cables.Count(c => c.State == CableState.Running);
+        DriverDot.Fill = (System.Windows.Media.Brush)FindResource(cables.Count == running ? "Ok" : "Warn");
+        DriverText.Text = cables.Count == 0 ? "No cables installed" : $"{running} of {cables.Count} cables running";
+        UpdateTotals();
     }
 
-    private CableRow? Selected => CableList.SelectedItem as CableRow;
-
-    private void UpdateButtons()
+    private void AddPreviewRows()
     {
-        bool sel = Selected != null && !_busy;
-        AddButton.IsEnabled = !_busy;
-        EditButton.IsEnabled = RemoveButton.IsEnabled = RestartButton.IsEnabled = sel;
+        var now = DateTime.UtcNow;
+        var a = new CableRow(new CableInfo(@"ROOT\MEDIA\0000", CableConfig.Default("CABLE"), CableState.Running, 0), preview: true);
+        a.PreviewExtras(["Spotify"], ["Discord"], 0, now.AddHours(-2).AddMinutes(-14));
+        var b = new CableRow(new CableInfo(@"ROOT\MEDIA\0001", new CableConfig("Game", 96000, 24, 6, 97), CableState.Running, 0), preview: true);
+        b.PreviewExtras(["Forza Horizon 5"], ["OBS Studio"], 128, now.AddMinutes(-47));
+        var c = new CableRow(new CableInfo(@"ROOT\MEDIA\0002", new CableConfig("Stream mix", 48000, 32, 2, 2), CableState.Running, 0), preview: true);
+        c.PreviewExtras([], [], 0, now.AddDays(-1).AddHours(-3));
+        var d = new CableRow(new CableInfo(@"ROOT\MEDIA\0003", new CableConfig("Mic loop", 44100, 16, 1, 46), CableState.Disabled, 0), preview: true);
+        foreach (var r in new[] { a, b, c, d }) _rows.Add(r);
     }
 
-    private void Status(string text) => StatusText.Text = text;
+    /// <summary>Finds the apps on each cable's Input and Output, off the UI thread.</summary>
+    private async void ScanApps()
+    {
+        if (Preview || _scanning || !IsVisible) return;
+        _scanning = true;
+        var targets = _rows.Where(r => r.IsRunning).Select(r => (Row: r, r.Name)).ToList();
+        try
+        {
+            var found = await Task.Run(() => targets.Select(t =>
+            {
+                var (inId, outId) = AudioSessions.FindEndpoints(t.Name);
+                return (t.Row,
+                        In: inId == null ? (IReadOnlyList<AudioApp>)[] : AudioSessions.AppsOn(inId),
+                        Out: outId == null ? (IReadOnlyList<AudioApp>)[] : AudioSessions.AppsOn(outId));
+            }).ToList());
+            foreach (var f in found)
+                if (_rows.Contains(f.Row)) f.Row.SetApps(f.In, f.Out);
+        }
+        finally { _scanning = false; }
+    }
+
+    // ---------------------------------------------------------------- status line
+    private void Status(string text, bool ok = true, bool working = false)
+    {
+        StatusBar.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
+        StatusText.Text = text;
+        StatusSpinner.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
+        StatusIcon.Visibility = working ? Visibility.Collapsed : Visibility.Visible;
+        StatusIcon.Data = (System.Windows.Media.Geometry)FindResource(ok ? "Icon.CircleCheck" : "Icon.CircleAlert");
+        StatusIcon.SetResourceReference(Controls.Icon.ForegroundProperty, ok ? "Ok" : "Bad");
+        if (working) _spinTimer.Start(); else _spinTimer.Stop();
+    }
 
     /// <summary>Runs a device change off the UI thread, then reloads.</summary>
-    private async void Run(string doing, Func<bool> action, string done)
+    private async void Run(string doing, Func<bool> action, string done, CableRow? row = null)
     {
         _busy = true;
-        UpdateButtons();
-        Status(doing);
+        AddButton.IsEnabled = false;
+        if (row != null) row.Busy = true;
+        Status(doing, working: true);
         try
         {
             bool reboot = await Task.Run(action);
             string msg = done;
             if (CableManager.LastWarning is string w) msg += "  Warning: " + w;
-            if (reboot) msg += "  Windows needs a reboot to finish (the cable was in use).";
-            Status(msg);
+            if (reboot) msg += "  Windows needs a restart to finish (the cable was in use).";
+            Status(msg, ok: CableManager.LastWarning == null && !reboot);
         }
-        catch (CableException e) { Status(e.Message); }
+        catch (CableException e) { Status(e.Message, ok: false); }
         finally
         {
             _busy = false;
+            AddButton.IsEnabled = true;
+            if (row != null) row.Busy = false;
+            row?.ResetSwitch();
             Reload();
         }
     }
 
+    private static CableRow? RowOf(object sender) => (sender as FrameworkElement)?.DataContext as CableRow;
+
+    // ---------------------------------------------------------------- cable actions
     private void Add_Click(object sender, RoutedEventArgs e)
     {
+        if (_busy) return;
         var dlg = new CableDialog(CableConfig.Default(NextFreeName()), isNew: true) { Owner = this };
         if (dlg.ShowDialog() != true) return;
         var cfg = dlg.Result!;
+        if (Preview) { Status($"Preview: would add '{cfg.Name}'."); return; }
         Run($"Adding '{cfg.Name}'…", () => CableManager.Add(cfg).NeedsReboot, $"Added '{cfg.Name}'.");
     }
 
     private void Edit_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not CableRow row || _busy) return;
+        if (RowOf(sender) is not CableRow row || _busy) return;
         var dlg = new CableDialog(row.Info.Config, isNew: false) { Owner = this };
         if (dlg.ShowDialog() != true || dlg.Result == row.Info.Config) return;
         var info = row.Info;
         var cfg = dlg.Result!;
-        Run($"Applying the new settings to '{info.Config.Name}' (it restarts)…", () => CableManager.Change(info, cfg), $"Updated '{cfg.Name}'.");
+        if (Preview) { Status($"Preview: would update '{cfg.Name}'."); return; }
+        Run($"Applying the new settings to '{info.Config.Name}'. It restarts…", () => CableManager.Change(info, cfg), $"Updated '{cfg.Name}'.", row);
     }
 
     private void Restart_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not CableRow row) return;
+        if (RowOf(sender) is not CableRow row || _busy) return;
         string id = row.Info.InstanceId, name = row.Name;
-        Run($"Restarting '{name}'…", () => CableManager.Restart(id), $"Restarted '{name}'.");
+        if (Preview) { Status($"Preview: would restart '{name}'."); return; }
+        Run($"Restarting '{name}'…", () => CableManager.Restart(id), $"Restarted '{name}'.", row);
+    }
+
+    private void Switch_Click(object sender, RoutedEventArgs e)
+    {
+        if (RowOf(sender) is not CableRow row) return;
+        if (_busy || Preview)
+        {
+            row.ResetSwitch();
+            if (Preview) Status($"Preview: would switch '{row.Name}' {(row.IsOn ? "off" : "on")}.");
+            return;
+        }
+        string id = row.Info.InstanceId, name = row.Name;
+        bool on = !row.IsOn;
+        Run(on ? $"Switching '{name}' on…" : $"Switching '{name}' off…", () => CableManager.SetEnabled(id, on),
+            on ? $"Switched '{name}' on." : $"Switched '{name}' off. Its devices are hidden until you switch it on.", row);
     }
 
     private void Remove_Click(object sender, RoutedEventArgs e)
     {
-        if (Selected is not CableRow row) return;
+        if (RowOf(sender) is not CableRow row || _busy) return;
         string id = row.Info.InstanceId, name = row.Name;
-        if (MessageBox.Show(this, $"Remove the cable '{name}'? Apps using it lose their audio device.", "Remove cable",
-                            MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
-        Run($"Removing '{name}'…", () => CableManager.Remove(id), $"Removed '{name}'.");
+        var dlg = new ConfirmDialog($"Remove {name}?",
+            $"Input ({name}) and Output ({name}) disappear from Windows. Apps using them lose their audio device. You can add the cable again later.",
+            "Remove cable") { Owner = this };
+        if (dlg.ShowDialog() != true) return;
+        if (Preview) { Status($"Preview: would remove '{name}'."); return; }
+        Run($"Removing '{name}'…", () => CableManager.Remove(id), $"Removed '{name}'.", row);
     }
-
-    private void CableList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) => UpdateButtons();
 
     private string NextFreeName()
     {
         var used = new HashSet<string>(_rows.Select(r => r.Name), StringComparer.OrdinalIgnoreCase);
         if (!used.Contains(CableConfig.DefaultName)) return CableConfig.DefaultName;
         for (int i = 2; ; i++) if (!used.Contains($"Cable {i}")) return $"Cable {i}";
+    }
+
+    // ---------------------------------------------------------------- navigation
+    private void Nav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (CablesPage == null) return;     // during InitializeComponent
+        CablesPage.Visibility = NavCables.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        AboutPage.Visibility = NavAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Scrolls the cable list to its end; used by the screenshot tool.</summary>
+    public void ScrollCablesToEnd() => CablesPage.ScrollToEnd();
+
+    /// <summary>Shows a page by name ("Cables", "Settings", "About"); used by the screenshot tool.</summary>
+    public void ShowPage(string page) =>
+        (page switch { "Settings" => NavSettings, "About" => NavAbout, _ => NavCables }).IsChecked = true;
+
+    // ---------------------------------------------------------------- settings
+    private void LoadSettingsUi()
+    {
+        _loadingSettings = true;
+        (Settings.Theme switch { "Light" => ThemeLight, "Midnight" => ThemeMidnight, _ => ThemeSystem }).IsChecked = true;
+        ReduceMotionBox.IsChecked = Settings.ReduceMotion;
+        CloseToTrayBox.IsChecked = Settings.CloseToTray;
+        SettingsPath.Text = "Saved in " + System.IO.Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Echoline", "settings.json");
+        _loadingSettings = false;
+    }
+
+    private void Theme_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_loadingSettings) return;
+        Settings.Theme = ThemeLight.IsChecked == true ? "Light" : ThemeMidnight.IsChecked == true ? "Midnight" : "System";
+        ThemeManager.Apply(Settings.Theme);
+        SaveSettings();
+    }
+
+    private void Setting_Click(object sender, RoutedEventArgs e)
+    {
+        Settings.ReduceMotion = ReduceMotionBox.IsChecked == true;
+        Settings.CloseToTray = CloseToTrayBox.IsChecked == true;
+        Motion.Set(Settings.ReduceMotion);
+        SaveSettings();
+    }
+
+    private void SaveSettings()
+    {
+        if (Settings.Save() is string err) Status(err, ok: false);
     }
 }

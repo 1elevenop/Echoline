@@ -74,7 +74,7 @@ internal static class EndpointFormat
     }
 
     /// <summary>Present endpoints whose friendly name is one of <paramref name="names"/>: name -> MMDevice ID.</summary>
-    private static Dictionary<string, string> FindEndpoints(string[] names)
+    internal static Dictionary<string, string> FindEndpoints(string[] names)
     {
         var found = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var cls = AudioEndpointClass;

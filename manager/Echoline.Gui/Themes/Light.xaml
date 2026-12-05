@@ -1,0 +1,57 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sys="clr-namespace:System;assembly=System.Runtime">
+    <!-- Light theme. Brand: Lavender #E6CFFD, Deep Navy #070029, Charcoal #282828, Soft White #F8F5FC.
+         Green, amber and red only for states. Every key exists in both theme files. -->
+    <sys:Boolean x:Key="Theme.IsDark">False</sys:Boolean>
+    <SolidColorBrush x:Key="Bg.App" Color="#F8F5FC" />
+    <SolidColorBrush x:Key="Bg.Sidebar" Color="#F2ECF9" />
+    <SolidColorBrush x:Key="Bg.Card" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Bg.Sunken" Color="#F6F2FB" />
+    <SolidColorBrush x:Key="Bg.Hover" Color="#EFE7F8" />
+    <SolidColorBrush x:Key="Bg.Pressed" Color="#E6DBF3" />
+    <SolidColorBrush x:Key="Line" Color="#E7DFF1" />
+    <SolidColorBrush x:Key="Line.Strong" Color="#CDBFE0" />
+    <SolidColorBrush x:Key="Text.Primary" Color="#070029" />
+    <SolidColorBrush x:Key="Text.Body" Color="#282828" />
+    <SolidColorBrush x:Key="Text.Muted" Color="#5E5873" />
+    <SolidColorBrush x:Key="Text.Faint" Color="#77718C" />
+    <SolidColorBrush x:Key="Accent" Color="#E6CFFD" />
+    <SolidColorBrush x:Key="Accent.Soft" Color="#F3E9FE" />
+    <SolidColorBrush x:Key="Accent.Text" Color="#070029" />
+    <SolidColorBrush x:Key="Accent.Ink" Color="#070029" />
+    <SolidColorBrush x:Key="Accent.Edge" Color="#C7A6F2" />
+    <SolidColorBrush x:Key="Primary.Bg" Color="#070029" />
+    <SolidColorBrush x:Key="Primary.Fg" Color="#F8F5FC" />
+    <SolidColorBrush x:Key="Primary.Hover" Color="#1C1442" />
+    <SolidColorBrush x:Key="Ok" Color="#16865A" />
+    <SolidColorBrush x:Key="Warn" Color="#A9680C" />
+    <SolidColorBrush x:Key="Bad" Color="#C8323F" />
+    <SolidColorBrush x:Key="Ok.Soft" Color="#E3F4EC" />
+    <SolidColorBrush x:Key="Warn.Soft" Color="#FBF0DC" />
+    <SolidColorBrush x:Key="Bad.Soft" Color="#FBE6E8" />
+    <SolidColorBrush x:Key="Meter.Off" Color="#ECE6F3" />
+    <SolidColorBrush x:Key="Meter.On" Color="#070029" />
+    <SolidColorBrush x:Key="Meter.Warm" Color="#C98A12" />
+    <SolidColorBrush x:Key="Meter.Hot" Color="#D6394C" />
+    <SolidColorBrush x:Key="Meter.Hold" Color="#9A6FE0" />
+    <SolidColorBrush x:Key="Route.Line" Color="#CDBFE0" />
+    <SolidColorBrush x:Key="Route.Live" Color="#070029" />
+    <SolidColorBrush x:Key="Route.Pulse" Color="#B98BF2" />
+    <SolidColorBrush x:Key="Switch.Off" Color="#D9CFE6" />
+    <SolidColorBrush x:Key="Switch.On" Color="#070029" />
+    <SolidColorBrush x:Key="Switch.Knob" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Switch.KnobOn" Color="#E6CFFD" />
+    <SolidColorBrush x:Key="Scroll.Thumb" Color="#D6CBE4" />
+    <SolidColorBrush x:Key="Wordmark" Color="#070029" />
+    <SolidColorBrush x:Key="Focus" Color="#9A6FE0" />
+    <SolidColorBrush x:Key="Nav.SelectedBg" Color="#E6CFFD" />
+    <SolidColorBrush x:Key="Nav.SelectedFg" Color="#070029" />
+    <SolidColorBrush x:Key="Danger.Bg" Color="#C8323F" />
+    <SolidColorBrush x:Key="Danger.Fg" Color="#FFFFFF" />
+    <Color x:Key="Color.Glow">#B98BF2</Color>
+    <Color x:Key="Color.Shadow">#2A1A55</Color>
+    <DropShadowEffect x:Key="Effect.Card" BlurRadius="28" ShadowDepth="6" Direction="270" Opacity="0.07" Color="#2A1A55" />
+    <DropShadowEffect x:Key="Effect.Lift" BlurRadius="6" ShadowDepth="1" Direction="270" Opacity="0.12" Color="#2A1A55" />
+    <DropShadowEffect x:Key="Effect.Popup" BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.16" Color="#2A1A55" />
+</ResourceDictionary>

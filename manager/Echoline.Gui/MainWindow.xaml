@@ -1,76 +1,516 @@
 <Window x:Class="Echoline.Gui.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Echoline" Width="760" Height="520" MinWidth="560" MinHeight="320"
-        Background="#F7F7F8" FontFamily="Segoe UI" FontSize="13">
+        xmlns:local="clr-namespace:Echoline.Gui"
+        xmlns:ui="clr-namespace:Echoline.Gui.Controls"
+        Title="Echoline" Width="1280" Height="820" MinWidth="960" MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Bg.App}" Foreground="{DynamicResource Text.Body}"
+        FontFamily="{StaticResource Font.UI}" FontSize="13" UseLayoutRounding="True">
+
     <Window.Resources>
-        <!-- One channel: label, bar (dB scale, -60 to 0 dBFS), current dB value. -->
-        <DataTemplate x:Key="MeterTemplate">
-            <Grid Margin="0,1" Height="12">
+        <local:VisibleWhen x:Key="Visible" />
+        <local:VisibleWhen x:Key="Hidden" Invert="True" />
+
+        <!-- One live meter row: channel, segments, level. -->
+        <DataTemplate x:Key="MeterRow" DataType="{x:Type local:MeterChannel}">
+            <Grid Margin="0,3">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="34" />
+                    <ColumnDefinition Width="36" />
                     <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="32" />
+                    <ColumnDefinition Width="64" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="{Binding Label}" FontSize="10" Foreground="#666" VerticalAlignment="Center" />
-                <Border Grid.Column="1" Background="#E4E4E7" CornerRadius="2" x:Name="Track">
-                    <Grid>
-                        <ProgressBar Minimum="0" Maximum="1" Value="{Binding Bar, Mode=OneWay}" BorderThickness="0"
-                                     Background="Transparent" Foreground="#2E9E5B" />
-                    </Grid>
-                </Border>
-                <TextBlock Grid.Column="2" Text="{Binding Db}" FontSize="10" Foreground="#666"
-                           HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding Label}" Style="{StaticResource T.Mono}" FontSize="11"
+                           Foreground="{DynamicResource Text.Faint}" VerticalAlignment="Center" />
+                <ui:SegmentMeter Grid.Column="1" Height="8" VerticalAlignment="Center" Segments="48"
+                                 Value="{Binding Bar}" Hold="{Binding Hold}"
+                                 OffBrush="{DynamicResource Meter.Off}" OnBrush="{DynamicResource Meter.On}"
+                                 WarmBrush="{DynamicResource Meter.Warm}" HotBrush="{DynamicResource Meter.Hot}"
+                                 HoldBrush="{DynamicResource Meter.Hold}" />
+                <TextBlock Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource T.Mono}" FontSize="11.5">
+                    <Run Text="{Binding Db, Mode=OneWay}" Foreground="{DynamicResource Text.Primary}" /><Run Text=" dB" Foreground="{DynamicResource Text.Faint}" />
+                </TextBlock>
             </Grid>
         </DataTemplate>
 
-        <DataTemplate x:Key="CableTemplate">
-            <Border Background="White" BorderBrush="#E1E1E5" BorderThickness="1" CornerRadius="6" Padding="12,10" Margin="0,0,0,8">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="260" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+        <!-- A labelled figure in a card footer. -->
+        <Style x:Key="Footer.Value" TargetType="TextBlock" BasedOn="{StaticResource T.Mono}">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- ============================================================ the cable card -->
+        <DataTemplate x:Key="CableCard" DataType="{x:Type local:CableRow}">
+            <Grid Margin="0,0,0,18">
+                <Border Style="{StaticResource Card.Shadow}" />
+                <Border x:Name="Card" Style="{StaticResource Card}" Padding="26,22,26,18">
                     <StackPanel>
-                        <TextBlock Text="{Binding Name}" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Endpoints}" Foreground="#555" FontSize="11" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Foreground="#555" FontSize="11" Margin="0,2,0,0">
-                            <Run Text="{Binding Format, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding Safety, Mode=OneWay}" /><Run Text="  ·  " /><Run Text="{Binding State, Mode=OneWay}" />
-                        </TextBlock>
-                        <TextBlock Text="{Binding Counters}" FontSize="11" Margin="0,2,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Foreground" Value="#2E9E5B" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Glitching}" Value="True">
-                                            <Setter Property="Foreground" Value="#C62828" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
+                        <!-- header: name, status, switch, actions -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="{Binding Name}" FontSize="19" FontWeight="Bold" Foreground="{DynamicResource Text.Primary}"
+                                               TextTrimming="CharacterEllipsis" MaxWidth="420" />
+                                    <Border x:Name="Pill" CornerRadius="11" Padding="9,4,10,4" Margin="12,1,0,0" VerticalAlignment="Center"
+                                            Background="{DynamicResource Bg.Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Ellipse x:Name="Dot" Width="6" Height="6" Margin="0,0,7,0" VerticalAlignment="Center"
+                                                     Fill="{DynamicResource Text.Faint}" />
+                                            <ui:Caps x:Name="PillText" Text="{Binding StatusText}" FontSize="9.5"
+                                                     Foreground="{DynamicResource Text.Muted}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                                <TextBlock Text="{Binding FormatText}" Style="{StaticResource T.Mono}" Margin="0,7,0,0"
+                                           Foreground="{DynamicResource Text.Muted}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Top">
+                                <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding IsOn, Mode=OneWay}" Click="Switch_Click"
+                                          VerticalAlignment="Center" Margin="0,0,14,0"
+                                          ToolTip="Switch the cable on or off. Off hides Input and Output from Windows."
+                                          AutomationProperties.Name="Cable on" />
+                                <Rectangle Width="1" Height="22" Fill="{DynamicResource Line}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <Button Style="{StaticResource Button.Icon}" Click="Restart_Click" ToolTip="Restart the cable"
+                                        AutomationProperties.Name="Restart">
+                                    <ui:Icon Data="{StaticResource Icon.RotateCw}" />
+                                </Button>
+                                <Button Style="{StaticResource Button.Icon}" Click="Edit_Click" ToolTip="Cable settings: name, format, latency"
+                                        AutomationProperties.Name="Settings" Margin="2,0">
+                                    <ui:Icon Data="{StaticResource Icon.SlidersHorizontal}" />
+                                </Button>
+                                <Button Style="{StaticResource Button.IconDanger}" Click="Remove_Click" ToolTip="Remove the cable"
+                                        AutomationProperties.Name="Remove">
+                                    <ui:Icon Data="{StaticResource Icon.Trash2}" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- why the cable carries no audio (off, problem) -->
+                        <Border Visibility="{Binding HasNote, Converter={StaticResource Visible}}" Margin="0,16,0,0" Padding="12,9"
+                                CornerRadius="10" Background="{DynamicResource Bg.Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:Icon x:Name="NoteIcon" Data="{StaticResource Icon.Power}" Size="15" Foreground="{DynamicResource Text.Muted}" />
+                                <TextBlock Text="{Binding Note}" Margin="9,0,0,0" Style="{StaticResource T.Muted}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- the signature: Input ━━ route ━━ Output -->
+                        <Grid x:Name="Route" Margin="0,20,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" MinWidth="210" MaxWidth="360" />
+                                <ColumnDefinition Width="*" MinWidth="120" />
+                                <ColumnDefinition Width="*" MinWidth="210" MaxWidth="360" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="InPort" CornerRadius="12" Padding="15,12" Background="{DynamicResource Bg.Sunken}"
+                                    BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:Icon Data="{StaticResource Icon.PortIn}" Size="13" Foreground="{DynamicResource Text.Faint}" />
+                                        <ui:Caps Text="Playback device" Margin="7,0,0,0" FontSize="9.5" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding InputName}" FontSize="14" FontWeight="SemiBold" Margin="0,7,0,0"
+                                               Foreground="{DynamicResource Text.Primary}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding InputApps}" Margin="0,3,0,0" FontSize="12" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource Text.Muted}" ToolTip="{Binding InputApps}" />
+                                </StackPanel>
+                            </Border>
+                            <Grid Grid.Column="1" Margin="-4,0">
+                                <ui:RouteLine x:Name="Line" Live="{Binding Live}" Enabled="{Binding IsRunning}" VerticalAlignment="Center" Height="24"
+                                              LineBrush="{DynamicResource Route.Line}" LiveBrush="{DynamicResource Route.Live}"
+                                              PulseBrush="{DynamicResource Route.Pulse}" PortBrush="{DynamicResource Bg.Card}"
+                                              GlowColor="{DynamicResource Color.Glow}" />
+                                <Border HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="9" Padding="8,3"
+                                        Background="{DynamicResource Bg.Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                                        ToolTip="{Binding LatencyDetail}">
+                                    <TextBlock Text="{Binding LatencyText}" Style="{StaticResource T.Mono}" FontSize="11"
+                                               Foreground="{DynamicResource Text.Muted}" />
+                                </Border>
+                            </Grid>
+                            <Border x:Name="OutPort" Grid.Column="2" CornerRadius="12" Padding="15,12" Background="{DynamicResource Bg.Sunken}"
+                                    BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                <StackPanel>
+                                    <StackPanel Orientation="Horizontal">
+                                        <ui:Icon Data="{StaticResource Icon.PortOut}" Size="13" Foreground="{DynamicResource Text.Faint}" />
+                                        <ui:Caps Text="Recording device" Margin="7,0,0,0" FontSize="9.5" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding OutputName}" FontSize="14" FontWeight="SemiBold" Margin="0,7,0,0"
+                                               Foreground="{DynamicResource Text.Primary}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding OutputApps}" Margin="0,3,0,0" FontSize="12" TextTrimming="CharacterEllipsis"
+                                               Foreground="{DynamicResource Text.Muted}" ToolTip="{Binding OutputApps}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- live level, measured at Input -->
+                        <StackPanel x:Name="Levels" Margin="0,20,0,0">
+                            <Grid Margin="0,0,0,6">
+                                <ui:Caps Text="Level" HorizontalAlignment="Left" />
+                                <TextBlock HorizontalAlignment="Right" FontSize="11.5" Foreground="{DynamicResource Text.Faint}"
+                                           Text="Measured at Input. Output carries the same samples." />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding Meters}" ItemTemplate="{StaticResource MeterRow}" Focusable="False" />
+                        </StackPanel>
+
+                        <!-- footer figures -->
+                        <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,18,0,0" Padding="0,14,0,0">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding InstanceId}" Style="{StaticResource T.Mono}" FontSize="11"
+                                           Foreground="{DynamicResource Text.Faint}" VerticalAlignment="Center"
+                                           ToolTip="Windows device instance ID" />
+                                <WrapPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,30,0" ToolTip="{Binding LatencyDetail}">
+                                        <ui:Caps Text="Added latency" />
+                                        <TextBlock Text="{Binding LatencyText}" Style="{StaticResource Footer.Value}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,30,0" ToolTip="{Binding DropoutsDetail}">
+                                        <ui:Caps Text="Dropouts" />
+                                        <TextBlock x:Name="DropText" Text="{Binding DropoutsText}" Style="{StaticResource Footer.Value}" />
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,30,0" ToolTip="{Binding UptimeDetail}">
+                                        <ui:Caps Text="Uptime" />
+                                        <TextBlock Text="{Binding Uptime}" Style="{StaticResource Footer.Value}" />
+                                    </StackPanel>
+                                </WrapPanel>
+                            </DockPanel>
+                        </Border>
                     </StackPanel>
-                    <ItemsControl Grid.Column="1" ItemsSource="{Binding Meters}" ItemTemplate="{StaticResource MeterTemplate}"
-                                  VerticalAlignment="Center" Margin="12,0,0,0" />
-                </Grid>
-            </Border>
+                </Border>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Status}" Value="Streaming">
+                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource Accent}" />
+                    <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource Accent}" />
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource Accent.Text}" />
+                    <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource Accent.Text}" />
+                    <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource Accent.Edge}" />
+                    <Setter TargetName="InPort" Property="BorderBrush" Value="{DynamicResource Accent.Edge}" />
+                    <Setter TargetName="OutPort" Property="BorderBrush" Value="{DynamicResource Accent.Edge}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Connected">
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource Ok}" />
+                    <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource Text.Primary}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Disabled">
+                    <Setter TargetName="Route" Property="Opacity" Value="0.5" />
+                    <Setter TargetName="Levels" Property="Opacity" Value="0.4" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Problem">
+                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource Bad.Soft}" />
+                    <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource Bad.Soft}" />
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource Bad}" />
+                    <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource Bad}" />
+                    <Setter TargetName="NoteIcon" Property="Data" Value="{StaticResource Icon.TriangleAlert}" />
+                    <Setter TargetName="NoteIcon" Property="Foreground" Value="{DynamicResource Bad}" />
+                    <Setter TargetName="Route" Property="Opacity" Value="0.5" />
+                    <Setter TargetName="Levels" Property="Opacity" Value="0.4" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Status}" Value="Stopped">
+                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource Warn.Soft}" />
+                    <Setter TargetName="Pill" Property="BorderBrush" Value="{DynamicResource Warn.Soft}" />
+                    <Setter TargetName="Dot" Property="Fill" Value="{DynamicResource Warn}" />
+                    <Setter TargetName="PillText" Property="Foreground" Value="{DynamicResource Warn}" />
+                    <Setter TargetName="NoteIcon" Property="Data" Value="{StaticResource Icon.CircleAlert}" />
+                    <Setter TargetName="Route" Property="Opacity" Value="0.5" />
+                    <Setter TargetName="Levels" Property="Opacity" Value="0.4" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding HasDropouts}" Value="True">
+                    <Setter TargetName="DropText" Property="Foreground" Value="{DynamicResource Bad}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Busy}" Value="True">
+                    <Setter TargetName="Card" Property="Opacity" Value="0.6" />
+                    <Setter TargetName="Card" Property="IsEnabled" Value="False" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
 
-    <DockPanel Margin="14">
-        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,12">
-            <Button x:Name="AddButton" Content="Add cable…" Padding="12,4" Click="Add_Click" />
-            <Button x:Name="EditButton" Content="Settings…" Padding="12,4" Margin="8,0,0,0" Click="Edit_Click" />
-            <Button x:Name="RestartButton" Content="Restart" Padding="12,4" Margin="8,0,0,0" Click="Restart_Click" />
-            <Button x:Name="RemoveButton" Content="Remove" Padding="12,4" Margin="8,0,0,0" Click="Remove_Click" />
-        </StackPanel>
-        <TextBlock x:Name="StatusText" DockPanel.Dock="Bottom" Foreground="#555" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap" />
-        <Grid>
-            <ListBox x:Name="CableList" ItemTemplate="{StaticResource CableTemplate}" BorderThickness="0" Background="Transparent"
-                     HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                     SelectionChanged="CableList_SelectionChanged" MouseDoubleClick="Edit_Click" />
-            <TextBlock x:Name="EmptyText" Text="No cables yet. Click “Add cable…” to make one." Foreground="#777"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed" />
+    <Grid Background="{DynamicResource Bg.App}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="232" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- ============================================================ sidebar -->
+        <Border Background="{DynamicResource Bg.Sidebar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="16,22,16,18">
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="8,0,0,34">
+                    <Image Source="{StaticResource Brand.Icon}" Width="34" Height="34" RenderOptions.BitmapScalingMode="HighQuality" />
+                    <Path Data="{StaticResource Brand.WordmarkGeometry}" Fill="{DynamicResource Wordmark}" Stretch="Uniform"
+                          Height="19" Margin="12,1,0,0" VerticalAlignment="Center" AutomationProperties.Name="Echoline" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Top" KeyboardNavigation.DirectionalNavigation="Cycle">
+                    <RadioButton x:Name="NavCables" Style="{StaticResource Nav.Item}" GroupName="Nav" IsChecked="True" Checked="Nav_Checked"
+                                 AutomationProperties.Name="Cables">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Icon Data="{StaticResource Icon.Cable}" Size="17" />
+                            <TextBlock Text="Cables" Margin="11,0,0,0" VerticalAlignment="Center" />
+                            <Border x:Name="NavCount" CornerRadius="8" Padding="7,1" Margin="10,0,0,0" VerticalAlignment="Center"
+                                    Background="{DynamicResource Bg.Sunken}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                <TextBlock x:Name="NavCountText" Style="{StaticResource T.Mono}" FontSize="10.5" Foreground="{DynamicResource Text.Muted}" />
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavSettings" Style="{StaticResource Nav.Item}" GroupName="Nav" Checked="Nav_Checked"
+                                 AutomationProperties.Name="Settings">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Icon Data="{StaticResource Icon.SlidersHorizontal}" Size="17" />
+                            <TextBlock Text="Settings" Margin="11,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="NavAbout" Style="{StaticResource Nav.Item}" GroupName="Nav" Checked="Nav_Checked"
+                                 AutomationProperties.Name="About">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Icon Data="{StaticResource Icon.Info}" Size="17" />
+                            <TextBlock Text="About" Margin="11,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
+                </StackPanel>
+                <!-- what the app is connected to -->
+                <StackPanel DockPanel.Dock="Bottom" VerticalAlignment="Bottom" Margin="10,0,6,0">
+                    <Border x:Name="PreviewBadge" Visibility="Collapsed" CornerRadius="8" Padding="9,6" Margin="0,0,0,12"
+                            Background="{DynamicResource Warn.Soft}">
+                        <TextBlock Text="Preview: made-up cables. No devices are touched." FontSize="11.5" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource Warn}" />
+                    </Border>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse x:Name="DriverDot" Width="7" Height="7" Fill="{DynamicResource Ok}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="DriverText" Margin="8,0,0,0" FontSize="12" Foreground="{DynamicResource Text.Muted}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <TextBlock x:Name="VersionText" Style="{StaticResource T.Mono}" FontSize="11" Margin="15,4,0,0"
+                               Foreground="{DynamicResource Text.Faint}" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- ============================================================ pages -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Cables -->
+            <ScrollViewer x:Name="CablesPage" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="44,36,44,28" MaxWidth="1240">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Cables" Style="{StaticResource T.H1}" />
+                            <TextBlock Style="{StaticResource T.Lead}" Margin="0,6,0,0" MaxWidth="620" HorizontalAlignment="Left"
+                                       Text="Each cable is a pair of audio devices. Apps play into Input; other apps record the same sound from Output." />
+                        </StackPanel>
+                        <Button x:Name="AddButton" Grid.Column="1" Style="{StaticResource Button.Primary}" VerticalAlignment="Top"
+                                Click="Add_Click" Margin="24,4,0,0" AutomationProperties.Name="Add cable">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:Icon Data="{StaticResource Icon.Plus}" Size="16" StrokeWidth="2" />
+                                <TextBlock Text="Add cable" Margin="7,0,2,0" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- totals -->
+                    <Border Margin="0,24,0,26" CornerRadius="14" Background="{DynamicResource Bg.Sunken}" BorderBrush="{DynamicResource Line}"
+                            BorderThickness="1" HorizontalAlignment="Left">
+                        <StackPanel Orientation="Horizontal">
+                            <StackPanel Margin="20,13,30,14" MinWidth="110">
+                                <ui:Caps Text="Cables" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="TotalCables" Text="0" Style="{StaticResource T.Mono}" FontSize="22" FontWeight="Medium"
+                                           Foreground="{DynamicResource Text.Primary}" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="0,12" />
+                            <StackPanel Margin="20,13,30,14" MinWidth="130">
+                                <ui:Caps Text="Streaming now" HorizontalAlignment="Left" />
+                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                                    <TextBlock x:Name="TotalLive" Text="0" Style="{StaticResource T.Mono}" FontSize="22" FontWeight="Medium"
+                                               Foreground="{DynamicResource Text.Primary}" />
+                                    <Ellipse x:Name="LiveDot" Width="8" Height="8" Margin="10,2,0,0" VerticalAlignment="Center"
+                                             Fill="{DynamicResource Accent.Edge}" Visibility="Hidden" />
+                                </StackPanel>
+                            </StackPanel>
+                            <Rectangle Width="1" Fill="{DynamicResource Line}" Margin="0,12" />
+                            <StackPanel Margin="20,13,30,14" MinWidth="130" ToolTip="Frames lost on all cables since they started.">
+                                <ui:Caps Text="Dropouts" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="TotalDrops" Text="0" Style="{StaticResource T.Mono}" FontSize="22" FontWeight="Medium"
+                                           Foreground="{DynamicResource Text.Primary}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <ItemsControl x:Name="CableList" ItemTemplate="{StaticResource CableCard}" Focusable="False" />
+
+                    <!-- empty state -->
+                    <StackPanel x:Name="EmptyState" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,40,0,40">
+                        <TextBlock Style="{StaticResource T.Mono}" FontSize="13" Foreground="{DynamicResource Text.Faint}"
+                                   HorizontalAlignment="Center" xml:space="preserve">.-----------.               .------------.
+|   input   | ============> |   output   |
+'-----------'               '------------'</TextBlock>
+                        <TextBlock Text="No cables yet" Style="{StaticResource T.H2}" HorizontalAlignment="Center" Margin="0,26,0,0" />
+                        <TextBlock Style="{StaticResource T.Muted}" FontSize="13" TextAlignment="Center" MaxWidth="420" Margin="0,8,0,18"
+                                   Text="Add a cable to get a playback device and a recording device that are wired together." />
+                        <Button Style="{StaticResource Button.Primary}" Click="Add_Click" HorizontalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <ui:Icon Data="{StaticResource Icon.Plus}" Size="16" StrokeWidth="2" />
+                                <TextBlock Text="Add cable" Margin="7,0,2,0" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- Settings -->
+            <ScrollViewer x:Name="SettingsPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="44,36,44,28" MaxWidth="1240">
+                  <StackPanel MaxWidth="880" HorizontalAlignment="Left">
+                    <TextBlock Text="Settings" Style="{StaticResource T.H1}" />
+                    <TextBlock Style="{StaticResource T.Lead}" Margin="0,6,0,0"
+                               Text="How the Echoline window looks and behaves. Each cable's format and latency are in that cable's settings." />
+
+                    <ui:Caps Text="Appearance" HorizontalAlignment="Left" Margin="2,30,0,10" />
+                    <Grid>
+                        <Border Style="{StaticResource Card.Shadow}" />
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid Margin="20,16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,20,0">
+                                        <TextBlock Text="Theme" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Text="System follows Windows' app mode (light or dark)." Style="{StaticResource T.Muted}" Margin="0,3,0,0" />
+                                    </StackPanel>
+                                    <Border Grid.Column="1" CornerRadius="10" Padding="2" Background="{DynamicResource Bg.Sunken}"
+                                            BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                        <StackPanel Orientation="Horizontal">
+                                            <RadioButton x:Name="ThemeSystem" Style="{StaticResource Segment}" GroupName="Theme" Checked="Theme_Checked">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:Icon Data="{StaticResource Icon.AppWindow}" Size="14" />
+                                                    <TextBlock Text="System" Margin="7,0,0,0" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                            <RadioButton x:Name="ThemeLight" Style="{StaticResource Segment}" GroupName="Theme" Checked="Theme_Checked">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:Icon Data="{StaticResource Icon.Sun}" Size="14" />
+                                                    <TextBlock Text="Light" Margin="7,0,0,0" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                            <RadioButton x:Name="ThemeMidnight" Style="{StaticResource Segment}" GroupName="Theme" Checked="Theme_Checked">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <ui:Icon Data="{StaticResource Icon.Moon}" Size="14" />
+                                                    <TextBlock Text="Midnight" Margin="7,0,0,0" />
+                                                </StackPanel>
+                                            </RadioButton>
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+                                <Border Style="{StaticResource Row.Divider}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,20,0">
+                                            <TextBlock Text="Reduce motion" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource Text.Primary}" />
+                                            <TextBlock Style="{StaticResource T.Muted}" Margin="0,3,0,0"
+                                                       Text="Stops the moving pulses on streaming cables. They also stop when Windows' animation effects are off." />
+                                        </StackPanel>
+                                        <CheckBox x:Name="ReduceMotionBox" Grid.Column="1" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                                  Click="Setting_Click" AutomationProperties.Name="Reduce motion" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
+                    <ui:Caps Text="Window" HorizontalAlignment="Left" Margin="2,28,0,10" />
+                    <Grid>
+                        <Border Style="{StaticResource Card.Shadow}" />
+                        <Border Style="{StaticResource Card}">
+                            <Grid Margin="20,16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,20,0">
+                                    <TextBlock Text="Keep running in the tray when closed" FontWeight="SemiBold" FontSize="14"
+                                               Foreground="{DynamicResource Text.Primary}" />
+                                    <TextBlock Style="{StaticResource T.Muted}" Margin="0,3,0,0"
+                                               Text="Closing the window hides it; open it again from the tray icon. Off: closing quits Echoline. Cables keep working either way." />
+                                </StackPanel>
+                                <CheckBox x:Name="CloseToTrayBox" Grid.Column="1" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                          Click="Setting_Click" AutomationProperties.Name="Keep running in the tray when closed" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+
+                    <TextBlock x:Name="SettingsPath" Style="{StaticResource T.Mono}" FontSize="11" Margin="2,18,0,0"
+                               Foreground="{DynamicResource Text.Faint}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- About -->
+            <ScrollViewer x:Name="AboutPage" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="44,36,44,28" MaxWidth="1240">
+                    <Grid MaxWidth="880" HorizontalAlignment="Left">
+                        <Border Style="{StaticResource Card.Shadow}" />
+                        <Border Style="{StaticResource Card}" Padding="32,30">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="{StaticResource Brand.Icon}" Width="64" Height="64" />
+                                    <StackPanel Margin="20,0,0,0" VerticalAlignment="Center">
+                                        <Path Data="{StaticResource Brand.WordmarkGeometry}" Fill="{DynamicResource Wordmark}" Stretch="Uniform"
+                                              Height="30" HorizontalAlignment="Left" AutomationProperties.Name="Echoline" />
+                                        <TextBlock x:Name="AboutVersion" Style="{StaticResource T.Mono}" Margin="2,10,0,0"
+                                                   Foreground="{DynamicResource Text.Muted}" />
+                                    </StackPanel>
+                                </StackPanel>
+                                <TextBlock Style="{StaticResource T.Lead}" Margin="0,24,0,0"
+                                           Text="Virtual audio cables for Windows. Free and open source under the GNU GPL 3.0." />
+                                <Border Margin="0,22,0,0" CornerRadius="12" Padding="20,16" Background="{DynamicResource Bg.Sunken}"
+                                        BorderBrush="{DynamicResource Line}" BorderThickness="1">
+                                    <TextBlock Style="{StaticResource T.Mono}" FontSize="12.5" Foreground="{DynamicResource Text.Muted}"
+                                               xml:space="preserve">  your player                                   your recorder
+      |                                                ^
+      v                                                |
+ [ Input (CABLE) ] ====== echoline driver ======> [ Output (CABLE) ]
+   playback device       same samples, bit-exact     recording device</TextBlock>
+                                </Border>
+                                <ui:Caps Text="Also included" HorizontalAlignment="Left" Margin="0,26,0,8" />
+                                <TextBlock Style="{StaticResource T.Muted}" FontSize="13">
+                                    <Run Text="echoline.exe" FontFamily="{StaticResource Font.Mono}" Foreground="{DynamicResource Text.Primary}" />
+                                    <Run Text=" does the same from a command prompt: list, add, set, remove and restart cables." />
+                                </TextBlock>
+                                <ui:Caps Text="Credits" HorizontalAlignment="Left" Margin="0,24,0,8" />
+                                <TextBlock Style="{StaticResource T.Muted}" FontSize="13" LineHeight="21"
+                                           Text="Manrope and JetBrains Mono typefaces (SIL Open Font License 1.1). Lucide icons (ISC license)." />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- status line: what is happening now, or the result of the last change -->
+            <Border x:Name="StatusBar" Grid.Row="1" Visibility="Collapsed" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
+                    Background="{DynamicResource Bg.Sidebar}" Padding="44,10">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock x:Name="StatusSpinner" Style="{StaticResource T.Mono}" Foreground="{DynamicResource Text.Primary}"
+                               Width="28" Text="[-]" />
+                    <ui:Icon x:Name="StatusIcon" Data="{StaticResource Icon.CircleCheck}" Size="15" Foreground="{DynamicResource Ok}"
+                             Margin="0,0,10,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="StatusText" FontSize="12.5" Foreground="{DynamicResource Text.Body}" TextWrapping="Wrap"
+                               VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </Border>
         </Grid>
-    </DockPanel>
+    </Grid>
 </Window>

@@ -11,7 +11,10 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>          <!-- NotifyIcon for the tray -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- requireAdministrator (cables are devices). A layout-only build for screenshots can drop it:
+         build with NoAdminManifest=true, then run EcholineManager.exe with the preview flag -->
+    <ApplicationManifest Condition="'$(NoAdminManifest)' != 'true'">app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\echoline.ico</ApplicationIcon>  <!-- exe, window, taskbar and tray icon -->
     <AssemblyName>EcholineManager</AssemblyName>
     <RootNamespace>Echoline.Gui</RootNamespace>
     <!-- One self-contained file, like echoline.exe (tools\build-manager.ps1). -->
@@ -25,6 +28,11 @@
     <!-- WinForms is only for the tray icon; keep its names out of the WPF code. -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Manrope and JetBrains Mono (SIL OFL 1.1, licenses in Fonts\), embedded so every PC renders the same. -->
+    <Resource Include="Fonts\*.ttf" />
   </ItemGroup>
 
   <ItemGroup>

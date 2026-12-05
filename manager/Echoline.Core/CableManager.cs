@@ -7,7 +7,11 @@ using static Echoline.Core.Native;
 namespace Echoline.Core;
 
 /// <summary>One installed cable: a root devnode with hardware ID ROOT\VirtualAudioCable.</summary>
-public sealed record CableInfo(string InstanceId, CableConfig Config, CableState State, int ProblemCode);
+public sealed record CableInfo(string InstanceId, CableConfig Config, CableState State, int ProblemCode)
+{
+    /// <summary>When Windows last started the cable's device (DEVPKEY_Device_LastArrivalDate), if Windows reports it.</summary>
+    public DateTime? StartedUtc { get; init; }
+}
 
 public enum CableState { Running, Disabled, Problem, NotStarted }
 
@@ -139,6 +143,24 @@ public static class CableManager
         var cable = Find(nameOrId);
         bool reboot = false;
         WithDevice(cable.InstanceId, (set, data) => reboot = RestartDevice(set, ref data));
+        return reboot;
+    }
+
+    /// <summary>
+    /// Enables or disables a cable, like Device Manager does. A disabled cable keeps its settings,
+    /// but Windows removes its Input and Output devices until it is enabled again.
+    /// Returns true if Windows needs a reboot to finish (the cable was in use).
+    /// </summary>
+    public static bool SetEnabled(string nameOrId, bool enabled)
+    {
+        var cable = Find(nameOrId);
+        bool reboot = false;
+        WithDevice(cable.InstanceId, (set, data) =>
+        {
+            reboot = ChangeState(set, ref data, enabled ? DICS_ENABLE : DICS_DISABLE, DICS_FLAG_GLOBAL, throwOnError: true);
+            // devcon also enables the current hardware profile; a failure there is not an error.
+            if (enabled) reboot |= ChangeState(set, ref data, DICS_ENABLE, DICS_FLAG_CONFIGSPECIFIC, throwOnError: false);
+        });
         return reboot;
     }
 
@@ -274,7 +296,10 @@ public static class CableManager
         var state = cr != CR_SUCCESS ? CableState.NotStarted
                   : (status & DN_HAS_PROBLEM) != 0 ? (problem == 22 /*CM_PROB_DISABLED*/ ? CableState.Disabled : CableState.Problem)
                   : (status & DN_STARTED) != 0 ? CableState.Running : CableState.NotStarted;
-        return new CableInfo(id, cfg, state, state == CableState.Problem ? problem : 0);
+        return new CableInfo(id, cfg, state, state == CableState.Problem ? problem : 0)
+        {
+            StartedUtc = state == CableState.Running ? LastArrival(data.DevInst) : null,
+        };
     }
 
     private static void WriteConfig(Native.DevInfoSet set, ref SP_DEVINFO_DATA data, CableConfig c)
@@ -290,7 +315,11 @@ public static class CableManager
     }
 
     /// <summary>DICS_PROPCHANGE: what Device Manager and devcon restart do. True if a reboot is needed.</summary>
-    private static bool RestartDevice(Native.DevInfoSet set, ref SP_DEVINFO_DATA data)
+    private static bool RestartDevice(Native.DevInfoSet set, ref SP_DEVINFO_DATA data) =>
+        ChangeState(set, ref data, DICS_PROPCHANGE, DICS_FLAG_GLOBAL, throwOnError: true);
+
+    /// <summary>DIF_PROPERTYCHANGE with one state change (restart, enable or disable). True if a reboot is needed.</summary>
+    private static bool ChangeState(Native.DevInfoSet set, ref SP_DEVINFO_DATA data, int stateChange, int scope, bool throwOnError)
     {
         var p = new SP_PROPCHANGE_PARAMS
         {
@@ -299,15 +328,34 @@ public static class CableManager
                 cbSize = Marshal.SizeOf<SP_CLASSINSTALL_HEADER>(),
                 InstallFunction = DIF_PROPERTYCHANGE,
             },
-            StateChange = DICS_PROPCHANGE,
-            Scope = DICS_FLAG_GLOBAL,
+            StateChange = stateChange,
+            Scope = scope,
             HwProfile = 0,
         };
         if (!SetupDiSetClassInstallParamsW(set, ref data, ref p, Marshal.SizeOf<SP_PROPCHANGE_PARAMS>()))
-            throw Win32("SetupDiSetClassInstallParams");
-        if (!SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set, ref data)) throw Win32("DIF_PROPERTYCHANGE");
+        {
+            if (throwOnError) throw Win32("SetupDiSetClassInstallParams");
+            return false;
+        }
+        if (!SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set, ref data))
+        {
+            if (throwOnError) throw Win32("DIF_PROPERTYCHANGE");
+            return false;
+        }
         var ip = new SP_DEVINSTALL_PARAMS { cbSize = Marshal.SizeOf<SP_DEVINSTALL_PARAMS>(), DriverPath = "" };
         return SetupDiGetDeviceInstallParamsW(set, ref data, ref ip) && (ip.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART)) != 0;
+    }
+
+    /// <summary>When Windows last started the device, or null if it does not say.</summary>
+    private static DateTime? LastArrival(int devInst)
+    {
+        var key = DEVPKEY_Device_LastArrivalDate;
+        var buf = new byte[8];
+        int size = buf.Length;
+        if (CM_Get_DevNode_PropertyW(devInst, ref key, out int type, buf, ref size, 0) != CR_SUCCESS ||
+            type != DEVPROP_TYPE_FILETIME || size != 8) return null;
+        long ft = BitConverter.ToInt64(buf, 0);
+        return ft > 0 ? DateTime.FromFileTimeUtc(ft) : null;
     }
 
     private static CableException Win32(string what, int? error = null)

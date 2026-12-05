@@ -1,0 +1,20 @@
+<Window x:Class="Echoline.Gui.ConfirmDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:Echoline.Gui.Controls"
+        Title="Echoline" Width="440" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Bg.Card}" Foreground="{DynamicResource Text.Body}"
+        FontFamily="{StaticResource Font.UI}" FontSize="13" UseLayoutRounding="True">
+    <StackPanel Margin="28,24,28,24">
+        <Border Width="40" Height="40" CornerRadius="12" Background="{DynamicResource Bad.Soft}" HorizontalAlignment="Left">
+            <ui:Icon Data="{StaticResource Icon.Trash2}" Size="19" Foreground="{DynamicResource Bad}" />
+        </Border>
+        <TextBlock x:Name="Heading" Style="{StaticResource T.H2}" FontSize="18" Margin="0,16,0,0" TextWrapping="Wrap" />
+        <TextBlock x:Name="Body" Style="{StaticResource T.Muted}" FontSize="13" LineHeight="20" Margin="0,8,0,0" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button Content="Cancel" Style="{StaticResource Button.Ghost}" IsCancel="True" IsDefault="True" MinWidth="90" />
+            <Button x:Name="OkButton" Style="{StaticResource Button.Danger}" Margin="10,0,0,0" MinWidth="120" Click="Ok_Click" />
+        </StackPanel>
+    </StackPanel>
+</Window>

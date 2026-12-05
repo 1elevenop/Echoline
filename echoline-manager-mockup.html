@@ -1,612 +1,426 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Virtual Cable Manager</title>
+<title>Echoline Manager: design mockup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root {
-    --bg: #f3f3f3;
-    --window: #fafafa;
-    --surface: #ffffff;
-    --surface-2: #f6f6f6;
-    --border: #e5e5e5;
-    --text: #1b1b1b;
-    --text-2: #5f5f5f;
-    --accent: #005fb8;
-    --accent-text: #ffffff;
-    --accent-soft: #e6f0fa;
-    --ok: #0f7b0f;
-    --ok-soft: #dff6dd;
-    --idle: #8a6d00;
-    --idle-soft: #fff4ce;
-    --off: #6e6e6e;
-    --off-soft: #ededed;
-    --danger: #c42b1c;
-    --meter-lo: #3aa55d;
-    --meter-mid: #e0b000;
-    --meter-hi: #d13438;
-    --meter-track: #e9e9e9;
-    --shadow: 0 8px 32px rgba(0,0,0,.14);
-  }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --bg: #1c1c1c; --window: #202020; --surface: #2b2b2b; --surface-2: #323232;
-      --border: #3a3a3a; --text: #ffffff; --text-2: #c5c5c5;
-      --accent: #4cc2ff; --accent-text: #000000; --accent-soft: #1f3646;
-      --ok: #6ccb5f; --ok-soft: #1e3a1c; --idle: #fce100; --idle-soft: #3d3816;
-      --off: #9d9d9d; --off-soft: #363636; --danger: #ff99a4;
-      --meter-track: #3a3a3a; --shadow: 0 8px 32px rgba(0,0,0,.5);
-    }
-  }
-  :root[data-theme="dark"] {
-    --bg: #1c1c1c; --window: #202020; --surface: #2b2b2b; --surface-2: #323232;
-    --border: #3a3a3a; --text: #ffffff; --text-2: #c5c5c5;
-    --accent: #4cc2ff; --accent-text: #000000; --accent-soft: #1f3646;
-    --ok: #6ccb5f; --ok-soft: #1e3a1c; --idle: #fce100; --idle-soft: #3d3816;
-    --off: #9d9d9d; --off-soft: #363636; --danger: #ff99a4;
-    --meter-track: #3a3a3a; --shadow: 0 8px 32px rgba(0,0,0,.5);
-  }
+/* Echoline design tokens. Brand: lilac + ink from the logo. Signal orange only means "hot" (near clipping) or "attention". */
+:root{
+  --ink:#06002A;        /* text, frames, lit meter segments */
+  --lilac:#E5CFFC;      /* brand surface: active cable, primary button text */
+  --lilac-deep:#C9A7F5; /* hover / selected outline */
+  --paper:#F8F6FC;      /* window */
+  --mist:#EEE9F6;       /* quiet cells, unlit segments */
+  --line:#06002A;       /* module dividers (Impact-style frame) */
+  --muted:#6B6585;
+  --signal:#FF5B1F;     /* hot level, errors */
+  --ok:#1F9D6B;
+  --r-win:22px; --r-mod:18px; --r-ctl:12px;
+  --font:"Segoe UI Variable Text","Segoe UI Variable","Hanken Grotesk",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:var(--font);color:var(--ink);background:
+  radial-gradient(1200px 700px at 70% 10%,#ffffff 0%,#ECE6F5 55%,#DCD3EA 100%);
+  display:grid;place-items:center;min-height:100vh;padding:32px;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2.5px solid var(--ink);outline-offset:2px}
 
-  * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; }
-  body {
-    background: var(--bg);
-    color: var(--text);
-    font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-    display: grid; place-items: center; padding: 24px 16px;
-  }
-  button, input, select { font: inherit; color: inherit; }
+/* ---------- window ---------- */
+.window{width:min(1200px,100%);height:min(780px,calc(100vh - 64px));min-height:600px;background:var(--paper);
+  border-radius:var(--r-win);box-shadow:0 40px 80px -30px rgba(6,0,42,.35),0 0 0 1px rgba(6,0,42,.08);
+  display:grid;grid-template-rows:56px 1fr;overflow:hidden;position:relative}
+.titlebar{display:flex;align-items:center;gap:14px;padding:0 8px 0 18px;border-bottom:1px solid rgba(6,0,42,.08)}
+.titlebar .mark{width:28px;height:28px;border-radius:8px;display:block}
+.titlebar .wordmark{height:17px;display:block}
+.titlebar .spacer{flex:1}
+.pill{display:inline-flex;align-items:center;gap:8px;height:30px;padding:0 12px;border-radius:999px;background:var(--mist);font-size:13px;font-weight:500}
+.pill .led{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(31,157,107,.18)}
+.pill.warn{background:#FFE9DF}.pill.warn .led{background:var(--signal);box-shadow:0 0 0 3px rgba(255,91,31,.18)}
+.winctl{display:flex}.winctl button{width:46px;height:40px;border:0;background:none;border-radius:10px;cursor:pointer;display:grid;place-items:center}
+.winctl button:hover{background:var(--mist)}.winctl button.close:hover{background:#E81123;color:#fff}
 
-  /* ---------- window chrome ---------- */
-  .window {
-    width: min(1060px, 100%); height: min(720px, calc(100vh - 48px)); min-height: 560px;
-    background: var(--window); border: 1px solid var(--border); border-radius: 10px;
-    box-shadow: var(--shadow); display: grid; grid-template-rows: 40px 1fr 28px; overflow: hidden;
-  }
-  .titlebar { display: flex; align-items: center; gap: 10px; padding: 0 0 0 14px; font-size: 12px; user-select: none; }
-  .titlebar .logo { width: 18px; height: 18px; }
-  .titlebar .title { flex: 1; }
-  .titlebar .admin { color: var(--text-2); margin-right: 8px; }
-  .caption { width: 46px; height: 40px; border: 0; background: transparent; display: grid; place-items: center; cursor: default; }
-  .caption:hover { background: var(--surface-2); }
-  .caption.close:hover { background: #c42b1c; color: #fff; }
-  .caption svg { width: 10px; height: 10px; }
+.body{display:grid;grid-template-columns:212px 1fr;min-height:0}
+nav{padding:18px 12px;display:flex;flex-direction:column;gap:4px;border-right:1px solid rgba(6,0,42,.08)}
+.nav-item{display:flex;align-items:center;gap:12px;height:42px;padding:0 12px;border:0;border-radius:var(--r-ctl);background:none;cursor:pointer;font-size:15px;font-weight:500;text-align:left}
+.nav-item:hover{background:var(--mist)}
+.nav-item[aria-current="page"]{background:var(--ink);color:var(--lilac)}
+.nav-item .count{margin-left:auto;font-size:12px;font-variant-numeric:tabular-nums;opacity:.75}
+nav .grow{flex:1}
+.drv{border:1.5px solid var(--line);border-radius:14px;overflow:hidden;font-size:13px}
+.drv div{padding:10px 12px;display:flex;justify-content:space-between;gap:8px}
+.drv div+div{border-top:1.5px solid var(--line)}
+.drv span:first-child{color:var(--muted)}
+.drv b{font-weight:600}
 
-  .body { display: grid; grid-template-columns: 220px 1fr; min-height: 0; }
+main{overflow:auto;padding:26px 30px 40px;min-width:0}
+.head{display:flex;align-items:end;gap:16px;margin-bottom:22px}
+.head h1{font-size:34px;line-height:1;margin:0;font-weight:600;letter-spacing:-.02em}
+.head p{margin:6px 0 0;color:var(--muted);font-size:14px;max-width:60ch}
+.head .grow{flex:1}
+.btn{height:42px;padding:0 18px;border-radius:var(--r-ctl);border:1.5px solid var(--ink);background:transparent;cursor:pointer;font-weight:600;font-size:14px;display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.btn:hover{background:var(--mist)}
+.btn.primary{background:var(--ink);color:var(--lilac)}
+.btn.primary:hover{background:#1A1240}
+.btn.danger{background:var(--signal);border-color:var(--signal);color:#fff}
+.btn.small{height:34px;padding:0 12px;font-size:13px}
+.iconbtn{width:34px;height:34px;padding:0;justify-content:center}
+.btn svg{flex:none}
 
-  /* ---------- nav ---------- */
-  nav { padding: 6px 8px; display: flex; flex-direction: column; gap: 2px; }
-  .nav-item {
-    display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 6px;
-    border: 0; background: transparent; text-align: left; cursor: pointer; position: relative;
-  }
-  .nav-item:hover { background: var(--surface-2); }
-  .nav-item[aria-current="page"] { background: var(--surface); }
-  .nav-item[aria-current="page"]::before {
-    content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--accent);
-  }
-  .nav-item svg { width: 16px; height: 16px; flex: none; }
-  .nav-spacer { flex: 1; }
-  .nav-count { margin-left: auto; font-size: 12px; color: var(--text-2); }
+/* ---------- cable module: one framed instrument, split into cells ---------- */
+.cables{display:flex;flex-direction:column;gap:18px}
+.module{border:1.5px solid var(--line);border-radius:var(--r-mod);background:#fff;overflow:hidden;
+  display:grid;grid-template-columns:minmax(220px,1.1fr) 196px minmax(300px,2fr);grid-template-rows:auto auto}
+.cell{padding:16px 18px;min-width:0}
+.cell+.cell{border-left:1.5px solid var(--line)}
+.c-name{background:var(--mist);display:flex;flex-direction:column;gap:10px}
+.module.live .c-name{background:var(--lilac)}
+.c-name h2{margin:0;font-size:24px;line-height:1.1;font-weight:600;letter-spacing:-.015em;overflow-wrap:anywhere}
+.route{display:flex;flex-direction:column;gap:6px;font-size:13px}
+.route div{display:flex;align-items:center;gap:8px}
+.route .tag{font-size:11px;font-weight:600;padding:2px 7px;border-radius:6px;background:rgba(6,0,42,.08);min-width:50px;text-align:center}
+.state{margin-top:auto;font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px}
+.state i{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block}
+.module.live .state i{background:var(--ok)}
 
-  /* ---------- content ---------- */
-  main {
-    background: var(--surface-2); border-top-left-radius: 8px; border-top: 1px solid var(--border); border-left: 1px solid var(--border);
-    overflow: auto; padding: 24px 28px 32px;
-  }
-  .page-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 18px; flex-wrap: wrap; }
-  .page-head h1 { font: 600 28px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin: 0; flex: 1; }
-  .sub { color: var(--text-2); margin: 4px 0 0; }
+/* latency: the one bold element, dot-matrix digits */
+.c-lat{display:flex;flex-direction:column;justify-content:space-between;gap:10px;background:#fff}
+.c-lat .lbl{font-size:12px;color:var(--muted);font-weight:500}
+.dots{display:flex;align-items:flex-end;gap:7px}
+.glyph{display:grid;grid-template-columns:repeat(5,10px);grid-auto-rows:10px;gap:3px}
+.glyph i{border-radius:2.5px;background:transparent}
+.glyph i.on{background:var(--ink)}
+.dots .unit{font-size:18px;font-weight:600;margin-left:2px;padding-bottom:1px}
+.c-lat .sub{font-size:12px;color:var(--muted)}
 
-  .btn {
-    display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; min-height: 32px;
-    border-radius: 5px; border: 1px solid var(--border); background: var(--surface); cursor: pointer;
-  }
-  .btn:hover { filter: brightness(.97); }
-  .btn.primary { background: var(--accent); color: var(--accent-text); border-color: transparent; }
-  .btn.primary:hover { filter: brightness(1.08); }
-  .btn.danger { color: var(--danger); }
-  .btn svg { width: 14px; height: 14px; }
-  .btn.icon { padding: 6px 8px; }
+.c-meter{display:flex;flex-direction:column;justify-content:center;gap:10px}
+.mrow{display:grid;grid-template-columns:22px 1fr 54px;align-items:center;gap:10px;font-size:12px}
+.mrow .ch{font-weight:600;color:var(--muted)}
+.mrow .db{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted)}
+.segs{display:grid;grid-template-columns:repeat(32,1fr);gap:3px}
+.segs i{height:14px;border-radius:3px;background:var(--mist)}
+.segs i.on{background:var(--ink)}
+.segs i.hot{background:var(--signal)}
+.segs i.peak{box-shadow:inset 0 0 0 1.5px var(--ink);background:transparent}
+.segs i.peak.hotpk{box-shadow:inset 0 0 0 1.5px var(--signal)}
+.scale{display:grid;grid-template-columns:22px 1fr 54px;gap:10px;font-size:10.5px;color:var(--muted)}
+.scale div{position:relative;height:14px}.scale div span{position:absolute;transform:translateX(-50%);white-space:nowrap}.scale div span:first-child{transform:none}.scale div span:last-child{transform:translateX(-100%)}
 
-  .summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
-  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
-  .stat .k { color: var(--text-2); font-size: 12px; }
-  .stat .v { font: 600 20px/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin-top: 2px; }
+.foot{grid-column:1/-1;border-top:1.5px solid var(--line);display:flex;align-items:center;gap:10px;padding:10px 12px 10px 18px;flex-wrap:wrap}
+.chip{height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:8px;background:var(--mist);font-size:13px;font-weight:500;font-variant-numeric:tabular-nums}
+.glitch{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px;margin-left:6px}
+.glitch b{color:var(--ink);font-variant-numeric:tabular-nums}
+.glitch.bad b{color:var(--signal)}
+.foot .grow{flex:1}
 
-  /* ---------- cable cards ---------- */
-  .cables { display: grid; gap: 12px; }
-  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .card.disabled .flow, .card.disabled .meters { opacity: .45; }
-  .card-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 8px; flex-wrap: wrap; }
-  .card-icon { width: 36px; height: 36px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
-  .card-icon svg { width: 20px; height: 20px; }
-  .card-title { flex: 1; min-width: 160px; }
-  .card-title .name { font-weight: 600; font-size: 15px; }
-  .card-title .fmt { color: var(--text-2); font-size: 12px; }
-  .pill { font-size: 12px; padding: 2px 10px; border-radius: 999px; font-weight: 600; }
-  .pill.active { background: var(--ok-soft); color: var(--ok); }
-  .pill.idle { background: var(--idle-soft); color: var(--idle); }
-  .pill.off { background: var(--off-soft); color: var(--off); }
+.empty{border:1.5px dashed var(--ink);border-radius:var(--r-mod);padding:48px;display:grid;justify-items:start;gap:12px;max-width:640px}
+.empty h2{margin:0;font-size:22px}.empty p{margin:0;color:var(--muted)}
 
-  .switch { position: relative; width: 40px; height: 20px; flex: none; }
-  .switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-  .switch span { position: absolute; inset: 0; border-radius: 999px; border: 1px solid var(--text-2); transition: .15s; pointer-events: none; }
-  .switch span::after { content: ""; position: absolute; width: 12px; height: 12px; left: 3px; top: 3px; border-radius: 50%; background: var(--text-2); transition: .15s; }
-  .switch input:checked + span { background: var(--accent); border-color: var(--accent); }
-  .switch input:checked + span::after { left: 23px; background: var(--accent-text); }
-  .switch input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* ---------- settings / about ---------- */
+.panel{border:1.5px solid var(--line);border-radius:var(--r-mod);background:#fff;max-width:720px;overflow:hidden}
+.row{display:flex;align-items:center;gap:16px;padding:16px 18px}
+.row+.row{border-top:1.5px solid var(--line)}
+.row .txt{flex:1}.row .txt b{display:block;font-weight:600}.row .txt span{font-size:13px;color:var(--muted)}
+.switch{width:46px;height:26px;border-radius:999px;border:1.5px solid var(--ink);background:#fff;position:relative;cursor:pointer;flex:none;padding:0}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:17px;height:17px;border-radius:50%;background:var(--ink);transition:transform .15s}
+.switch[aria-checked="true"]{background:var(--ink)}
+.switch[aria-checked="true"]::after{background:var(--lilac);transform:translateX(20px)}
+.about{display:grid;grid-template-columns:auto 1fr;gap:28px;align-items:center;padding:28px}
+.about img.icon{width:120px;height:120px;border-radius:28px}
+.about .wm{height:40px;display:block;margin-bottom:10px}
+.about p{margin:4px 0;color:var(--muted);font-size:14px}
 
-  .flow { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 10px; padding: 6px 16px 4px; }
-  .ep { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; min-width: 0; }
-  .ep .role { font-size: 11px; color: var(--text-2); text-transform: uppercase; letter-spacing: .04em; }
-  .ep .label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ep .app { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .arrow { color: var(--text-2); text-align: center; font-size: 11px; }
-  .arrow svg { width: 40px; height: 14px; display: block; margin: 0 auto 2px; }
+/* ---------- sheet (new / edit cable) ---------- */
+.scrim{position:absolute;inset:56px 0 0 0;background:rgba(6,0,42,.28);display:none;align-items:stretch;justify-content:flex-end}
+.scrim.open{display:flex}
+.sheet{width:min(440px,100%);background:var(--paper);border-left:1.5px solid var(--line);display:flex;flex-direction:column;animation:slide .22s ease-out}
+@keyframes slide{from{transform:translateX(30px);opacity:0}}
+.sheet header{padding:22px 24px 8px}.sheet header h2{margin:0;font-size:24px;font-weight:600}
+.sheet header p{margin:6px 0 0;font-size:14px;color:var(--muted)}
+.sheet form{flex:1;overflow:auto;padding:10px 24px 24px;display:flex;flex-direction:column;gap:20px}
+.field label,.field legend{display:block;font-weight:600;font-size:14px;margin-bottom:8px;padding:0}
+.field fieldset{border:0;margin:0;padding:0}
+.field input[type=text]{width:100%;height:44px;border:1.5px solid var(--ink);border-radius:var(--r-ctl);padding:0 14px;background:#fff}
+.field .hint{font-size:12.5px;color:var(--muted);margin-top:6px}
+.field .err{font-size:13px;color:var(--signal);margin-top:6px;font-weight:500}
+.seg{display:flex;border:1.5px solid var(--ink);border-radius:var(--r-ctl);overflow:hidden;background:#fff}
+.seg label{flex:1;margin:0!important;position:relative}
+.seg input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.seg span{display:grid;place-items:center;height:40px;font-size:13.5px;font-weight:500;font-variant-numeric:tabular-nums}
+.seg label+label span{border-left:1.5px solid var(--ink)}
+.seg input:checked+span{background:var(--ink);color:var(--lilac)}
+.seg input:focus-visible+span{outline:2.5px solid var(--lilac-deep);outline-offset:-4px}
+.sheet footer{padding:16px 24px;border-top:1.5px solid var(--line);display:flex;justify-content:flex-end;gap:10px}
+.note{font-size:12.5px;color:var(--muted);background:var(--mist);border-radius:10px;padding:10px 12px}
 
-  .meters { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 10px 16px 6px; }
-  .meter-group .mlabel { font-size: 11px; color: var(--text-2); display: flex; justify-content: space-between; margin-bottom: 4px; }
-  .meter { display: grid; grid-template-columns: 12px 1fr; gap: 6px; align-items: center; margin-bottom: 4px; font-size: 10px; color: var(--text-2); }
-  .bar { height: 6px; border-radius: 3px; background: var(--meter-track); overflow: hidden; position: relative; }
-  .bar i {
-    position: absolute; inset: 0 auto 0 0; width: 0%; border-radius: 3px;
-    background: linear-gradient(90deg, var(--meter-lo) 0 70%, var(--meter-mid) 70% 88%, var(--meter-hi) 88% 100%);
-    background-size: var(--full, 100%) 100%; transition: width .08s linear;
-  }
+/* ---------- confirm + toast ---------- */
+.confirm{position:absolute;inset:56px 0 0 0;background:rgba(6,0,42,.28);display:none;place-items:center}
+.confirm.open{display:grid}
+.confirm .box{width:400px;max-width:calc(100% - 32px);background:var(--paper);border:1.5px solid var(--line);border-radius:var(--r-mod);padding:22px}
+.confirm h2{margin:0 0 8px;font-size:20px}.confirm p{margin:0 0 18px;color:var(--muted);font-size:14px}
+.confirm .acts{display:flex;justify-content:flex-end;gap:10px}
+.toast{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--lilac);padding:12px 18px;border-radius:12px;font-size:14px;font-weight:500;display:none}
+.toast.show{display:block;animation:pop .2s ease-out}
+@keyframes pop{from{transform:translate(-50%,8px);opacity:0}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.mocknote{position:fixed;top:10px;left:50%;transform:translateX(-50%);font-size:12px;color:var(--muted)}
 
-  .card-foot { display: flex; align-items: center; gap: 18px; padding: 8px 16px 12px; flex-wrap: wrap; border-top: 1px solid var(--border); margin-top: 8px; }
-  .kv { font-size: 12px; color: var(--text-2); }
-  .kv b { color: var(--text); font-weight: 600; }
-  .card-actions { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
-
-  .empty { text-align: center; padding: 48px 16px; color: var(--text-2); background: var(--surface); border: 1px dashed var(--border); border-radius: 8px; }
-
-  /* ---------- settings / about ---------- */
-  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; }
-  .row { display: flex; align-items: center; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
-  .row:last-child { border-bottom: 0; }
-  .row .txt { flex: 1; min-width: 200px; }
-  .row .txt .h { font-weight: 600; }
-  .row .txt .d { color: var(--text-2); font-size: 12px; }
-  select, input[type="text"], input[type="number"] {
-    background: var(--surface); border: 1px solid var(--border); border-bottom-color: var(--text-2);
-    border-radius: 5px; padding: 6px 10px; min-height: 32px; min-width: 180px;
-  }
-  select:focus, input:focus { outline: none; border-bottom: 2px solid var(--accent); }
-
-  /* ---------- status bar ---------- */
-  .statusbar { display: flex; align-items: center; gap: 16px; padding: 0 14px; font-size: 12px; color: var(--text-2); border-top: 1px solid var(--border); }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
-
-  /* ---------- dialog ---------- */
-  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.35); display: none; place-items: center; padding: 16px; z-index: 10; }
-  .scrim.open { display: grid; }
-  .dialog { width: min(480px, 100%); background: var(--window); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }
-  .dialog-body { padding: 22px 24px 8px; }
-  .dialog h2 { margin: 0 0 4px; font: 600 20px/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; }
-  .field { display: grid; gap: 4px; margin: 14px 0; }
-  .field label { font-size: 12px; color: var(--text-2); }
-  .field input, .field select { width: 100%; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-  .preview { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; font-size: 12px; color: var(--text-2); }
-  .preview b { color: var(--text); }
-  .dialog-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; background: var(--surface-2); border-top: 1px solid var(--border); margin-top: 14px; }
-  .err { color: var(--danger); font-size: 12px; min-height: 16px; }
-
-  .toast {
-    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px); opacity: 0;
-    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow);
-    padding: 10px 16px; transition: .2s; z-index: 20; pointer-events: none;
-  }
-  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-  .mock-note { position: fixed; top: 6px; right: 10px; font-size: 11px; color: var(--text-2); }
-
-  /* ---------- narrow screens ---------- */
-  @media (max-width: 760px) {
-    body { padding: 0; place-items: stretch; }
-    .window { height: auto; min-height: 100vh; border-radius: 0; border: 0; }
-    .body { grid-template-columns: 1fr; }
-    nav { flex-direction: row; overflow-x: auto; padding: 6px 8px; border-bottom: 1px solid var(--border); }
-    .nav-item { white-space: nowrap; }
-    .nav-item[aria-current="page"]::before { left: 12px; right: 12px; top: auto; bottom: 2px; width: auto; height: 3px; }
-    .nav-spacer, .nav-count { display: none; }
-    main { border-radius: 0; border-left: 0; padding: 16px; }
-    .summary { grid-template-columns: 1fr; }
-    .flow { grid-template-columns: 1fr; }
-    .arrow svg { transform: rotate(90deg); }
-    .meters { grid-template-columns: 1fr; }
-    .caption { display: none; }
-    .mock-note { display: none; }
-  }
+@media (max-width:980px){
+  .module{grid-template-columns:1fr 150px}
+  .c-meter{grid-column:1/-1;border-left:0!important;border-top:1.5px solid var(--line)}
+}
+@media (max-width:720px){
+  body{padding:0}.window{border-radius:0;height:100vh}
+  .body{grid-template-columns:1fr}nav{flex-direction:row;border-right:0;border-bottom:1px solid rgba(6,0,42,.08);overflow:auto}
+  nav .grow,.drv{display:none}
+  .module{grid-template-columns:1fr}.cell+.cell{border-left:0;border-top:1.5px solid var(--line)}
+  .titlebar .pill{display:none}
+  .scale div span:nth-child(4){display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
+<div class="mocknote">Design mockup. Levels and latency are simulated.</div>
 
-<div class="mock-note">Design mockup: data is simulated</div>
-
-<div class="window" role="application" aria-label="Virtual Cable Manager">
-  <!-- title bar -->
+<div class="window" role="application" aria-label="Echoline">
   <div class="titlebar">
-    <svg class="logo" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="2" y="7" width="7" height="10" rx="2" fill="var(--accent)"/>
-      <rect x="15" y="7" width="7" height="10" rx="2" fill="var(--accent)" opacity=".55"/>
-      <path d="M9 12h6" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
-    </svg>
-    <span class="title">Virtual Cable Manager</span>
-    <span class="admin">Administrator</span>
-    <button class="caption" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
-    <button class="caption" aria-label="Maximize"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
-    <button class="caption close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+    <img class="mark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDI0IDEwMjQiIHhtbG5zOmMycGE9Imh0dHA6Ly9jMnBhLm9yZy9tYW5pZmVzdCI+PHJlY3Qgd2lkdGg9IjEwMjQiIGhlaWdodD0iMTAyNCIgcng9IjIyNCIgZmlsbD0iI0U1Q0ZGQyIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDUxMiA1MTIpIHNjYWxlKDEuMTUpIHRyYW5zbGF0ZSgtNTEyIC01MTIpIj48cGF0aCBkPSJNNTMxLjUgODYyLjBDNTU4LjIgODYxLjYgNTY2LjQgODYxLjMgNTcxLjEgODYwLjVDNjAwLjkgODU1LjQgNjI3LjEgODQxLjkgNjU2LjQgODE2LjZDNjcwLjggODA0LjIgNjg0LjYgNzg0LjYgNjkzLjkgNzYzLjRDNjk5LjQgNzUxLjAgNjk5LjggNzQ2LjMgNjk1LjUgNzQzLjBDNjkzLjkgNzQxLjkgNjkxLjAgNzQxLjggNTQyLjYgNzQxLjdDMzkxLjMgNzQxLjYgMzkxLjMgNzQxLjYgMzgzLjggNzQwLjBDMzYxLjMgNzM1LjAgMzQzLjQgNzI3LjggMzI4LjIgNzE3LjVDMzIxLjkgNzEzLjMgMzA4LjIgNzAwLjQgMzA1LjUgNjk2LjJDMzAxLjIgNjg5LjUgMzA0LjQgNjg0LjYgMzE4LjUgNjc2LjlDMzMwLjcgNjcwLjEgMzQ2LjQgNjY0LjQgMzYwLjUgNjYxLjdDMzY5LjAgNjYwLjAgMzY5LjAgNjYwLjAgNDE2LjEgNjU5LjZDNDQxLjkgNjU5LjMgNDcwLjYgNjU5LjMgNDc5LjggNjU5LjRDNTE1LjYgNjYwLjIgNTI5LjEgNjU3LjQgNTU1LjYgNjQzLjdDNTgzLjUgNjI5LjQgNjAzLjcgNjA2LjcgNjE1LjggNTc2LjFDNjIwLjggNTYzLjUgNjIwLjAgNTU3LjUgNjEzLjEgNTU1LjZDNjA4LjcgNTU0LjQgMzk4LjAgNTU0LjcgMzg4LjggNTU1LjlDMzU0LjQgNTYwLjQgMzMzLjYgNTcwLjQgMzEwLjUgNTkzLjRDMzAxLjQgNjAyLjMgMjk2LjggNjA4LjYgMjkwLjEgNjIxLjJDMjgwLjkgNjM4LjQgMjc1LjkgNjM2LjkgMjc1LjkgNjE3LjBDMjc1LjkgNTk0LjYgMjg0LjUgNTY2LjMgMjk3LjEgNTQ3LjFDMzE0LjcgNTIwLjMgMzM2LjQgNTAzLjcgMzY3LjIgNDkzLjVDMzgyLjUgNDg4LjQgMzc4LjkgNDg4LjcgNDQ4LjYgNDg4LjFDNDgzLjEgNDg3LjggNTEyLjYgNDg3LjQgNTE0LjEgNDg3LjJDNTE1LjkgNDg2LjkgNTE3LjQgNDg2LjIgNTE5LjAgNDg0LjhDNTIxLjMgNDgyLjcgNTIxLjMgNDgyLjYgNTIxLjMgNDc3LjlDNTIxLjMgNDc1LjIgNTIwLjkgNDY5LjQgNTIwLjUgNDY1LjFDNTE4LjMgNDQyLjQgNTE5LjkgNDIxLjEgNTI1LjkgMzk0LjJDNTI5LjMgMzc5LjEgNTI5LjUgMzc2LjUgNTI4LjAgMzczLjJDNTI1LjcgMzY4LjQgNTI5LjQgMzY4LjcgNDYwLjYgMzY4LjdDMzg2LjUgMzY4LjcgMzc4LjQgMzY5LjMgMzUxLjcgMzc1LjlDMzM3LjcgMzc5LjQgMzI5LjcgMzgyLjIgMzA0LjAgMzkzLjBDMjg4LjAgMzk5LjYgMjY3LjcgNDEyLjQgMjUzLjkgNDI0LjRDMjExLjggNDYxLjIgMTkxLjAgNDkyLjEgMTczLjQgNTQ0LjNDMTU4LjEgNTg5LjUgMTU5LjUgNjU1LjggMTc2LjUgNjk4LjlDMTk3LjAgNzUwLjggMjE4LjkgNzgwLjEgMjYzLjIgODE0LjhDMjc5LjMgODI3LjQgMjk3LjcgODM3LjQgMzE3LjAgODQ0LjJDMzQzLjYgODUzLjYgMzYyLjggODU4LjQgMzgzLjAgODYwLjhDMzk0LjkgODYyLjMgNDcyLjYgODYyLjkgNTMxLjUgODYyLjBaTTU5NC4wIDQ4NS40QzYyOS40IDQ4MS4yIDY1Ny4yIDQ3My43IDY5Ni44IDQ1Ny41Qzc1My44IDQzNC4yIDc5OC42IDM5Ny4zIDgyNi41IDM1MC41QzgzOS4xIDMyOS4zIDg0Ny4xIDMxMS4zIDg1MS44IDI5My4yQzg1My45IDI4NS4yIDg1OS45IDI1NS4zIDg2MC45IDI0OC4wQzg2MS45IDI0MC40IDg2MS45IDIwMy4wIDg2MC44IDE4OS4yQzg1OC43IDE2MC45IDg1Ni41IDE1OC44IDgzNi45IDE2Ni4zQzgzMS41IDE2OC40IDgyMC45IDE3Mi4yIDgxMy40IDE3NC44Qzc5OS41IDE3OS42IDc4My45IDE4NS41IDc2OS41IDE5MS40Qzc2NS4wIDE5My4yIDc1Ni42IDE5Ni43IDc1MC42IDE5OS4yQzcyMi4zIDIxMC44IDY4Ni4yIDIzMS4wIDY2Ny43IDI0NS42QzYzMy42IDI3Mi41IDYwNy40IDMwNS43IDU5Mi42IDM0MC42QzU3NC45IDM4Mi4yIDU2Ny4zIDQxNi4wIDU2Ni40IDQ1Ny4yQzU2NS45IDQ3NS41IDU2Ni4yIDQ3OS44IDU2OC4yIDQ4Mi43QzU3MS4zIDQ4Ny40IDU3NC4yIDQ4Ny43IDU5NC4wIDQ4NS40WiIgZmlsbD0iIzA2MDAyQSIvPjwvZz48bWV0YWRhdGE+PGMycGE6bWFuaWZlc3Q+QUFBV2dtcDFiV0lBQUFBZWFuVnRaR015Y0dFQUVRQVFnQUFBcWdBNG0zRURZekp3WVFBQUFCWmNhblZ0WWdBQUFFZHFkVzFrWXpKdFlRQVJBQkNBQUFDcUFEaWJjUU4xY200Nll6SndZVG94TTJZeVlXUTJNUzAxT1dFMExUUmpNell0WW1Rek1DMDVOakE0TlRrMFlqRmpZaklBQUFBRGwycDFiV0lBQUFBcGFuVnRaR015WVhNQUVRQVFnQUFBcWdBNG0zRURZekp3WVM1aGMzTmxjblJwYjI1ekFBQUFBTHhxZFcxaUFBQUFSR3AxYldSalltOXlBQkVBRUlBQUFLb0FPSnR4RTJNeWNHRXVhVzVuY21Wa2FXVnVkQzUyTXdBQUFBQVlZekp6YU9LNWxsTlE3TExuUnBmMll5czVwZjBBQUFCd1kySnZjcU5wWkdNNlptOXliV0YwYldsdFlXZGxMM04yWnl0NGJXeHFhVzV6ZEdGdVkyVkpSSGdzZUcxd09tbHBaRHBrTVRSak9ETmxZUzB6T1dZNUxUUXdNR010WVRsa05DMWxaREV4TVRnd1kyRXdZalpzY21Wc1lYUnBiMjV6YUdsd2FIQmhjbVZ1ZEU5bUFBQUI0bXAxYldJQUFBQkJhblZ0WkdOaWIzSUFFUUFRZ0FBQXFnQTRtM0VUWXpKd1lTNWhZM1JwYjI1ekxuWXlBQUFBQUJoak1uTm9iMVBmSjN1U2dVZytHSm16WFRoQkJBQUFBWmxqWW05eW9tZGhZM1JwYjI1emdxSm1ZV04wYVc5dWEyTXljR0V1YjNCbGJtVmthbkJoY21GdFpYUmxjbk9oYTJsdVozSmxaR2xsYm5SemdhSmpkWEpzZUMxelpXeG1JMnAxYldKbVBXTXljR0V1WVhOelpYSjBhVzl1Y3k5ak1uQmhMbWx1WjNKbFpHbGxiblF1ZGpOa2FHRnphRmdnMHhBVUVSczJ0SnJETTJpaWRmMGRoU1ZScmxIK0EvOWc0ZUxhaUZGd0N5ZWtabUZqZEdsdmJuZ2RZMjl0TG1GdWRHaHliM0JwWXk1amJHRjFaR1V1Y0hKdmRtbGtaV1JxY0dGeVlXMWxkR1Z5YzZGNEgyTnZiUzVoYm5Sb2NtOXdhV011YjNKcFoybHVMV052Ym1acFpHVnVZMlZuZFc1cmJtOTNibXRrWlhOamNtbHdkR2x2Ym5obVEyeGhkV1JsSUhCeWIzWnBaR1ZrSUhSb2FYTWdabWxzWlNCaGRDQjBhR1VnY21WeGRXVnpkQ0J2WmlCaElIVnpaWElnWVc1a0lHMWhlU0JvWVhabElHTnlaV0YwWldRZ2IzSWdiVzlrYVdacFpXUWdkR2hsSUdacGJHVWdZMjl1ZEdWdWRITXViWE52Wm5SM1lYSmxRV2RsYm5TaFpHNWhiV1ZtUTJ4aGRXUmxjbUZzYkVGamRHbHZibk5KYm1Oc2RXUmxaUFVBQUFESWFuVnRZZ0FBQUVCcWRXMWtZMkp2Y2dBUkFCQ0FBQUNxQURpYmNSTmpNbkJoTG1oaGMyZ3VaR0YwWVFBQUFBQVlZekp6YURMclB0dVhuclZDR0M1SW5kQjAzaVFBQUFDQVkySnZjcVZqWVd4blpuTm9ZVEkxTm1Od1lXUk1BQUFBQUFBQUFBQUFBQUFBWkdoaGMyaFlJQjQyUGEzQkJVWmJ1L1RzdVBiWVUzVy9ZaldXcTVsNU9lRk9HT2pVN0poT1pHNWhiV1Z1YW5WdFltWWdiV0Z1YVdabGMzUnFaWGhqYkhWemFXOXVjNEdpWlhOMFlYSjBHUWlGWm14bGJtZDBhQmtlQkFBQUFqNXFkVzFpQUFBQUoycDFiV1JqTW1Oc0FCRUFFSUFBQUtvQU9KdHhBMk15Y0dFdVkyeGhhVzB1ZGpJQUFBQUNEMk5pYjNLbFkyRnNaMlp6YUdFeU5UWnBjMmxuYm1GMGRYSmxlRTF6Wld4bUkycDFiV0ptUFM5ak1uQmhMM1Z5Ympwak1uQmhPakV6WmpKaFpEWXhMVFU1WVRRdE5HTXpOaTFpWkRNd0xUazJNRGcxT1RSaU1XTmlNaTlqTW5CaExuTnBaMjVoZEhWeVpXcHBibk4wWVc1alpVbEVlQ3g0YlhBNmFXbGtPbUl6WmpoaFkyTTFMV0poWXpJdE5EVmhaQzFpWTJReExXTXhNamcwWTJNM01tVmtNbkpqY21WaGRHVmtYMkZ6YzJWeWRHbHZibk9Eb21OMWNteDRMWE5sYkdZamFuVnRZbVk5WXpKd1lTNWhjM05sY25ScGIyNXpMMk15Y0dFdWFXNW5jbVZrYVdWdWRDNTJNMlJvWVhOb1dDRFRFQlFSR3phMG1zTXphS0oxL1IyRkpWR3VVZjRELzJEaDR0cUlVWEFMSjZKamRYSnNlQ3B6Wld4bUkycDFiV0ptUFdNeWNHRXVZWE56WlhKMGFXOXVjeTlqTW5CaExtRmpkR2x2Ym5NdWRqSmthR0Z6YUZnZzQ0SWV2bXFYbHc1TXNYSUJlc2tCLzV3RGhnWU1TQkVNMy84eFRzcUNCTGFpWTNWeWJIZ3BjMlZzWmlOcWRXMWlaajFqTW5CaExtRnpjMlZ5ZEdsdmJuTXZZekp3WVM1b1lYTm9MbVJoZEdGa2FHRnphRmdnTEQyZ2VEL05wSkZRblB3NVlpVUxNUFN1UXl4WkZnRjJyU1RadktCTGJvWjBZMnhoYVcxZloyVnVaWEpoZEc5eVgybHVabStqWkc1aGJXVnZRVzUwYUhKdmNHbGpJRVpwYkdWelozWmxjbk5wYjI1bE1TNHdMakJyYzNCbFkxWmxjbk5wYjI1bE1pNDBMakFBQUJBNGFuVnRZZ0FBQUNocWRXMWtZekpqY3dBUkFCQ0FBQUNxQURpYmNRTmpNbkJoTG5OcFoyNWhkSFZ5WlFBQUFCQUlZMkp2Y3RLRVdRSVNvZ0VtR0NGWkFnb3dnZ0lHTUlJQmphQURBZ0VDQWhSQTVhQUs3c0k1MEw2NGcvb0dRZ1U5WjFVVEFEQUtCZ2dxaGtqT1BRUURBekJKTVJjd0ZRWURWUVFLRXc1QmJuUm9jbTl3YVdNc0lGQkNRekV1TUN3R0ExVUVBeE1sUVc1MGFISnZjR2xqSUVOdmJuUmxiblFnUTNKbFpHVnVkR2xoYkhNZ1VtOXZkQ0JEUVRBZUZ3MHlOakE0TURjeE9EUXpOVFphRncweU9EQTRNRFl4T1RRek5UWmFNRVF4RnpBVkJnTlZCQW9URGtGdWRHaHliM0JwWXl3Z1VFSkRNU2t3SndZRFZRUURFeUJCYm5Sb2NtOXdhV01nUTJ4aGRXUmxJRU52Ym5SbGJuUWdVMmxuYm1sdVp6QlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJKaDZDbXZMVUJnRkZOVTB2VUtsT1Z0RTZkamQxN0w1U3V3WDBMZW1GaXNCTTNka2QvM2N5anhGQTNRbzVTNDZmWDAvaWhZMFZaN21mYjlLRjcwM3Q1T2pXREJXTUE0R0ExVWREd0VCL3dRRUF3SUhnREFWQmdOVkhTVUVEakFNQmdvckJnRUVBWVBvWGdJQk1Bd0dBMVVkRXdFQi93UUNNQUF3SHdZRFZSMGpCQmd3Rm9BVXpsSGlCSUZPWkZzaitPUEV6NW8rbk1IWFhNSXdDZ1lJS29aSXpqMEVBd01EWndBd1pBSXdNWE1kRko0QmV0TExWWTdPUnVFOW5vcWJiQVpPWm4vYUFyWHlUd0ZBWmZLclB6eEYydlBvSk5mMStVQ2RnMVhHQWpCd1gxemQ5V0dxWWtxbUw1U0ZxdzFReVNqcjF6SmZwSk05KzFyZER3U1BMTU9QT2pLdWlYam9VL3BVVWVHOVJ3bWhZM0JoWkZrTm5nQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUFpZUUdBSTJIQTZTTStEV29mU3RwMjJUeG5hUzdSeTJDelBlbXNiK1p0NXN2WDNYekI2WWtwQU14T1lDR3cxd3czWlB1eFJrbmlDSWd5R21DWTZyTW1wS1VvPTwvYzJwYTptYW5pZmVzdD48L21ldGFkYXRhPjwvc3ZnPg==" alt="">
+    <img class="wordmark" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDMxIDIxNSIgeG1sbnM6YzJwYT0iaHR0cDovL2MycGEub3JnL21hbmlmZXN0Ij48cGF0aCBkPSJNNTI1LjYgMjExLjlDNTUxLjYgMjA3LjEgNTc0LjAgMTg3LjkgNTgyLjQgMTYzLjJDNTg5LjIgMTQzLjMgNTg3LjYgMTIzLjggNTc3LjggMTA0LjZDNTc0LjYgOTguNCA1NzEuNCA5NC4zIDU2NC42IDg3LjRDNTU2LjkgNzkuNyA1NTQuMSA3Ny42IDU0Ni4wIDczLjZDNTMyLjcgNjcuMiA1MjYuMCA2NS42IDUxMS41IDY1LjZDNDk3LjEgNjUuNiA0OTAuMiA2Ny4yIDQ3Ny41IDczLjVDNDYyLjIgODEuMCA0NTEuMyA5MS44IDQ0NC4wIDEwNi40QzQzOC4yIDExOC4yIDQzNi42IDEyNS40IDQzNi42IDEzOS4wQzQzNi42IDE1Mi41IDQzOC4zIDE1OS42IDQ0NC4xIDE3MS42QzQ1My42IDE5MS4xIDQ3Mi4wIDIwNS45IDQ5My40IDIxMS4xQzUwMS42IDIxMy4xIDUxNi45IDIxMy41IDUyNS42IDIxMS45Wk00MzAuOCAxNzEuM0M0MzEuMCAxNDcuOCA0MzAuNyAxMzIuOSA0MzAuMCAxMjguMEM0MjcuMCAxMDguOSA0MTUuMCA5MC4xIDM5OC42IDc5LjJDMzc0LjUgNjMuMSAzNDQuOSA2MC44IDMyMC41IDczLjBMMzEzLjAgNzYuOEwzMTMuMCA0NC4xQzMxMy4wIDEzLjIgMzEyLjkgMTEuMyAzMTEuMCA4LjJDMzA3LjggMy4wIDMwNC4xIDIuMCAyODguMSAyLjBMMjc0LjEgMi4wTDI3My44IDcyLjdDMjczLjUgMTUxLjUgMjczLjggMTQ3LjQgMjY2LjUgMTU2LjhDMjU4LjQgMTY3LjMgMjQ5LjYgMTcxLjEgMjMyLjIgMTcxLjhDMjEzLjAgMTcyLjUgMjAyLjUgMTY5LjUgMTkzLjkgMTYwLjlDMTg1LjcgMTUyLjcgMTgxLjggMTM3LjggMTg1LjAgMTI2LjRDMTg2LjkgMTE5LjYgMTkzLjIgMTEwLjcgMTk4LjUgMTA3LjBDMjA3LjUgMTAwLjggMjEyLjQgOTkuNyAyMzIuNyA5OS40QzI0OS43IDk5LjIgMjUxLjMgOTkuMCAyNTUuMiA5Ni44QzI2MC43IDkzLjcgMjYzLjUgODguMyAyNjMuNSA4MC44QzI2My40IDczLjggMjYxLjMgNzAuNSAyNTQuOSA2Ny4yQzI1MC42IDY0LjkgMjUwLjAgNjQuOSAyMzAuMCA2NS4zQzIxMy4wIDY1LjcgMjA4LjMgNjYuMSAyMDIuMiA2Ny45QzE5Mi44IDcwLjYgMTgyLjAgNzYuMCAxNzUuMSA4MS4zQzE2My40IDkwLjMgMTUyLjggMTA2LjkgMTQ5LjQgMTIxLjVDMTQ2LjIgMTM1LjQgMTQ3LjkgMTUyLjkgMTUzLjYgMTY0LjJMMTU2LjEgMTY5LjFMMTExLjMgMTY4LjhMNjYuNSAxNjguNUw2MC43IDE2NS42QzQ4LjIgMTU5LjUgNDEuMiAxNDguNiA0MC4zIDEzMy42TDM5LjcgMTI1LjNMNDMuMCAxMjQuN0M0NC44IDEyNC4zIDY2LjQgMTI0LjAgOTEuMCAxMjQuMEMxMzAuOSAxMjQuMCAxMzUuOSAxMjMuOCAxMzYuNCAxMjIuNEMxMzYuNyAxMjEuNSAxMzcuMCAxMTMuNyAxMzcuMCAxMDQuOUwxMzcuMCA4OS4wTDg4LjQgODkuMEwzOS43IDg5LjBMNDAuMiA4MS4yQzQxLjAgNjguMCA0OC4zIDU1LjQgNTguOCA0OS4zQzY4LjMgNDMuNyA2OS4wIDQzLjYgMTA2LjAgNDMuMEwxNDAuNSA0Mi41TDE0MC41IDI1LjVMMTQwLjUgOC41TDEwNC4wIDguMkM2MS41IDcuOSA1OC42IDguMyA0Mi44IDE2LjJDMzQuNCAyMC40IDMxLjMgMjIuNyAyNC4xIDI5LjlDMTYuOSAzNy4wIDE0LjYgNDAuMSAxMC43IDQ4LjBDMi4yIDY1LjAgMS44IDY4LjEgMi4yIDExMS43QzIuNiAxNDguOCAyLjYgMTQ5LjcgNS4xIDE1Ny42QzExLjggMTc5LjEgMjYuOCAxOTQuNCA0OC41IDIwMS44TDU2LjUgMjA0LjVMMTUxLjIgMjA0LjhDMjU2LjkgMjA1LjEgMjUzLjcgMjA1LjMgMjY4LjUgMTk4LjJDMjc4LjkgMTkzLjIgMjkwLjQgMTgzLjggMjk3LjMgMTc0LjhDMzA2LjQgMTYyLjcgMzEwLjUgMTUzLjIgMzEyLjUgMTM4LjhDMzE0LjYgMTIzLjYgMzE5LjYgMTE0LjUgMzI5LjYgMTA3LjRDMzQxLjMgOTkuMSAzNTguMyA5Ny43IDM3MS41IDEwNC4wQzM3OS45IDEwOC4wIDM4NS45IDExNC4wIDM5MC4yIDEyMi44TDM5My41IDEyOS40TDM5NC4wIDE2NC41QzM5NC41IDIwMC4zIDM5NC43IDIwMS44IDM5OC42IDIwNS4xQzQwMC42IDIwNi44IDQxMS40IDIwNy44IDQyMi41IDIwNy40TDQzMC41IDIwNy4xTDQzMC44IDE3MS4zWk02OTkuMiAyMDcuMEw3MDcuMSAyMDcuMEw3MDYuOCAxNTAuOEM3MDYuNSA5Ny40IDcwNi40IDk0LjQgNzA0LjYgOTEuN0M3MDEuNSA4Ny4xIDY5OC4yIDg2LjAgNjg3LjEgODYuMEM2NzcuOSA4Ni4wIDY3Ni45IDg2LjIgNjc0LjEgODguNkM2NzIuNCA5MC4wIDY3MC42IDkyLjggNjcwLjAgOTQuOEM2NjguNyA5OS43IDY2OC43IDE5My4yIDY3MC4wIDE5OC4xQzY3MS44IDIwNC45IDY3OC4xIDIwOC4zIDY4Ni45IDIwNy40QzY4OS4zIDIwNy4yIDY5NC44IDIwNy4wIDY5OS4yIDIwNy4wWk03NTYuMiAxNjkuNkM3NTYuNSAxMzIuMyA3NTYuNiAxMzEuNCA3NTguOSAxMjUuNUM3NjIuMSAxMTcuNCA3NzAuNCAxMDkuMiA3NzguNiAxMDUuOUM3ODYuMyAxMDIuOSA4MDEuOCAxMDIuNiA4MDkuNSAxMDUuNEM4MjIuNSAxMTAuMSA4MzMuMSAxMTkuMiA4NDYuMiAxMzcuMEM4NTAuNSAxNDIuOCA4NTguMSAxNTMuMSA4NjMuMiAxNjAuMEM4NzguNyAxODAuOSA4ODkuOSAxOTEuNSA5MDQuNyAxOTguOUM5MjYuNyAyMDkuOSA5NjAuNCAyMTAuNSA5ODAuNiAyMDAuMkM5ODYuOCAxOTcuMSA5OTMuNiAxODkuMSA5OTUuNCAxODIuOUM5OTYuMyAxODAuMCA5OTcuMCAxNzcuMSA5OTcuMCAxNzYuNUM5OTcuMCAxNzQuOCA5ODMuMCAxNzMuOSA5NjAuNSAxNzQuMUM5NDYuMiAxNzQuMSA5NDEuNSAxNzMuOCA5MzcuNSAxNzIuNUM5MjYuOSAxNjkuMCA5MTkuNyAxNjMuMCA5MTUuOSAxNTQuNkM5MTIuMSAxNDYuMyA5MDYuOSAxNDcuMCA5NzAuOSAxNDcuMEMxMDIxLjggMTQ3LjAgMTAyNy44IDE0Ni44IDEwMjguNCAxNDUuNEMxMDI5LjMgMTQzLjAgMTAyOS4xIDEzMy4yIDEwMjcuOSAxMjYuMUMxMDIwLjIgNzguNSA5NjguMiA1MS42IDkyMy4yIDcyLjFDOTA0LjcgODAuNCA4OTAuNCA5Ni4xIDg4My41IDExNS4yTDg4MC40IDEyNC4wTDg3Mi4wIDExMy4zQzg1MC44IDg2LjAgODQ0LjcgODAuMyA4MjkuNSA3My4wQzgwOC4zIDYyLjkgNzg1LjAgNjIuNiA3NjQuNSA3Mi40Qzc0NS4xIDgxLjYgNzMyLjAgOTYuMiA3MjQuNiAxMTYuN0w3MjEuNSAxMjUuNUw3MjEuMiAxNjYuMkw3MjAuOSAyMDYuOUw3MjMuNyAyMDcuMkM3MjUuMiAyMDcuNCA3MzMuMSAyMDcuNiA3NDEuMiAyMDcuNkw3NTUuOSAyMDcuN0w3NTYuMiAxNjkuNlpNNjYwLjAgMTkzLjhMNjYwLjAgMTgwLjVMNjU0LjggMTc4LjBDNjUwLjkgMTc2LjEgNjQ4LjggMTc0LjMgNjQ2LjUgMTcwLjZMNjQzLjUgMTY1LjdMNjQzLjAgOTAuMUM2NDIuNCA1LjIgNjQzLjAgMTAuNyA2MzQuOSA1LjNDNjMxLjMgMi45IDYyOS41IDIuNSA2MjEuNCAyLjJDNjEzLjQgMS44IDYxMS41IDIuMSA2MDcuNiAzLjlDNTk5LjYgNy44IDYwMC4wIDMuMSA2MDAuMCA4Ny4yQzYwMC4wIDE2OS4xIDU5OS45IDE2Ny40IDYwNi4yIDE3OS4zQzYxNC45IDE5NS41IDYzNC4yIDIwNi42IDY1NC4yIDIwNi45TDY2MC4wIDIwNy4wTDY2MC4wIDE5My44Wk01MDMuMCAxNzcuNkM0ODIuNyAxNzMuMiA0NjguNiAxNTMuMiA0NzEuOSAxMzMuMkM0NzQuMCAxMjAuMyA0ODQuMSAxMDcuNSA0OTYuMCAxMDIuOEM1MDAuMyAxMDEuMCA1MDMuNiAxMDAuNiA1MTEuNSAxMDAuNUM1MjAuNyAxMDAuNSA1MjIuMCAxMDAuOCA1MjguMiAxMDMuN0M1NDQuNSAxMTEuNCA1NTQuMiAxMjkuMiA1NTEuMCAxNDUuNUM1NDcuNyAxNjIuMyA1MzQuMyAxNzUuMyA1MTcuMyAxNzguMEM1MTAuNCAxNzkuMiA1MTAuMCAxNzkuMiA1MDMuMCAxNzcuNlpNOTE1LjAgMTIyLjJDOTE1LjAgMTIxLjMgOTE2LjMgMTE4LjIgOTE4LjAgMTE1LjRDOTI2LjAgMTAxLjQgOTQ0LjkgOTMuMSA5NjIuMSA5Ni4wQzk3OC4wIDk4LjcgOTkwLjUgMTA4LjYgOTk0LjUgMTIxLjhMOTk1LjEgMTI0LjBMOTU1LjEgMTI0LjBDOTE3LjYgMTI0LjAgOTE1LjAgMTIzLjkgOTE1LjAgMTIyLjJaTTY5OC41IDcwLjBDNzAzLjggNjYuNyA3MDcuNSA1OS44IDcwNy41IDUzLjBDNzA3LjQgMzguMyA2OTIuOCAyOC44IDY3OS41IDM0LjlDNjY0LjcgNDEuNiA2NjQuNCA2Mi45IDY3OS4wIDcwLjhDNjgyLjcgNzIuOCA2ODQuNSA3My4xIDY4OS4yIDcyLjdDNjkyLjYgNzIuNCA2OTYuNCA3MS4zIDY5OC41IDcwLjBaIiBmaWxsPSIjMDYwMDJBIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiLz48bWV0YWRhdGE+PGMycGE6bWFuaWZlc3Q+QUFBV2dtcDFiV0lBQUFBZWFuVnRaR015Y0dFQUVRQVFnQUFBcWdBNG0zRURZekp3WVFBQUFCWmNhblZ0WWdBQUFFZHFkVzFrWXpKdFlRQVJBQkNBQUFDcUFEaWJjUU4xY200Nll6SndZVHBsTkdNNU9HSXhNQzFqT0RCaExUUTVOVE10T1dZMk55MDFPRGN4TWpFNFpUSTVNR01BQUFBRGwycDFiV0lBQUFBcGFuVnRaR015WVhNQUVRQVFnQUFBcWdBNG0zRURZekp3WVM1aGMzTmxjblJwYjI1ekFBQUFBTHhxZFcxaUFBQUFSR3AxYldSalltOXlBQkVBRUlBQUFLb0FPSnR4RTJNeWNHRXVhVzVuY21Wa2FXVnVkQzUyTXdBQUFBQVlZekp6YUxHTFFFazBLb1ZTNEdhZWQ0UGhpQ1VBQUFCd1kySnZjcU5wWkdNNlptOXliV0YwYldsdFlXZGxMM04yWnl0NGJXeHFhVzV6ZEdGdVkyVkpSSGdzZUcxd09tbHBaRG8xTkRaaFlUQmlOQzB4Tm1Fd0xUUXlaalV0WVdWaU15MDRZbUppTVRaaVlqUm1ORE5zY21Wc1lYUnBiMjV6YUdsd2FIQmhjbVZ1ZEU5bUFBQUI0bXAxYldJQUFBQkJhblZ0WkdOaWIzSUFFUUFRZ0FBQXFnQTRtM0VUWXpKd1lTNWhZM1JwYjI1ekxuWXlBQUFBQUJoak1uTm9xN0dCWGF1Z2J3cndxZUF5eXdZYk53QUFBWmxqWW05eW9tZGhZM1JwYjI1emdxSm1ZV04wYVc5dWEyTXljR0V1YjNCbGJtVmthbkJoY21GdFpYUmxjbk9oYTJsdVozSmxaR2xsYm5SemdhSmpkWEpzZUMxelpXeG1JMnAxYldKbVBXTXljR0V1WVhOelpYSjBhVzl1Y3k5ak1uQmhMbWx1WjNKbFpHbGxiblF1ZGpOa2FHRnphRmdnc3NPQkJUUGVJeFFIai9iN1F5YnBMM0ttR2llWk1Qd0RLQkRlbFN4WkEzNmtabUZqZEdsdmJuZ2RZMjl0TG1GdWRHaHliM0JwWXk1amJHRjFaR1V1Y0hKdmRtbGtaV1JxY0dGeVlXMWxkR1Z5YzZGNEgyTnZiUzVoYm5Sb2NtOXdhV011YjNKcFoybHVMV052Ym1acFpHVnVZMlZuZFc1cmJtOTNibXRrWlhOamNtbHdkR2x2Ym5obVEyeGhkV1JsSUhCeWIzWnBaR1ZrSUhSb2FYTWdabWxzWlNCaGRDQjBhR1VnY21WeGRXVnpkQ0J2WmlCaElIVnpaWElnWVc1a0lHMWhlU0JvWVhabElHTnlaV0YwWldRZ2IzSWdiVzlrYVdacFpXUWdkR2hsSUdacGJHVWdZMjl1ZEdWdWRITXViWE52Wm5SM1lYSmxRV2RsYm5TaFpHNWhiV1ZtUTJ4aGRXUmxjbUZzYkVGamRHbHZibk5KYm1Oc2RXUmxaUFVBQUFESWFuVnRZZ0FBQUVCcWRXMWtZMkp2Y2dBUkFCQ0FBQUNxQURpYmNSTmpNbkJoTG1oaGMyZ3VaR0YwWVFBQUFBQVlZekp6YU1GaW9QVVhHdDNHdW9lSDZCaGdZeEFBQUFDQVkySnZjcVZqWVd4blpuTm9ZVEkxTm1Od1lXUk1BQUFBQUFBQUFBQUFBQUFBWkdoaGMyaFlJR09OWFIzb014UTZsMEYza3o4ckZYN0RpVDdJTmdma1pIRThDbVJXZS9CSlpHNWhiV1Z1YW5WdFltWWdiV0Z1YVdabGMzUnFaWGhqYkhWemFXOXVjNEdpWlhOMFlYSjBHUkNEWm14bGJtZDBhQmtlQkFBQUFqNXFkVzFpQUFBQUoycDFiV1JqTW1Oc0FCRUFFSUFBQUtvQU9KdHhBMk15Y0dFdVkyeGhhVzB1ZGpJQUFBQUNEMk5pYjNLbFkyRnNaMlp6YUdFeU5UWnBjMmxuYm1GMGRYSmxlRTF6Wld4bUkycDFiV0ptUFM5ak1uQmhMM1Z5Ympwak1uQmhPbVUwWXprNFlqRXdMV000TUdFdE5EazFNeTA1WmpZM0xUVTROekV5TVRobE1qa3dZeTlqTW5CaExuTnBaMjVoZEhWeVpXcHBibk4wWVc1alpVbEVlQ3g0YlhBNmFXbGtPakExTVdaaVpqQmtMVFUxTnprdE5HUXpaUzA0WmpFMkxXTmlOVFpsTm1ObU1EUXdZWEpqY21WaGRHVmtYMkZ6YzJWeWRHbHZibk9Eb21OMWNteDRMWE5sYkdZamFuVnRZbVk5WXpKd1lTNWhjM05sY25ScGIyNXpMMk15Y0dFdWFXNW5jbVZrYVdWdWRDNTJNMlJvWVhOb1dDQ3l3NEVGTTk0akZBZVA5dnRESnVrdmNxWWFKNWt3L0FNb0VONlZMRmtEZnFKamRYSnNlQ3B6Wld4bUkycDFiV0ptUFdNeWNHRXVZWE56WlhKMGFXOXVjeTlqTW5CaExtRmpkR2x2Ym5NdWRqSmthR0Z6YUZnZ0FKK3R3OW5UcEVtT0FmNUZCSkEzaVZMNHZWYzRqaWJ5eEwyT25GdXJxZ1dpWTNWeWJIZ3BjMlZzWmlOcWRXMWlaajFqTW5CaExtRnpjMlZ5ZEdsdmJuTXZZekp3WVM1b1lYTm9MbVJoZEdGa2FHRnphRmdnVTJRU2ttdFZhUHpydlNVVWJod1NGeWVHQXZmTHZBMzExeEhzNk9iWHRJdDBZMnhoYVcxZloyVnVaWEpoZEc5eVgybHVabStqWkc1aGJXVnZRVzUwYUhKdmNHbGpJRVpwYkdWelozWmxjbk5wYjI1bE1TNHdMakJyYzNCbFkxWmxjbk5wYjI1bE1pNDBMakFBQUJBNGFuVnRZZ0FBQUNocWRXMWtZekpqY3dBUkFCQ0FBQUNxQURpYmNRTmpNbkJoTG5OcFoyNWhkSFZ5WlFBQUFCQUlZMkp2Y3RLRVdRSVNvZ0VtR0NGWkFnb3dnZ0lHTUlJQmphQURBZ0VDQWhSQTVhQUs3c0k1MEw2NGcvb0dRZ1U5WjFVVEFEQUtCZ2dxaGtqT1BRUURBekJKTVJjd0ZRWURWUVFLRXc1QmJuUm9jbTl3YVdNc0lGQkNRekV1TUN3R0ExVUVBeE1sUVc1MGFISnZjR2xqSUVOdmJuUmxiblFnUTNKbFpHVnVkR2xoYkhNZ1VtOXZkQ0JEUVRBZUZ3MHlOakE0TURjeE9EUXpOVFphRncweU9EQTRNRFl4T1RRek5UWmFNRVF4RnpBVkJnTlZCQW9URGtGdWRHaHliM0JwWXl3Z1VFSkRNU2t3SndZRFZRUURFeUJCYm5Sb2NtOXdhV01nUTJ4aGRXUmxJRU52Ym5SbGJuUWdVMmxuYm1sdVp6QlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJKaDZDbXZMVUJnRkZOVTB2VUtsT1Z0RTZkamQxN0w1U3V3WDBMZW1GaXNCTTNka2QvM2N5anhGQTNRbzVTNDZmWDAvaWhZMFZaN21mYjlLRjcwM3Q1T2pXREJXTUE0R0ExVWREd0VCL3dRRUF3SUhnREFWQmdOVkhTVUVEakFNQmdvckJnRUVBWVBvWGdJQk1Bd0dBMVVkRXdFQi93UUNNQUF3SHdZRFZSMGpCQmd3Rm9BVXpsSGlCSUZPWkZzaitPUEV6NW8rbk1IWFhNSXdDZ1lJS29aSXpqMEVBd01EWndBd1pBSXdNWE1kRko0QmV0TExWWTdPUnVFOW5vcWJiQVpPWm4vYUFyWHlUd0ZBWmZLclB6eEYydlBvSk5mMStVQ2RnMVhHQWpCd1gxemQ5V0dxWWtxbUw1U0ZxdzFReVNqcjF6SmZwSk05KzFyZER3U1BMTU9QT2pLdWlYam9VL3BVVWVHOVJ3bWhZM0JoWkZrTm5nQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUFpZUUwvMzJjR3RDRDJIaWEvNXczM0VTSXNkcWhxNVVPdFUzRVd3VzdPYVpBTStNaHdDVU5aWDI2VEdIY00rK09aczZNa3UySTVkTXZxTFVsZTlzVWN3aTJFPTwvYzJwYTptYW5pZmVzdD48L21ldGFkYXRhPjwvc3ZnPg==" alt="Echoline">
+    <span class="spacer"></span>
+    <span class="pill" id="drvPill"><span class="led"></span>Driver running</span>
+    <span class="pill warn" title="The driver is not signed by Microsoft yet, so Windows needs test mode."><span class="led"></span>Test mode</span>
+    <div class="winctl" aria-hidden="true">
+      <button tabindex="-1"><svg width="10" height="10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+      <button tabindex="-1"><svg width="10" height="10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg></button>
+      <button tabindex="-1" class="close"><svg width="10" height="10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+    </div>
   </div>
 
   <div class="body">
-    <nav aria-label="Sections">
+    <nav aria-label="Pages">
       <button class="nav-item" data-page="cables" aria-current="page">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1" y="4.5" width="4.5" height="7" rx="1.2"/><rect x="10.5" y="4.5" width="4.5" height="7" rx="1.2"/><path d="M5.5 8h5"/></svg>
-        Cables <span class="nav-count" id="navCount"></span>
-      </button>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="3.5" cy="9" r="2.2"/><path d="M5.7 9c3 0 3-5 6-5h2.8M5.7 9c3 0 3 5 6 5h2.8"/></svg>
+        Cables <span class="count" id="navCount">3</span></button>
       <button class="nav-item" data-page="settings">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg>
-        Settings
-      </button>
-      <div class="nav-spacer"></div>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 5h8M14 5h2M2 13h2M8 13h8"/><circle cx="12" cy="5" r="2"/><circle cx="6" cy="13" r="2"/></svg>
+        Settings</button>
       <button class="nav-item" data-page="about">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="6.5"/><path d="M8 7v4.5M8 4.6v.1"/></svg>
-        About
-      </button>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="9" r="7"/><path d="M9 8v5M9 5.2v.1"/></svg>
+        About</button>
+      <span class="grow"></span>
+      <div class="drv" aria-label="Driver">
+        <div><span>Driver</span><b>1.0.0</b></div>
+        <div><span>Cables</span><b id="drvCount">3</b></div>
+        <div><span>Signed</span><b>Test only</b></div>
+      </div>
     </nav>
 
-    <main id="main"></main>
+    <main id="main">
+      <section data-view="cables">
+        <div class="head">
+          <div><h1>Cables</h1><p>Audio you play into a cable's Input comes out of its Output, unchanged.</p></div>
+          <span class="grow"></span>
+          <button class="btn primary" id="newBtn"><svg width="14" height="14"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>New cable</button>
+        </div>
+        <div class="cables" id="cables"></div>
+      </section>
+
+      <section data-view="settings" hidden>
+        <div class="head"><div><h1>Settings</h1><p>How the Echoline app behaves. Cable settings are on each cable.</p></div></div>
+        <div class="panel">
+          <div class="row"><div class="txt"><b>Start with Windows</b><span>Opens Echoline in the tray when you sign in.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Start with Windows"></button></div>
+          <div class="row"><div class="txt"><b>Close to tray</b><span>Closing the window keeps Echoline running in the tray.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Close to tray"></button></div>
+          <div class="row"><div class="txt"><b>Show level meters</b><span>Turn off to use a little less CPU.</span></div><button class="switch" role="switch" aria-checked="true" aria-label="Show level meters"></button></div>
+          <div class="row"><div class="txt"><b>Driver</b><span>Reinstall if cables stop showing in Sound settings.</span></div><button class="btn small">Reinstall driver</button></div>
+        </div>
+      </section>
+
+      <section data-view="about" hidden>
+        <div class="head"><div><h1>About</h1></div></div>
+        <div class="panel about">
+          <img class="icon" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDI0IDEwMjQiIHhtbG5zOmMycGE9Imh0dHA6Ly9jMnBhLm9yZy9tYW5pZmVzdCI+PHJlY3Qgd2lkdGg9IjEwMjQiIGhlaWdodD0iMTAyNCIgcng9IjIyNCIgZmlsbD0iI0U1Q0ZGQyIvPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDUxMiA1MTIpIHNjYWxlKDEuMTUpIHRyYW5zbGF0ZSgtNTEyIC01MTIpIj48cGF0aCBkPSJNNTMxLjUgODYyLjBDNTU4LjIgODYxLjYgNTY2LjQgODYxLjMgNTcxLjEgODYwLjVDNjAwLjkgODU1LjQgNjI3LjEgODQxLjkgNjU2LjQgODE2LjZDNjcwLjggODA0LjIgNjg0LjYgNzg0LjYgNjkzLjkgNzYzLjRDNjk5LjQgNzUxLjAgNjk5LjggNzQ2LjMgNjk1LjUgNzQzLjBDNjkzLjkgNzQxLjkgNjkxLjAgNzQxLjggNTQyLjYgNzQxLjdDMzkxLjMgNzQxLjYgMzkxLjMgNzQxLjYgMzgzLjggNzQwLjBDMzYxLjMgNzM1LjAgMzQzLjQgNzI3LjggMzI4LjIgNzE3LjVDMzIxLjkgNzEzLjMgMzA4LjIgNzAwLjQgMzA1LjUgNjk2LjJDMzAxLjIgNjg5LjUgMzA0LjQgNjg0LjYgMzE4LjUgNjc2LjlDMzMwLjcgNjcwLjEgMzQ2LjQgNjY0LjQgMzYwLjUgNjYxLjdDMzY5LjAgNjYwLjAgMzY5LjAgNjYwLjAgNDE2LjEgNjU5LjZDNDQxLjkgNjU5LjMgNDcwLjYgNjU5LjMgNDc5LjggNjU5LjRDNTE1LjYgNjYwLjIgNTI5LjEgNjU3LjQgNTU1LjYgNjQzLjdDNTgzLjUgNjI5LjQgNjAzLjcgNjA2LjcgNjE1LjggNTc2LjFDNjIwLjggNTYzLjUgNjIwLjAgNTU3LjUgNjEzLjEgNTU1LjZDNjA4LjcgNTU0LjQgMzk4LjAgNTU0LjcgMzg4LjggNTU1LjlDMzU0LjQgNTYwLjQgMzMzLjYgNTcwLjQgMzEwLjUgNTkzLjRDMzAxLjQgNjAyLjMgMjk2LjggNjA4LjYgMjkwLjEgNjIxLjJDMjgwLjkgNjM4LjQgMjc1LjkgNjM2LjkgMjc1LjkgNjE3LjBDMjc1LjkgNTk0LjYgMjg0LjUgNTY2LjMgMjk3LjEgNTQ3LjFDMzE0LjcgNTIwLjMgMzM2LjQgNTAzLjcgMzY3LjIgNDkzLjVDMzgyLjUgNDg4LjQgMzc4LjkgNDg4LjcgNDQ4LjYgNDg4LjFDNDgzLjEgNDg3LjggNTEyLjYgNDg3LjQgNTE0LjEgNDg3LjJDNTE1LjkgNDg2LjkgNTE3LjQgNDg2LjIgNTE5LjAgNDg0LjhDNTIxLjMgNDgyLjcgNTIxLjMgNDgyLjYgNTIxLjMgNDc3LjlDNTIxLjMgNDc1LjIgNTIwLjkgNDY5LjQgNTIwLjUgNDY1LjFDNTE4LjMgNDQyLjQgNTE5LjkgNDIxLjEgNTI1LjkgMzk0LjJDNTI5LjMgMzc5LjEgNTI5LjUgMzc2LjUgNTI4LjAgMzczLjJDNTI1LjcgMzY4LjQgNTI5LjQgMzY4LjcgNDYwLjYgMzY4LjdDMzg2LjUgMzY4LjcgMzc4LjQgMzY5LjMgMzUxLjcgMzc1LjlDMzM3LjcgMzc5LjQgMzI5LjcgMzgyLjIgMzA0LjAgMzkzLjBDMjg4LjAgMzk5LjYgMjY3LjcgNDEyLjQgMjUzLjkgNDI0LjRDMjExLjggNDYxLjIgMTkxLjAgNDkyLjEgMTczLjQgNTQ0LjNDMTU4LjEgNTg5LjUgMTU5LjUgNjU1LjggMTc2LjUgNjk4LjlDMTk3LjAgNzUwLjggMjE4LjkgNzgwLjEgMjYzLjIgODE0LjhDMjc5LjMgODI3LjQgMjk3LjcgODM3LjQgMzE3LjAgODQ0LjJDMzQzLjYgODUzLjYgMzYyLjggODU4LjQgMzgzLjAgODYwLjhDMzk0LjkgODYyLjMgNDcyLjYgODYyLjkgNTMxLjUgODYyLjBaTTU5NC4wIDQ4NS40QzYyOS40IDQ4MS4yIDY1Ny4yIDQ3My43IDY5Ni44IDQ1Ny41Qzc1My44IDQzNC4yIDc5OC42IDM5Ny4zIDgyNi41IDM1MC41QzgzOS4xIDMyOS4zIDg0Ny4xIDMxMS4zIDg1MS44IDI5My4yQzg1My45IDI4NS4yIDg1OS45IDI1NS4zIDg2MC45IDI0OC4wQzg2MS45IDI0MC40IDg2MS45IDIwMy4wIDg2MC44IDE4OS4yQzg1OC43IDE2MC45IDg1Ni41IDE1OC44IDgzNi45IDE2Ni4zQzgzMS41IDE2OC40IDgyMC45IDE3Mi4yIDgxMy40IDE3NC44Qzc5OS41IDE3OS42IDc4My45IDE4NS41IDc2OS41IDE5MS40Qzc2NS4wIDE5My4yIDc1Ni42IDE5Ni43IDc1MC42IDE5OS4yQzcyMi4zIDIxMC44IDY4Ni4yIDIzMS4wIDY2Ny43IDI0NS42QzYzMy42IDI3Mi41IDYwNy40IDMwNS43IDU5Mi42IDM0MC42QzU3NC45IDM4Mi4yIDU2Ny4zIDQxNi4wIDU2Ni40IDQ1Ny4yQzU2NS45IDQ3NS41IDU2Ni4yIDQ3OS44IDU2OC4yIDQ4Mi43QzU3MS4zIDQ4Ny40IDU3NC4yIDQ4Ny43IDU5NC4wIDQ4NS40WiIgZmlsbD0iIzA2MDAyQSIvPjwvZz48bWV0YWRhdGE+PGMycGE6bWFuaWZlc3Q+QUFBV2dtcDFiV0lBQUFBZWFuVnRaR015Y0dFQUVRQVFnQUFBcWdBNG0zRURZekp3WVFBQUFCWmNhblZ0WWdBQUFFZHFkVzFrWXpKdFlRQVJBQkNBQUFDcUFEaWJjUU4xY200Nll6SndZVG94TTJZeVlXUTJNUzAxT1dFMExUUmpNell0WW1Rek1DMDVOakE0TlRrMFlqRmpZaklBQUFBRGwycDFiV0lBQUFBcGFuVnRaR015WVhNQUVRQVFnQUFBcWdBNG0zRURZekp3WVM1aGMzTmxjblJwYjI1ekFBQUFBTHhxZFcxaUFBQUFSR3AxYldSalltOXlBQkVBRUlBQUFLb0FPSnR4RTJNeWNHRXVhVzVuY21Wa2FXVnVkQzUyTXdBQUFBQVlZekp6YU9LNWxsTlE3TExuUnBmMll5czVwZjBBQUFCd1kySnZjcU5wWkdNNlptOXliV0YwYldsdFlXZGxMM04yWnl0NGJXeHFhVzV6ZEdGdVkyVkpSSGdzZUcxd09tbHBaRHBrTVRSak9ETmxZUzB6T1dZNUxUUXdNR010WVRsa05DMWxaREV4TVRnd1kyRXdZalpzY21Wc1lYUnBiMjV6YUdsd2FIQmhjbVZ1ZEU5bUFBQUI0bXAxYldJQUFBQkJhblZ0WkdOaWIzSUFFUUFRZ0FBQXFnQTRtM0VUWXpKd1lTNWhZM1JwYjI1ekxuWXlBQUFBQUJoak1uTm9iMVBmSjN1U2dVZytHSm16WFRoQkJBQUFBWmxqWW05eW9tZGhZM1JwYjI1emdxSm1ZV04wYVc5dWEyTXljR0V1YjNCbGJtVmthbkJoY21GdFpYUmxjbk9oYTJsdVozSmxaR2xsYm5SemdhSmpkWEpzZUMxelpXeG1JMnAxYldKbVBXTXljR0V1WVhOelpYSjBhVzl1Y3k5ak1uQmhMbWx1WjNKbFpHbGxiblF1ZGpOa2FHRnphRmdnMHhBVUVSczJ0SnJETTJpaWRmMGRoU1ZScmxIK0EvOWc0ZUxhaUZGd0N5ZWtabUZqZEdsdmJuZ2RZMjl0TG1GdWRHaHliM0JwWXk1amJHRjFaR1V1Y0hKdmRtbGtaV1JxY0dGeVlXMWxkR1Z5YzZGNEgyTnZiUzVoYm5Sb2NtOXdhV011YjNKcFoybHVMV052Ym1acFpHVnVZMlZuZFc1cmJtOTNibXRrWlhOamNtbHdkR2x2Ym5obVEyeGhkV1JsSUhCeWIzWnBaR1ZrSUhSb2FYTWdabWxzWlNCaGRDQjBhR1VnY21WeGRXVnpkQ0J2WmlCaElIVnpaWElnWVc1a0lHMWhlU0JvWVhabElHTnlaV0YwWldRZ2IzSWdiVzlrYVdacFpXUWdkR2hsSUdacGJHVWdZMjl1ZEdWdWRITXViWE52Wm5SM1lYSmxRV2RsYm5TaFpHNWhiV1ZtUTJ4aGRXUmxjbUZzYkVGamRHbHZibk5KYm1Oc2RXUmxaUFVBQUFESWFuVnRZZ0FBQUVCcWRXMWtZMkp2Y2dBUkFCQ0FBQUNxQURpYmNSTmpNbkJoTG1oaGMyZ3VaR0YwWVFBQUFBQVlZekp6YURMclB0dVhuclZDR0M1SW5kQjAzaVFBQUFDQVkySnZjcVZqWVd4blpuTm9ZVEkxTm1Od1lXUk1BQUFBQUFBQUFBQUFBQUFBWkdoaGMyaFlJQjQyUGEzQkJVWmJ1L1RzdVBiWVUzVy9ZaldXcTVsNU9lRk9HT2pVN0poT1pHNWhiV1Z1YW5WdFltWWdiV0Z1YVdabGMzUnFaWGhqYkhWemFXOXVjNEdpWlhOMFlYSjBHUWlGWm14bGJtZDBhQmtlQkFBQUFqNXFkVzFpQUFBQUoycDFiV1JqTW1Oc0FCRUFFSUFBQUtvQU9KdHhBMk15Y0dFdVkyeGhhVzB1ZGpJQUFBQUNEMk5pYjNLbFkyRnNaMlp6YUdFeU5UWnBjMmxuYm1GMGRYSmxlRTF6Wld4bUkycDFiV0ptUFM5ak1uQmhMM1Z5Ympwak1uQmhPakV6WmpKaFpEWXhMVFU1WVRRdE5HTXpOaTFpWkRNd0xUazJNRGcxT1RSaU1XTmlNaTlqTW5CaExuTnBaMjVoZEhWeVpXcHBibk4wWVc1alpVbEVlQ3g0YlhBNmFXbGtPbUl6WmpoaFkyTTFMV0poWXpJdE5EVmhaQzFpWTJReExXTXhNamcwWTJNM01tVmtNbkpqY21WaGRHVmtYMkZ6YzJWeWRHbHZibk9Eb21OMWNteDRMWE5sYkdZamFuVnRZbVk5WXpKd1lTNWhjM05sY25ScGIyNXpMMk15Y0dFdWFXNW5jbVZrYVdWdWRDNTJNMlJvWVhOb1dDRFRFQlFSR3phMG1zTXphS0oxL1IyRkpWR3VVZjRELzJEaDR0cUlVWEFMSjZKamRYSnNlQ3B6Wld4bUkycDFiV0ptUFdNeWNHRXVZWE56WlhKMGFXOXVjeTlqTW5CaExtRmpkR2x2Ym5NdWRqSmthR0Z6YUZnZzQ0SWV2bXFYbHc1TXNYSUJlc2tCLzV3RGhnWU1TQkVNMy84eFRzcUNCTGFpWTNWeWJIZ3BjMlZzWmlOcWRXMWlaajFqTW5CaExtRnpjMlZ5ZEdsdmJuTXZZekp3WVM1b1lYTm9MbVJoZEdGa2FHRnphRmdnTEQyZ2VEL05wSkZRblB3NVlpVUxNUFN1UXl4WkZnRjJyU1RadktCTGJvWjBZMnhoYVcxZloyVnVaWEpoZEc5eVgybHVabStqWkc1aGJXVnZRVzUwYUhKdmNHbGpJRVpwYkdWelozWmxjbk5wYjI1bE1TNHdMakJyYzNCbFkxWmxjbk5wYjI1bE1pNDBMakFBQUJBNGFuVnRZZ0FBQUNocWRXMWtZekpqY3dBUkFCQ0FBQUNxQURpYmNRTmpNbkJoTG5OcFoyNWhkSFZ5WlFBQUFCQUlZMkp2Y3RLRVdRSVNvZ0VtR0NGWkFnb3dnZ0lHTUlJQmphQURBZ0VDQWhSQTVhQUs3c0k1MEw2NGcvb0dRZ1U5WjFVVEFEQUtCZ2dxaGtqT1BRUURBekJKTVJjd0ZRWURWUVFLRXc1QmJuUm9jbTl3YVdNc0lGQkNRekV1TUN3R0ExVUVBeE1sUVc1MGFISnZjR2xqSUVOdmJuUmxiblFnUTNKbFpHVnVkR2xoYkhNZ1VtOXZkQ0JEUVRBZUZ3MHlOakE0TURjeE9EUXpOVFphRncweU9EQTRNRFl4T1RRek5UWmFNRVF4RnpBVkJnTlZCQW9URGtGdWRHaHliM0JwWXl3Z1VFSkRNU2t3SndZRFZRUURFeUJCYm5Sb2NtOXdhV01nUTJ4aGRXUmxJRU52Ym5SbGJuUWdVMmxuYm1sdVp6QlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJKaDZDbXZMVUJnRkZOVTB2VUtsT1Z0RTZkamQxN0w1U3V3WDBMZW1GaXNCTTNka2QvM2N5anhGQTNRbzVTNDZmWDAvaWhZMFZaN21mYjlLRjcwM3Q1T2pXREJXTUE0R0ExVWREd0VCL3dRRUF3SUhnREFWQmdOVkhTVUVEakFNQmdvckJnRUVBWVBvWGdJQk1Bd0dBMVVkRXdFQi93UUNNQUF3SHdZRFZSMGpCQmd3Rm9BVXpsSGlCSUZPWkZzaitPUEV6NW8rbk1IWFhNSXdDZ1lJS29aSXpqMEVBd01EWndBd1pBSXdNWE1kRko0QmV0TExWWTdPUnVFOW5vcWJiQVpPWm4vYUFyWHlUd0ZBWmZLclB6eEYydlBvSk5mMStVQ2RnMVhHQWpCd1gxemQ5V0dxWWtxbUw1U0ZxdzFReVNqcjF6SmZwSk05KzFyZER3U1BMTU9QT2pLdWlYam9VL3BVVWVHOVJ3bWhZM0JoWkZrTm5nQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUFpZUUdBSTJIQTZTTStEV29mU3RwMjJUeG5hUzdSeTJDelBlbXNiK1p0NXN2WDNYekI2WWtwQU14T1lDR3cxd3czWlB1eFJrbmlDSWd5R21DWTZyTW1wS1VvPTwvYzJwYTptYW5pZmVzdD48L21ldGFkYXRhPjwvc3ZnPg==" alt="Echoline icon">
+          <div>
+            <img class="wm" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDMxIDIxNSIgeG1sbnM6YzJwYT0iaHR0cDovL2MycGEub3JnL21hbmlmZXN0Ij48cGF0aCBkPSJNNTI1LjYgMjExLjlDNTUxLjYgMjA3LjEgNTc0LjAgMTg3LjkgNTgyLjQgMTYzLjJDNTg5LjIgMTQzLjMgNTg3LjYgMTIzLjggNTc3LjggMTA0LjZDNTc0LjYgOTguNCA1NzEuNCA5NC4zIDU2NC42IDg3LjRDNTU2LjkgNzkuNyA1NTQuMSA3Ny42IDU0Ni4wIDczLjZDNTMyLjcgNjcuMiA1MjYuMCA2NS42IDUxMS41IDY1LjZDNDk3LjEgNjUuNiA0OTAuMiA2Ny4yIDQ3Ny41IDczLjVDNDYyLjIgODEuMCA0NTEuMyA5MS44IDQ0NC4wIDEwNi40QzQzOC4yIDExOC4yIDQzNi42IDEyNS40IDQzNi42IDEzOS4wQzQzNi42IDE1Mi41IDQzOC4zIDE1OS42IDQ0NC4xIDE3MS42QzQ1My42IDE5MS4xIDQ3Mi4wIDIwNS45IDQ5My40IDIxMS4xQzUwMS42IDIxMy4xIDUxNi45IDIxMy41IDUyNS42IDIxMS45Wk00MzAuOCAxNzEuM0M0MzEuMCAxNDcuOCA0MzAuNyAxMzIuOSA0MzAuMCAxMjguMEM0MjcuMCAxMDguOSA0MTUuMCA5MC4xIDM5OC42IDc5LjJDMzc0LjUgNjMuMSAzNDQuOSA2MC44IDMyMC41IDczLjBMMzEzLjAgNzYuOEwzMTMuMCA0NC4xQzMxMy4wIDEzLjIgMzEyLjkgMTEuMyAzMTEuMCA4LjJDMzA3LjggMy4wIDMwNC4xIDIuMCAyODguMSAyLjBMMjc0LjEgMi4wTDI3My44IDcyLjdDMjczLjUgMTUxLjUgMjczLjggMTQ3LjQgMjY2LjUgMTU2LjhDMjU4LjQgMTY3LjMgMjQ5LjYgMTcxLjEgMjMyLjIgMTcxLjhDMjEzLjAgMTcyLjUgMjAyLjUgMTY5LjUgMTkzLjkgMTYwLjlDMTg1LjcgMTUyLjcgMTgxLjggMTM3LjggMTg1LjAgMTI2LjRDMTg2LjkgMTE5LjYgMTkzLjIgMTEwLjcgMTk4LjUgMTA3LjBDMjA3LjUgMTAwLjggMjEyLjQgOTkuNyAyMzIuNyA5OS40QzI0OS43IDk5LjIgMjUxLjMgOTkuMCAyNTUuMiA5Ni44QzI2MC43IDkzLjcgMjYzLjUgODguMyAyNjMuNSA4MC44QzI2My40IDczLjggMjYxLjMgNzAuNSAyNTQuOSA2Ny4yQzI1MC42IDY0LjkgMjUwLjAgNjQuOSAyMzAuMCA2NS4zQzIxMy4wIDY1LjcgMjA4LjMgNjYuMSAyMDIuMiA2Ny45QzE5Mi44IDcwLjYgMTgyLjAgNzYuMCAxNzUuMSA4MS4zQzE2My40IDkwLjMgMTUyLjggMTA2LjkgMTQ5LjQgMTIxLjVDMTQ2LjIgMTM1LjQgMTQ3LjkgMTUyLjkgMTUzLjYgMTY0LjJMMTU2LjEgMTY5LjFMMTExLjMgMTY4LjhMNjYuNSAxNjguNUw2MC43IDE2NS42QzQ4LjIgMTU5LjUgNDEuMiAxNDguNiA0MC4zIDEzMy42TDM5LjcgMTI1LjNMNDMuMCAxMjQuN0M0NC44IDEyNC4zIDY2LjQgMTI0LjAgOTEuMCAxMjQuMEMxMzAuOSAxMjQuMCAxMzUuOSAxMjMuOCAxMzYuNCAxMjIuNEMxMzYuNyAxMjEuNSAxMzcuMCAxMTMuNyAxMzcuMCAxMDQuOUwxMzcuMCA4OS4wTDg4LjQgODkuMEwzOS43IDg5LjBMNDAuMiA4MS4yQzQxLjAgNjguMCA0OC4zIDU1LjQgNTguOCA0OS4zQzY4LjMgNDMuNyA2OS4wIDQzLjYgMTA2LjAgNDMuMEwxNDAuNSA0Mi41TDE0MC41IDI1LjVMMTQwLjUgOC41TDEwNC4wIDguMkM2MS41IDcuOSA1OC42IDguMyA0Mi44IDE2LjJDMzQuNCAyMC40IDMxLjMgMjIuNyAyNC4xIDI5LjlDMTYuOSAzNy4wIDE0LjYgNDAuMSAxMC43IDQ4LjBDMi4yIDY1LjAgMS44IDY4LjEgMi4yIDExMS43QzIuNiAxNDguOCAyLjYgMTQ5LjcgNS4xIDE1Ny42QzExLjggMTc5LjEgMjYuOCAxOTQuNCA0OC41IDIwMS44TDU2LjUgMjA0LjVMMTUxLjIgMjA0LjhDMjU2LjkgMjA1LjEgMjUzLjcgMjA1LjMgMjY4LjUgMTk4LjJDMjc4LjkgMTkzLjIgMjkwLjQgMTgzLjggMjk3LjMgMTc0LjhDMzA2LjQgMTYyLjcgMzEwLjUgMTUzLjIgMzEyLjUgMTM4LjhDMzE0LjYgMTIzLjYgMzE5LjYgMTE0LjUgMzI5LjYgMTA3LjRDMzQxLjMgOTkuMSAzNTguMyA5Ny43IDM3MS41IDEwNC4wQzM3OS45IDEwOC4wIDM4NS45IDExNC4wIDM5MC4yIDEyMi44TDM5My41IDEyOS40TDM5NC4wIDE2NC41QzM5NC41IDIwMC4zIDM5NC43IDIwMS44IDM5OC42IDIwNS4xQzQwMC42IDIwNi44IDQxMS40IDIwNy44IDQyMi41IDIwNy40TDQzMC41IDIwNy4xTDQzMC44IDE3MS4zWk02OTkuMiAyMDcuMEw3MDcuMSAyMDcuMEw3MDYuOCAxNTAuOEM3MDYuNSA5Ny40IDcwNi40IDk0LjQgNzA0LjYgOTEuN0M3MDEuNSA4Ny4xIDY5OC4yIDg2LjAgNjg3LjEgODYuMEM2NzcuOSA4Ni4wIDY3Ni45IDg2LjIgNjc0LjEgODguNkM2NzIuNCA5MC4wIDY3MC42IDkyLjggNjcwLjAgOTQuOEM2NjguNyA5OS43IDY2OC43IDE5My4yIDY3MC4wIDE5OC4xQzY3MS44IDIwNC45IDY3OC4xIDIwOC4zIDY4Ni45IDIwNy40QzY4OS4zIDIwNy4yIDY5NC44IDIwNy4wIDY5OS4yIDIwNy4wWk03NTYuMiAxNjkuNkM3NTYuNSAxMzIuMyA3NTYuNiAxMzEuNCA3NTguOSAxMjUuNUM3NjIuMSAxMTcuNCA3NzAuNCAxMDkuMiA3NzguNiAxMDUuOUM3ODYuMyAxMDIuOSA4MDEuOCAxMDIuNiA4MDkuNSAxMDUuNEM4MjIuNSAxMTAuMSA4MzMuMSAxMTkuMiA4NDYuMiAxMzcuMEM4NTAuNSAxNDIuOCA4NTguMSAxNTMuMSA4NjMuMiAxNjAuMEM4NzguNyAxODAuOSA4ODkuOSAxOTEuNSA5MDQuNyAxOTguOUM5MjYuNyAyMDkuOSA5NjAuNCAyMTAuNSA5ODAuNiAyMDAuMkM5ODYuOCAxOTcuMSA5OTMuNiAxODkuMSA5OTUuNCAxODIuOUM5OTYuMyAxODAuMCA5OTcuMCAxNzcuMSA5OTcuMCAxNzYuNUM5OTcuMCAxNzQuOCA5ODMuMCAxNzMuOSA5NjAuNSAxNzQuMUM5NDYuMiAxNzQuMSA5NDEuNSAxNzMuOCA5MzcuNSAxNzIuNUM5MjYuOSAxNjkuMCA5MTkuNyAxNjMuMCA5MTUuOSAxNTQuNkM5MTIuMSAxNDYuMyA5MDYuOSAxNDcuMCA5NzAuOSAxNDcuMEMxMDIxLjggMTQ3LjAgMTAyNy44IDE0Ni44IDEwMjguNCAxNDUuNEMxMDI5LjMgMTQzLjAgMTAyOS4xIDEzMy4yIDEwMjcuOSAxMjYuMUMxMDIwLjIgNzguNSA5NjguMiA1MS42IDkyMy4yIDcyLjFDOTA0LjcgODAuNCA4OTAuNCA5Ni4xIDg4My41IDExNS4yTDg4MC40IDEyNC4wTDg3Mi4wIDExMy4zQzg1MC44IDg2LjAgODQ0LjcgODAuMyA4MjkuNSA3My4wQzgwOC4zIDYyLjkgNzg1LjAgNjIuNiA3NjQuNSA3Mi40Qzc0NS4xIDgxLjYgNzMyLjAgOTYuMiA3MjQuNiAxMTYuN0w3MjEuNSAxMjUuNUw3MjEuMiAxNjYuMkw3MjAuOSAyMDYuOUw3MjMuNyAyMDcuMkM3MjUuMiAyMDcuNCA3MzMuMSAyMDcuNiA3NDEuMiAyMDcuNkw3NTUuOSAyMDcuN0w3NTYuMiAxNjkuNlpNNjYwLjAgMTkzLjhMNjYwLjAgMTgwLjVMNjU0LjggMTc4LjBDNjUwLjkgMTc2LjEgNjQ4LjggMTc0LjMgNjQ2LjUgMTcwLjZMNjQzLjUgMTY1LjdMNjQzLjAgOTAuMUM2NDIuNCA1LjIgNjQzLjAgMTAuNyA2MzQuOSA1LjNDNjMxLjMgMi45IDYyOS41IDIuNSA2MjEuNCAyLjJDNjEzLjQgMS44IDYxMS41IDIuMSA2MDcuNiAzLjlDNTk5LjYgNy44IDYwMC4wIDMuMSA2MDAuMCA4Ny4yQzYwMC4wIDE2OS4xIDU5OS45IDE2Ny40IDYwNi4yIDE3OS4zQzYxNC45IDE5NS41IDYzNC4yIDIwNi42IDY1NC4yIDIwNi45TDY2MC4wIDIwNy4wTDY2MC4wIDE5My44Wk01MDMuMCAxNzcuNkM0ODIuNyAxNzMuMiA0NjguNiAxNTMuMiA0NzEuOSAxMzMuMkM0NzQuMCAxMjAuMyA0ODQuMSAxMDcuNSA0OTYuMCAxMDIuOEM1MDAuMyAxMDEuMCA1MDMuNiAxMDAuNiA1MTEuNSAxMDAuNUM1MjAuNyAxMDAuNSA1MjIuMCAxMDAuOCA1MjguMiAxMDMuN0M1NDQuNSAxMTEuNCA1NTQuMiAxMjkuMiA1NTEuMCAxNDUuNUM1NDcuNyAxNjIuMyA1MzQuMyAxNzUuMyA1MTcuMyAxNzguMEM1MTAuNCAxNzkuMiA1MTAuMCAxNzkuMiA1MDMuMCAxNzcuNlpNOTE1LjAgMTIyLjJDOTE1LjAgMTIxLjMgOTE2LjMgMTE4LjIgOTE4LjAgMTE1LjRDOTI2LjAgMTAxLjQgOTQ0LjkgOTMuMSA5NjIuMSA5Ni4wQzk3OC4wIDk4LjcgOTkwLjUgMTA4LjYgOTk0LjUgMTIxLjhMOTk1LjEgMTI0LjBMOTU1LjEgMTI0LjBDOTE3LjYgMTI0LjAgOTE1LjAgMTIzLjkgOTE1LjAgMTIyLjJaTTY5OC41IDcwLjBDNzAzLjggNjYuNyA3MDcuNSA1OS44IDcwNy41IDUzLjBDNzA3LjQgMzguMyA2OTIuOCAyOC44IDY3OS41IDM0LjlDNjY0LjcgNDEuNiA2NjQuNCA2Mi45IDY3OS4wIDcwLjhDNjgyLjcgNzIuOCA2ODQuNSA3My4xIDY4OS4yIDcyLjdDNjkyLjYgNzIuNCA2OTYuNCA3MS4zIDY5OC41IDcwLjBaIiBmaWxsPSIjMDYwMDJBIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiLz48bWV0YWRhdGE+PGMycGE6bWFuaWZlc3Q+QUFBV2dtcDFiV0lBQUFBZWFuVnRaR015Y0dFQUVRQVFnQUFBcWdBNG0zRURZekp3WVFBQUFCWmNhblZ0WWdBQUFFZHFkVzFrWXpKdFlRQVJBQkNBQUFDcUFEaWJjUU4xY200Nll6SndZVHBsTkdNNU9HSXhNQzFqT0RCaExUUTVOVE10T1dZMk55MDFPRGN4TWpFNFpUSTVNR01BQUFBRGwycDFiV0lBQUFBcGFuVnRaR015WVhNQUVRQVFnQUFBcWdBNG0zRURZekp3WVM1aGMzTmxjblJwYjI1ekFBQUFBTHhxZFcxaUFBQUFSR3AxYldSalltOXlBQkVBRUlBQUFLb0FPSnR4RTJNeWNHRXVhVzVuY21Wa2FXVnVkQzUyTXdBQUFBQVlZekp6YUxHTFFFazBLb1ZTNEdhZWQ0UGhpQ1VBQUFCd1kySnZjcU5wWkdNNlptOXliV0YwYldsdFlXZGxMM04yWnl0NGJXeHFhVzV6ZEdGdVkyVkpSSGdzZUcxd09tbHBaRG8xTkRaaFlUQmlOQzB4Tm1Fd0xUUXlaalV0WVdWaU15MDRZbUppTVRaaVlqUm1ORE5zY21Wc1lYUnBiMjV6YUdsd2FIQmhjbVZ1ZEU5bUFBQUI0bXAxYldJQUFBQkJhblZ0WkdOaWIzSUFFUUFRZ0FBQXFnQTRtM0VUWXpKd1lTNWhZM1JwYjI1ekxuWXlBQUFBQUJoak1uTm9xN0dCWGF1Z2J3cndxZUF5eXdZYk53QUFBWmxqWW05eW9tZGhZM1JwYjI1emdxSm1ZV04wYVc5dWEyTXljR0V1YjNCbGJtVmthbkJoY21GdFpYUmxjbk9oYTJsdVozSmxaR2xsYm5SemdhSmpkWEpzZUMxelpXeG1JMnAxYldKbVBXTXljR0V1WVhOelpYSjBhVzl1Y3k5ak1uQmhMbWx1WjNKbFpHbGxiblF1ZGpOa2FHRnphRmdnc3NPQkJUUGVJeFFIai9iN1F5YnBMM0ttR2llWk1Qd0RLQkRlbFN4WkEzNmtabUZqZEdsdmJuZ2RZMjl0TG1GdWRHaHliM0JwWXk1amJHRjFaR1V1Y0hKdmRtbGtaV1JxY0dGeVlXMWxkR1Z5YzZGNEgyTnZiUzVoYm5Sb2NtOXdhV011YjNKcFoybHVMV052Ym1acFpHVnVZMlZuZFc1cmJtOTNibXRrWlhOamNtbHdkR2x2Ym5obVEyeGhkV1JsSUhCeWIzWnBaR1ZrSUhSb2FYTWdabWxzWlNCaGRDQjBhR1VnY21WeGRXVnpkQ0J2WmlCaElIVnpaWElnWVc1a0lHMWhlU0JvWVhabElHTnlaV0YwWldRZ2IzSWdiVzlrYVdacFpXUWdkR2hsSUdacGJHVWdZMjl1ZEdWdWRITXViWE52Wm5SM1lYSmxRV2RsYm5TaFpHNWhiV1ZtUTJ4aGRXUmxjbUZzYkVGamRHbHZibk5KYm1Oc2RXUmxaUFVBQUFESWFuVnRZZ0FBQUVCcWRXMWtZMkp2Y2dBUkFCQ0FBQUNxQURpYmNSTmpNbkJoTG1oaGMyZ3VaR0YwWVFBQUFBQVlZekp6YU1GaW9QVVhHdDNHdW9lSDZCaGdZeEFBQUFDQVkySnZjcVZqWVd4blpuTm9ZVEkxTm1Od1lXUk1BQUFBQUFBQUFBQUFBQUFBWkdoaGMyaFlJR09OWFIzb014UTZsMEYza3o4ckZYN0RpVDdJTmdma1pIRThDbVJXZS9CSlpHNWhiV1Z1YW5WdFltWWdiV0Z1YVdabGMzUnFaWGhqYkhWemFXOXVjNEdpWlhOMFlYSjBHUkNEWm14bGJtZDBhQmtlQkFBQUFqNXFkVzFpQUFBQUoycDFiV1JqTW1Oc0FCRUFFSUFBQUtvQU9KdHhBMk15Y0dFdVkyeGhhVzB1ZGpJQUFBQUNEMk5pYjNLbFkyRnNaMlp6YUdFeU5UWnBjMmxuYm1GMGRYSmxlRTF6Wld4bUkycDFiV0ptUFM5ak1uQmhMM1Z5Ympwak1uQmhPbVUwWXprNFlqRXdMV000TUdFdE5EazFNeTA1WmpZM0xUVTROekV5TVRobE1qa3dZeTlqTW5CaExuTnBaMjVoZEhWeVpXcHBibk4wWVc1alpVbEVlQ3g0YlhBNmFXbGtPakExTVdaaVpqQmtMVFUxTnprdE5HUXpaUzA0WmpFMkxXTmlOVFpsTm1ObU1EUXdZWEpqY21WaGRHVmtYMkZ6YzJWeWRHbHZibk9Eb21OMWNteDRMWE5sYkdZamFuVnRZbVk5WXpKd1lTNWhjM05sY25ScGIyNXpMMk15Y0dFdWFXNW5jbVZrYVdWdWRDNTJNMlJvWVhOb1dDQ3l3NEVGTTk0akZBZVA5dnRESnVrdmNxWWFKNWt3L0FNb0VONlZMRmtEZnFKamRYSnNlQ3B6Wld4bUkycDFiV0ptUFdNeWNHRXVZWE56WlhKMGFXOXVjeTlqTW5CaExtRmpkR2x2Ym5NdWRqSmthR0Z6YUZnZ0FKK3R3OW5UcEVtT0FmNUZCSkEzaVZMNHZWYzRqaWJ5eEwyT25GdXJxZ1dpWTNWeWJIZ3BjMlZzWmlOcWRXMWlaajFqTW5CaExtRnpjMlZ5ZEdsdmJuTXZZekp3WVM1b1lYTm9MbVJoZEdGa2FHRnphRmdnVTJRU2ttdFZhUHpydlNVVWJod1NGeWVHQXZmTHZBMzExeEhzNk9iWHRJdDBZMnhoYVcxZloyVnVaWEpoZEc5eVgybHVabStqWkc1aGJXVnZRVzUwYUhKdmNHbGpJRVpwYkdWelozWmxjbk5wYjI1bE1TNHdMakJyYzNCbFkxWmxjbk5wYjI1bE1pNDBMakFBQUJBNGFuVnRZZ0FBQUNocWRXMWtZekpqY3dBUkFCQ0FBQUNxQURpYmNRTmpNbkJoTG5OcFoyNWhkSFZ5WlFBQUFCQUlZMkp2Y3RLRVdRSVNvZ0VtR0NGWkFnb3dnZ0lHTUlJQmphQURBZ0VDQWhSQTVhQUs3c0k1MEw2NGcvb0dRZ1U5WjFVVEFEQUtCZ2dxaGtqT1BRUURBekJKTVJjd0ZRWURWUVFLRXc1QmJuUm9jbTl3YVdNc0lGQkNRekV1TUN3R0ExVUVBeE1sUVc1MGFISnZjR2xqSUVOdmJuUmxiblFnUTNKbFpHVnVkR2xoYkhNZ1VtOXZkQ0JEUVRBZUZ3MHlOakE0TURjeE9EUXpOVFphRncweU9EQTRNRFl4T1RRek5UWmFNRVF4RnpBVkJnTlZCQW9URGtGdWRHaHliM0JwWXl3Z1VFSkRNU2t3SndZRFZRUURFeUJCYm5Sb2NtOXdhV01nUTJ4aGRXUmxJRU52Ym5SbGJuUWdVMmxuYm1sdVp6QlpNQk1HQnlxR1NNNDlBZ0VHQ0NxR1NNNDlBd0VIQTBJQUJKaDZDbXZMVUJnRkZOVTB2VUtsT1Z0RTZkamQxN0w1U3V3WDBMZW1GaXNCTTNka2QvM2N5anhGQTNRbzVTNDZmWDAvaWhZMFZaN21mYjlLRjcwM3Q1T2pXREJXTUE0R0ExVWREd0VCL3dRRUF3SUhnREFWQmdOVkhTVUVEakFNQmdvckJnRUVBWVBvWGdJQk1Bd0dBMVVkRXdFQi93UUNNQUF3SHdZRFZSMGpCQmd3Rm9BVXpsSGlCSUZPWkZzaitPUEV6NW8rbk1IWFhNSXdDZ1lJS29aSXpqMEVBd01EWndBd1pBSXdNWE1kRko0QmV0TExWWTdPUnVFOW5vcWJiQVpPWm4vYUFyWHlUd0ZBWmZLclB6eEYydlBvSk5mMStVQ2RnMVhHQWpCd1gxemQ5V0dxWWtxbUw1U0ZxdzFReVNqcjF6SmZwSk05KzFyZER3U1BMTU9QT2pLdWlYam9VL3BVVWVHOVJ3bWhZM0JoWkZrTm5nQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBUFpZUUwvMzJjR3RDRDJIaWEvNXczM0VTSXNkcWhxNVVPdFUzRVd3VzdPYVpBTStNaHdDVU5aWDI2VEdIY00rK09aczZNa3UySTVkTXZxTFVsZTlzVWN3aTJFPTwvYzJwYTptYW5pZmVzdD48L21ldGFkYXRhPjwvc3ZnPg==" alt="Echoline">
+            <p>Version 1.0.0. Free and open source under GPL-3.0.</p>
+            <p>Virtual audio cables for Windows 11 with about 3 ms of latency.</p>
+            <p>The driver is test-signed until Microsoft signing is ready.</p>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
 
-  <div class="statusbar">
-    <span><span class="dot"></span>Driver loaded · v1.0.0</span>
-    <span id="sbCables"></span>
-    <span style="margin-left:auto">Clock: lock-step · safety margin 1 ms</span>
+  <div class="scrim" id="scrim">
+    <aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <header><h2 id="sheetTitle">New cable</h2><p id="sheetSub">Adds an Input and an Output device to Windows.</p></header>
+      <form id="form" novalidate>
+        <div class="field"><label for="fName">Name</label><input type="text" id="fName" maxlength="32" autocomplete="off" placeholder="For example, Stream">
+          <div class="hint" id="nameHint">Windows shows "Input (Stream)" and "Output (Stream)".</div><div class="err" id="nameErr" hidden></div></div>
+        <div class="field"><fieldset><legend>Sample rate</legend><div class="seg" data-name="rate">
+          <label><input type="radio" name="rate" value="44100"><span>44.1 kHz</span></label>
+          <label><input type="radio" name="rate" value="48000" checked><span>48 kHz</span></label>
+          <label><input type="radio" name="rate" value="96000"><span>96 kHz</span></label>
+          <label><input type="radio" name="rate" value="192000"><span>192 kHz</span></label></div></fieldset></div>
+        <div class="field"><fieldset><legend>Bit depth</legend><div class="seg">
+          <label><input type="radio" name="bits" value="16" checked><span>16-bit</span></label>
+          <label><input type="radio" name="bits" value="24"><span>24-bit</span></label>
+          <label><input type="radio" name="bits" value="32"><span>32-bit float</span></label></div></fieldset></div>
+        <div class="field"><fieldset><legend>Channels</legend><div class="seg">
+          <label><input type="radio" name="ch" value="1"><span>Mono</span></label>
+          <label><input type="radio" name="ch" value="2" checked><span>Stereo</span></label>
+          <label><input type="radio" name="ch" value="6"><span>5.1</span></label>
+          <label><input type="radio" name="ch" value="8"><span>7.1</span></label></div></fieldset></div>
+        <div class="field"><fieldset><legend>Safety margin</legend><div class="seg">
+          <label><input type="radio" name="safe" value="low" checked><span>Lowest</span></label>
+          <label><input type="radio" name="safe" value="1"><span>1 ms</span></label>
+          <label><input type="radio" name="safe" value="5"><span>5 ms</span></label>
+          <label><input type="radio" name="safe" value="10"><span>10 ms</span></label></div></fieldset>
+          <div class="hint">Raise it only if you hear clicks on a busy PC.</div></div>
+        <div class="note" id="editNote" hidden>Saving restarts this cable. Apps using it lose sound for about a second.</div>
+      </form>
+      <footer><button class="btn" type="button" id="cancelBtn">Cancel</button><button class="btn primary" type="submit" form="form" id="saveBtn">Create cable</button></footer>
+    </aside>
   </div>
+
+  <div class="confirm" id="confirm" role="alertdialog" aria-modal="true" aria-labelledby="cfTitle" aria-describedby="cfText">
+    <div class="box"><h2 id="cfTitle">Remove cable?</h2><p id="cfText"></p>
+      <div class="acts"><button class="btn" id="cfKeep">Keep</button><button class="btn danger" id="cfRemove">Remove cable</button></div></div>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </div>
-
-<!-- add / edit dialog -->
-<div class="scrim" id="scrim" aria-hidden="true">
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
-    <div class="dialog-body">
-      <h2 id="dlgTitle">Add cable</h2>
-      <div class="sub" id="dlgSub">Creates a new pair of Windows audio devices.</div>
-      <div class="field">
-        <label for="fName">Cable name</label>
-        <input id="fName" type="text" maxlength="24" autocomplete="off" placeholder="e.g. Game, Discord, OBS">
-        <div class="err" id="fErr"></div>
-      </div>
-      <div class="grid2">
-        <div class="field">
-          <label for="fRate">Sample rate</label>
-          <select id="fRate"><option>44100</option><option selected>48000</option><option>96000</option><option>192000</option></select>
-        </div>
-        <div class="field">
-          <label for="fBits">Bit depth</label>
-          <select id="fBits"><option value="16" selected>16-bit PCM</option><option value="24">24-bit PCM</option><option value="32f">32-bit float</option></select>
-        </div>
-        <div class="field">
-          <label for="fCh">Channels</label>
-          <select id="fCh"><option value="1">Mono</option><option value="2" selected>Stereo</option><option value="6">5.1</option><option value="8">7.1</option></select>
-        </div>
-        <div class="field">
-          <label for="fSafety">Safety margin</label>
-          <select id="fSafety"><option value="1" selected>1 ms (lowest)</option><option value="2">2 ms</option><option value="5">5 ms</option><option value="10">10 ms (safest)</option></select>
-        </div>
-      </div>
-      <div class="preview" id="dlgPreview"></div>
-    </div>
-    <div class="dialog-foot">
-      <button class="btn" id="dlgCancel">Cancel</button>
-      <button class="btn primary" id="dlgOk">Create cable</button>
-    </div>
-  </div>
-</div>
-
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
-(() => {
-  // ---------- simulated data ----------
-  const cables = [
-    { id: 1, name: "CABLE",   rate: 48000, bits: "16", ch: 2, safety: 1, enabled: true,
-      inApp: "Spotify.exe", outApp: "Discord.exe", underruns: 0, uptime: 5420 },
-    { id: 2, name: "Game",    rate: 48000, bits: "24", ch: 2, safety: 1, enabled: true,
-      inApp: "Game.exe", outApp: "obs64.exe", underruns: 0, uptime: 1980 },
-    { id: 3, name: "Browser", rate: 44100, bits: "16", ch: 2, safety: 2, enabled: true,
-      inApp: null, outApp: null, underruns: 0, uptime: 860 },
-    { id: 4, name: "Backup",  rate: 48000, bits: "16", ch: 2, safety: 5, enabled: false,
-      inApp: null, outApp: null, underruns: 0, uptime: 0 },
-  ];
-  let nextId = 5;
-  let page = "cables";
-  let editing = null;
-  const settings = { startWithWindows: true, tray: true, theme: "system", defaultRate: "48000" };
+/* ---------- data (simulated) ---------- */
+const cables=[
+  {name:"Echoline",rate:48000,bits:16,ch:2,safe:"low",live:true, glitches:0, level:-14},
+  {name:"Game",    rate:48000,bits:24,ch:2,safe:"low",live:true, glitches:0, level:-6},
+  {name:"Stream",  rate:96000,bits:32,ch:6,safe:"1",  live:false,glitches:2, level:-90},
+];
+const chNames={1:["M"],2:["L","R"],6:["L","R","C","LFE","SL","SR"],8:["L","R","C","LFE","SL","SR","BL","BR"]};
+const chLabel={1:"Mono",2:"Stereo",6:"5.1",8:"7.1"};
+const bitLabel={16:"16-bit",24:"24-bit",32:"32-bit float"};
+const latencyMs=c=>c.safe==="low"?3:3+Number(c.safe);
 
-  const $ = (s, r = document) => r.querySelector(s);
-  const main = $("#main");
+/* 5x7 dot-matrix digits */
+const FONT={"0":["01110","10001","10011","10101","11001","10001","01110"],"1":["00100","01100","00100","00100","00100","00100","01110"],
+"2":["01110","10001","00001","00010","00100","01000","11111"],"3":["11110","00001","00001","01110","00001","00001","11110"],
+"4":["00010","00110","01010","10010","11111","00010","00010"],"5":["11111","10000","11110","00001","00001","10001","01110"],
+"6":["00110","01000","10000","11110","10001","10001","01110"],"7":["11111","00001","00010","00100","01000","01000","01000"],
+"8":["01110","10001","10001","01110","10001","10001","01110"],"9":["01110","10001","10001","01111","00001","00010","01100"]};
+const glyph=d=>`<span class="glyph" aria-hidden="true">${FONT[d].join("").split("").map(b=>`<i class="${b==="1"?"on":""}"></i>`).join("")}</span>`;
+const dots=n=>String(n).split("").map(glyph).join("");
 
-  const bitsLabel = b => ({ "16": "16-bit", "24": "24-bit", "32f": "32-bit float" }[b]);
-  const chLabel = c => ({ 1: "Mono", 2: "Stereo", 6: "5.1", 8: "7.1" }[c] || `${c} ch`);
-  const fmt = c => `${(c.rate / 1000).toLocaleString(undefined, { maximumFractionDigits: 1 })} kHz · ${bitsLabel(c.bits)} · ${chLabel(c.ch)}`;
-  const status = c => !c.enabled ? "off" : (c.inApp ? "active" : "idle");
-  const statusText = { active: "Streaming", idle: "Idle (silence)", off: "Disabled" };
-  const esc = s => String(s).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
-  const hms = s => s <= 0 ? "-" : `${Math.floor(s / 3600)}h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}m`;
+const SEG=32, DBMIN=-60;
+const segIndex=db=>Math.max(0,Math.min(SEG,Math.round((db-DBMIN)/(-DBMIN)*SEG)));
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
-  // ---------- rendering ----------
-  function render() {
-    document.querySelectorAll(".nav-item").forEach(n => {
-      if (n.dataset.page === page) n.setAttribute("aria-current", "page");
-      else n.removeAttribute("aria-current");
+function render(){
+  const box=document.getElementById("cables");
+  document.getElementById("navCount").textContent=cables.length;
+  document.getElementById("drvCount").textContent=cables.length;
+  if(!cables.length){box.innerHTML=`<div class="empty"><h2>No cables yet</h2><p>Create a cable to get a new Input and Output device in Windows.</p><button class="btn primary" onclick="openSheet()">New cable</button></div>`;return}
+  box.innerHTML=cables.map((c,i)=>{
+    const chs=chNames[c.ch].slice(0,2); const more=c.ch>2?` <span class="ch">+${c.ch-2}</span>`:"";
+    return `<article class="module ${c.live?"live":""}" data-i="${i}" aria-label="Cable ${esc(c.name)}">
+      <div class="cell c-name"><h2>${esc(c.name)}</h2>
+        <div class="route"><div><span class="tag">Play to</span>Input (${esc(c.name)})</div><div><span class="tag">Record</span>Output (${esc(c.name)})</div></div>
+        <div class="state"><i></i>${c.live?"Audio flowing":"Silent, nothing is playing"}</div></div>
+      <div class="cell c-lat"><span class="lbl">Latency</span><div class="dots" role="img" aria-label="${latencyMs(c)} milliseconds">${dots(latencyMs(c))}<span class="unit">ms</span></div><span class="sub">${c.safe==="low"?"Lowest safe margin":"+"+c.safe+" ms margin"}</span></div>
+      <div class="cell c-meter" aria-label="Levels">
+        ${chs.map((n,k)=>`<div class="mrow"><span class="ch">${n}</span><div class="segs" data-k="${k}">${"<i></i>".repeat(SEG)}</div><span class="db" data-db="${k}">–∞ dB</span></div>`).join("")}
+        <div class="scale"><span></span><div>${[-60,-40,-20,-6,0].map(d=>`<span style="left:${(d+60)/60*100}%">${d===0?"0 dB":d}</span>`).join("")}</div><span>${c.ch>2?"+"+(c.ch-2)+" ch":""}</span></div>
+      </div>
+      <div class="foot">
+        <span class="chip">${c.rate/1000} kHz</span><span class="chip">${bitLabel[c.bits]}</span><span class="chip">${chLabel[c.ch]}</span>
+        <span class="glitch ${c.glitches?"bad":""}" title="Times the cable had to fill a gap with silence">Glitches <b>${c.glitches}</b></span>
+        <span class="grow"></span>
+        <button class="btn small" data-act="edit">Edit</button>
+        <button class="btn small" data-act="restart">Restart</button>
+        <button class="btn small iconbtn" data-act="remove" aria-label="Remove ${esc(c.name)}"><svg width="16" height="16" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 3.5h10M5.5 3.5V2h3v1.5M3.5 3.5l.6 8.5h5.8l.6-8.5"/></svg></button>
+      </div></article>`}).join("");
+}
+
+/* ---------- meters: peak per channel, 24 dB/s fall, 1.5 s peak hold (like MeterBallistics) ---------- */
+const state=new Map();
+function tick(t){
+  document.querySelectorAll(".module").forEach(m=>{
+    const c=cables[m.dataset.i]; if(!c) return;
+    m.querySelectorAll(".segs").forEach(s=>{
+      const key=c.name+s.dataset.k; let st=state.get(key)||{db:-90,pk:-90,pkT:0};
+      const target=c.live?c.level+Math.sin(t/260+s.dataset.k*1.7)*5+Math.sin(t/97+s.dataset.k)*3+(Math.random()*4-2):-90;
+      st.db=target>st.db?target:Math.max(target,st.db-24/60);
+      if(st.db>st.pk||t-st.pkT>1500){st.pk=st.db;st.pkT=t}
+      state.set(key,st);
+      const n=segIndex(st.db), p=segIndex(st.pk)-1, hotFrom=segIndex(-6);
+      [...s.children].forEach((i,x)=>{i.className=x<n?(x>=hotFrom?"hot":"on"):(x===p&&p>=n?("peak"+(x>=hotFrom?" hotpk":"")):"")});
+      const lbl=m.querySelector(`[data-db="${s.dataset.k}"]`); lbl.textContent=st.db<-59?"–∞ dB":st.db.toFixed(0)+" dB";
     });
-    $("#navCount").textContent = cables.length;
-    const active = cables.filter(c => status(c) === "active").length;
-    $("#sbCables").textContent = `${cables.length} cable${cables.length === 1 ? "" : "s"} · ${active} streaming`;
-    if (page === "cables") renderCables();
-    else if (page === "settings") renderSettings();
-    else renderAbout();
-  }
+  });
+}
+const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+let last=0;function loop(t){if(t-last>33){tick(t);last=t}requestAnimationFrame(loop)}
+if(still) tick(0); else requestAnimationFrame(loop);
 
-  function renderCables() {
-    const active = cables.filter(c => status(c) === "active").length;
-    const totalUnder = cables.reduce((a, c) => a + c.underruns, 0);
-    main.innerHTML = `
-      <div class="page-head">
-        <div>
-          <h1>Cables</h1>
-          <p class="sub">Everything played into a cable's <b>Input</b> comes out of its <b>Output</b>.</p>
-        </div>
-        <button class="btn primary" id="addBtn">
-          <svg viewBox="0 0 14 14"><path d="M7 1v12M1 7h12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          Add cable
-        </button>
-      </div>
-      <div class="summary">
-        <div class="stat"><div class="k">Cables</div><div class="v">${cables.length}</div></div>
-        <div class="stat"><div class="k">Streaming now</div><div class="v">${active}</div></div>
-        <div class="stat"><div class="k">Dropouts (all cables)</div><div class="v">${totalUnder}</div></div>
-      </div>
-      <div class="cables">
-        ${cables.length ? cables.map(cardHtml).join("") : `
-          <div class="empty">
-            <p><b>No cables yet.</b></p>
-            <p>Add a cable to get a new "Input" playback device and "Output" recording device in Windows.</p>
-          </div>`}
-      </div>`;
-    $("#addBtn").onclick = () => openDialog(null);
-    main.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act, +b.dataset.id));
-    main.querySelectorAll("[data-toggle]").forEach(t => t.onchange = () => {
-      const c = cables.find(x => x.id === +t.dataset.toggle);
-      c.enabled = t.checked;
-      if (!c.enabled) { c.inApp = null; c.outApp = null; c.uptime = 0; }
-      toast(`${c.name} ${c.enabled ? "enabled" : "disabled"}`);
-      render();
-    });
-  }
+/* ---------- navigation ---------- */
+document.querySelectorAll(".nav-item").forEach(b=>b.onclick=()=>{
+  document.querySelectorAll(".nav-item").forEach(x=>x.removeAttribute("aria-current"));b.setAttribute("aria-current","page");
+  document.querySelectorAll("[data-view]").forEach(v=>v.hidden=v.dataset.view!==b.dataset.page);
+});
+document.querySelectorAll(".switch").forEach(s=>s.onclick=()=>s.setAttribute("aria-checked",s.getAttribute("aria-checked")!=="true"));
 
-  function cardHtml(c) {
-    const st = status(c);
-    const meterRow = (side) => `
-      <div class="meter-group">
-        <div class="mlabel"><span>${side === "in" ? "Input level" : "Output level"}</span><span data-db="${side}-${c.id}">-∞ dB</span></div>
-        ${[["L", 0], ["R", 1]].map(([lbl, i]) => `
-          <div class="meter"><span>${lbl}</span><div class="bar"><i data-meter="${side}-${c.id}-${i}"></i></div></div>`).join("")}
-      </div>`;
-    return `
-      <article class="card ${c.enabled ? "" : "disabled"}" aria-label="${esc(c.name)} cable">
-        <div class="card-head">
-          <div class="card-icon"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.5" y="6" width="5" height="8" rx="1.5"/><rect x="13.5" y="6" width="5" height="8" rx="1.5"/><path d="M6.5 10h7"/></svg></div>
-          <div class="card-title">
-            <div class="name">${esc(c.name)}</div>
-            <div class="fmt">${fmt(c)}</div>
-          </div>
-          <span class="pill ${st}">${statusText[st]}</span>
-          <label class="switch" title="${c.enabled ? "Disable" : "Enable"} cable">
-            <input type="checkbox" data-toggle="${c.id}" ${c.enabled ? "checked" : ""} aria-label="Enable ${esc(c.name)}">
-            <span></span>
-          </label>
-        </div>
-        <div class="flow">
-          <div class="ep">
-            <div class="role">Playback device</div>
-            <div class="label">${esc(c.name)} Input</div>
-            <div class="app">${c.inApp ? "Playing: " + esc(c.inApp) : "Nothing playing"}</div>
-          </div>
-          <div class="arrow">
-            <svg viewBox="0 0 40 14" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1 7h36M31 2l6 5-6 5"/></svg>
-            ${c.safety} ms
-          </div>
-          <div class="ep">
-            <div class="role">Recording device</div>
-            <div class="label">${esc(c.name)} Output</div>
-            <div class="app">${c.outApp ? "Recording: " + esc(c.outApp) : "No app listening"}</div>
-          </div>
-        </div>
-        <div class="meters">${meterRow("in")}${meterRow("out")}</div>
-        <div class="card-foot">
-          <span class="kv">Added latency <b>${c.safety} ms</b></span>
-          <span class="kv">Dropouts <b>${c.underruns}</b></span>
-          <span class="kv">Uptime <b data-up="${c.id}">${hms(c.uptime)}</b></span>
-          <div class="card-actions">
-            <button class="btn" data-act="edit" data-id="${c.id}">
-              <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M9.5 1.5l3 3L5 12H2v-3z"/></svg>Edit
-            </button>
-            <button class="btn" data-act="restart" data-id="${c.id}" ${c.enabled ? "" : "disabled"}>
-              <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M12 7a5 5 0 1 1-1.5-3.6M12 1.5v3h-3"/></svg>Restart
-            </button>
-            <button class="btn danger" data-act="remove" data-id="${c.id}">
-              <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 3.5h10M5.5 3.5V2h3v1.5M3.5 3.5l.7 8.5h5.6l.7-8.5"/></svg>Remove
-            </button>
-          </div>
-        </div>
-      </article>`;
-  }
+/* ---------- toast ---------- */
+let tt;function toast(msg){const t=document.getElementById("toast");t.textContent=msg;t.classList.remove("show");void t.offsetWidth;t.classList.add("show");clearTimeout(tt);tt=setTimeout(()=>t.classList.remove("show"),2600)}
 
-  function renderSettings() {
-    main.innerHTML = `
-      <div class="page-head"><div><h1>Settings</h1><p class="sub">Applies to the manager app. Each cable has its own format under Cables → Edit.</p></div></div>
-      <div class="panel">
-        <div class="row"><div class="txt"><div class="h">Start with Windows</div><div class="d">Open the manager minimized in the tray at sign-in.</div></div>
-          <label class="switch"><input type="checkbox" id="sStart" ${settings.startWithWindows ? "checked" : ""}><span></span></label></div>
-        <div class="row"><div class="txt"><div class="h">Show tray icon</div><div class="d">Quick access to cables and level meters from the taskbar.</div></div>
-          <label class="switch"><input type="checkbox" id="sTray" ${settings.tray ? "checked" : ""}><span></span></label></div>
-        <div class="row"><div class="txt"><div class="h">App theme</div><div class="d">Light, dark, or follow Windows.</div></div>
-          <select id="sTheme"><option value="system">Use system setting</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
-      </div>
-      <div class="panel">
-        <div class="row"><div class="txt"><div class="h">Default format for new cables</div><div class="d">Both ends of a cable always use the same format, so audio is never converted.</div></div>
-          <select id="sRate"><option value="44100">44.1 kHz · 16-bit · Stereo</option><option value="48000">48 kHz · 16-bit · Stereo</option><option value="96000">96 kHz · 24-bit · Stereo</option></select></div>
-        <div class="row"><div class="txt"><div class="h">Driver</div><div class="d">Virtual Audio Cable (WDM) · one Windows device per cable.</div></div>
-          <button class="btn" id="sRepair">Repair driver</button></div>
-      </div>`;
-    $("#sTheme").value = settings.theme;
-    $("#sRate").value = settings.defaultRate;
-    $("#sStart").onchange = e => { settings.startWithWindows = e.target.checked; toast("Saved"); };
-    $("#sTray").onchange = e => { settings.tray = e.target.checked; toast("Saved"); };
-    $("#sRate").onchange = e => { settings.defaultRate = e.target.value; toast("Saved"); };
-    $("#sTheme").onchange = e => {
-      settings.theme = e.target.value;
-      if (settings.theme === "system") document.documentElement.removeAttribute("data-theme");
-      else document.documentElement.setAttribute("data-theme", settings.theme);
-    };
-    $("#sRepair").onclick = () => toast("Driver reinstalled (simulated)");
-  }
+/* ---------- sheet: new / edit ---------- */
+let editing=-1, opener=null;
+const $=id=>document.getElementById(id);
+function setRadio(n,v){document.querySelector(`input[name=${n}][value="${v}"]`).checked=true}
+function openSheet(i=-1){
+  editing=i;opener=document.activeElement;const c=i>=0?cables[i]:{name:"",rate:48000,bits:16,ch:2,safe:"low"};
+  $("sheetTitle").textContent=i>=0?`Edit ${c.name}`:"New cable";
+  $("sheetSub").textContent=i>=0?"Change the name or audio format.":"Adds an Input and an Output device to Windows.";
+  $("saveBtn").textContent=i>=0?"Save changes":"Create cable";
+  $("editNote").hidden=i<0;$("fName").value=c.name;$("nameErr").hidden=true;updateHint();
+  setRadio("rate",c.rate);setRadio("bits",c.bits);setRadio("ch",c.ch);setRadio("safe",c.safe);
+  $("scrim").classList.add("open");$("fName").focus();
+}
+function closeSheet(){ $("scrim").classList.remove("open"); opener&&opener.focus(); }
+function updateHint(){const n=$("fName").value.trim()||"Stream";$("nameHint").textContent=`Windows shows "Input (${n})" and "Output (${n})".`}
+$("fName").oninput=()=>{updateHint();$("nameErr").hidden=true};
+$("newBtn").onclick=()=>openSheet();
+$("cancelBtn").onclick=closeSheet;
+$("scrim").onclick=e=>{if(e.target.id==="scrim")closeSheet()};
+$("form").onsubmit=e=>{
+  e.preventDefault();const name=$("fName").value.trim();
+  const clash=cables.some((c,i)=>i!==editing&&c.name.toLowerCase()===name.toLowerCase());
+  const err=!name?"Enter a name for the cable.":/[\\/:*?"<>|]/.test(name)?"A name can't contain \\ / : * ? \" < > |":clash?`A cable named ${name} already exists. Choose another name.`:"";
+  if(err){$("nameErr").textContent=err;$("nameErr").hidden=false;$("fName").focus();return}
+  const v=n=>document.querySelector(`input[name=${n}]:checked`).value;
+  const data={name,rate:+v("rate"),bits:+v("bits"),ch:+v("ch"),safe:v("safe")};
+  if(editing>=0){Object.assign(cables[editing],data);toast(`Saved ${name}. The cable restarted.`)}
+  else{cables.push({...data,live:false,glitches:0,level:-90});toast(`Created ${name}`)}
+  closeSheet();render();
+};
 
-  function renderAbout() {
-    main.innerHTML = `
-      <div class="page-head"><div><h1>About</h1><p class="sub">Virtual Cable Manager 1.0 (design mockup)</p></div></div>
-      <div class="panel">
-        <div class="row"><div class="txt"><div class="h">How a cable works</div><div class="d">Apps play into "&lt;name&gt; Input". Any app that records from "&lt;name&gt; Output" gets that exact audio, about 1 ms later. When nothing plays, the output is pure silence.</div></div></div>
-        <div class="row"><div class="txt"><div class="h">No drift, no dropouts</div><div class="d">Both ends of a cable run on one shared clock and move together, so they can't drift apart over hours of streaming.</div></div></div>
-        <div class="row"><div class="txt"><div class="h">Many cables</div><div class="d">Each cable is its own Windows audio device, with its own name and format.</div></div></div>
-      </div>`;
-  }
+/* ---------- actions on a cable ---------- */
+let removing=-1;
+$("cables").onclick=e=>{
+  const b=e.target.closest("[data-act]");if(!b)return;const i=+b.closest(".module").dataset.i;const c=cables[i];
+  if(b.dataset.act==="edit")openSheet(i);
+  if(b.dataset.act==="restart"){c.glitches=0;toast(`Restarted ${c.name}`);render()}
+  if(b.dataset.act==="remove"){removing=i;opener=b;$("cfTitle").textContent=`Remove ${c.name}?`;
+    $("cfText").textContent=`Windows removes Input (${c.name}) and Output (${c.name}). Apps using them lose their sound device.`;
+    $("confirm").classList.add("open");$("cfKeep").focus()}
+};
+$("cfKeep").onclick=()=>{$("confirm").classList.remove("open");opener&&opener.focus()};
+$("cfRemove").onclick=()=>{const n=cables[removing].name;cables.splice(removing,1);$("confirm").classList.remove("open");render();toast(`Removed ${n}`);$("newBtn").focus()};
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){if($("confirm").classList.contains("open"))$("cfKeep").click();else if($("scrim").classList.contains("open"))closeSheet()}});
 
-  // ---------- actions ----------
-  function act(kind, id) {
-    const c = cables.find(x => x.id === id);
-    if (!c) return;
-    if (kind === "edit") openDialog(c);
-    if (kind === "restart") { c.underruns = 0; c.uptime = 1; toast(`${c.name} restarted`); render(); }
-    if (kind === "remove") {
-      if (confirm(`Remove the "${c.name}" cable?\n\nWindows will lose the "${c.name} Input" and "${c.name} Output" devices.`)) {
-        cables.splice(cables.indexOf(c), 1);
-        toast(`${c.name} removed`);
-        render();
-      }
-    }
-  }
-
-  // ---------- dialog ----------
-  const scrim = $("#scrim");
-  const fName = $("#fName"), fRate = $("#fRate"), fBits = $("#fBits"), fCh = $("#fCh"), fSafety = $("#fSafety");
-
-  function openDialog(c) {
-    editing = c;
-    $("#dlgTitle").textContent = c ? `Edit "${c.name}"` : "Add cable";
-    $("#dlgSub").textContent = c ? "Changes restart this cable for a moment." : "Creates a new pair of Windows audio devices.";
-    $("#dlgOk").textContent = c ? "Save" : "Create cable";
-    fName.value = c ? c.name : suggestName();
-    fRate.value = String(c ? c.rate : settings.defaultRate);
-    fBits.value = c ? c.bits : (settings.defaultRate === "96000" ? "24" : "16");
-    fCh.value = String(c ? c.ch : 2);
-    fSafety.value = String(c ? c.safety : 1);
-    $("#fErr").textContent = "";
-    updatePreview();
-    scrim.classList.add("open");
-    scrim.setAttribute("aria-hidden", "false");
-    setTimeout(() => { fName.focus(); fName.select(); }, 0);
-  }
-  function closeDialog() { scrim.classList.remove("open"); scrim.setAttribute("aria-hidden", "true"); editing = null; }
-  function suggestName() { let n = cables.length + 1, s; do { s = `Cable ${n++}`; } while (cables.some(c => c.name.toLowerCase() === s.toLowerCase())); return s; }
-  function validate() {
-    const name = fName.value.trim();
-    if (!name) return "Enter a name.";
-    if (!/^[\w ()\-]+$/.test(name)) return "Use letters, numbers, spaces, ( ) and - only.";
-    if (cables.some(c => c !== editing && c.name.toLowerCase() === name.toLowerCase())) return "A cable with this name already exists.";
-    return "";
-  }
-  function updatePreview() {
-    const name = fName.value.trim() || "…";
-    const bits = { "16": 16, "24": 24, "32f": 32 }[fBits.value];
-    const kbps = Math.round(+fRate.value * bits * +fCh.value / 1000);
-    $("#dlgPreview").innerHTML = `Windows will show <b>${esc(name)} Input</b> (playback) and <b>${esc(name)} Output</b> (recording).<br>
-      ${(+fRate.value / 1000).toLocaleString()} kHz · ${bitsLabel(fBits.value)} · ${chLabel(+fCh.value)} · ${kbps.toLocaleString()} kbit/s · ${fSafety.value} ms added latency`;
-    $("#fErr").textContent = fName.value ? validate() : "";
-  }
-  [fName, fRate, fBits, fCh, fSafety].forEach(el => el.addEventListener("input", updatePreview));
-  $("#dlgCancel").onclick = closeDialog;
-  scrim.addEventListener("click", e => { if (e.target === scrim) closeDialog(); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && scrim.classList.contains("open")) closeDialog(); });
-  $("#dlgOk").onclick = () => {
-    const err = validate();
-    if (err) { $("#fErr").textContent = err; fName.focus(); return; }
-    const data = { name: fName.value.trim(), rate: +fRate.value, bits: fBits.value, ch: +fCh.value, safety: +fSafety.value };
-    if (editing) { Object.assign(editing, data); toast(`${data.name} updated`); }
-    else { cables.push({ id: nextId++, ...data, enabled: true, inApp: null, outApp: null, underruns: 0, uptime: 1 }); toast(`${data.name} created`); }
-    closeDialog();
-    page = "cables";
-    render();
-  };
-  fName.addEventListener("keydown", e => { if (e.key === "Enter") $("#dlgOk").click(); });
-
-  // ---------- nav ----------
-  document.querySelectorAll(".nav-item").forEach(n => n.onclick = () => { page = n.dataset.page; render(); });
-
-  // ---------- toast ----------
-  let toastTimer;
-  function toast(msg) {
-    const t = $("#toast");
-    t.textContent = msg;
-    t.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
-  }
-
-  // ---------- simulated meters (output mirrors input, ~1 ms later) ----------
-  const phase = {};
-  function level(c, i, t) {
-    if (status(c) !== "active") return 0;
-    const p = phase[c.id] ??= Math.random() * 10;
-    const beat = Math.max(0, Math.sin((t / 1000 + p) * 7.5)) ** 3;
-    const body = 0.45 + 0.2 * Math.sin((t / 1000 + p) * 1.3 + i);
-    return Math.min(1, body + 0.35 * beat + Math.random() * 0.06);
-  }
-  const toDb = v => v <= 0.001 ? "-∞ dB" : `${(20 * Math.log10(v)).toFixed(1)} dB`;
-  let lastSec = 0;
-  function tick(t) {
-    if (page === "cables") {
-      for (const c of cables) {
-        const vals = [level(c, 0, t), level(c, 1, t)];
-        for (const side of ["in", "out"]) {
-          vals.forEach((v, i) => {
-            const bar = document.querySelector(`[data-meter="${side}-${c.id}-${i}"]`);
-            if (bar) { const w = v * 100; bar.style.width = w + "%"; bar.style.setProperty("--full", w > 0 ? (10000 / w) + "%" : "100%"); }
-          });
-          const db = document.querySelector(`[data-db="${side}-${c.id}"]`);
-          if (db) db.textContent = toDb(Math.max(...vals));
-        }
-      }
-      if (t - lastSec > 1000) {
-        lastSec = t;
-        for (const c of cables) if (c.enabled && c.uptime > 0) {
-          c.uptime++;
-          const up = document.querySelector(`[data-up="${c.id}"]`);
-          if (up) up.textContent = hms(c.uptime);
-        }
-      }
-    }
-    requestAnimationFrame(tick);
-  }
-
-  render();
-  requestAnimationFrame(tick);
-})();
+render();
 </script>
 </body>
 </html>

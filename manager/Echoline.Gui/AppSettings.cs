@@ -1,0 +1,44 @@
+using System.IO;
+using System.Text.Json;
+
+namespace Echoline.Gui;
+
+/// <summary>The manager's own preferences, in %APPDATA%\Echoline\settings.json. Cable settings live with each cable.</summary>
+public sealed class AppSettings
+{
+    /// <summary>"System", "Light" or "Midnight".</summary>
+    public string Theme { get; set; } = "System";
+    /// <summary>Closing the window keeps Echoline in the tray (the meters stop while hidden).</summary>
+    public bool CloseToTray { get; set; } = true;
+    /// <summary>Stops the moving signal pulses even when Windows animation effects are on.</summary>
+    public bool ReduceMotion { get; set; }
+
+    private static string FilePath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Echoline", "settings.json");
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new AppSettings();
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        catch (JsonException) { }          // a damaged file: start from the defaults
+        return new AppSettings();
+    }
+
+    /// <summary>Saves; returns an error message, or null.</summary>
+    public string? Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            return null;
+        }
+        catch (IOException e) { return $"Could not save the settings: {e.Message}"; }
+        catch (UnauthorizedAccessException e) { return $"Could not save the settings: {e.Message}"; }
+    }
+}

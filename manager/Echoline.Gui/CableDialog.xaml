@@ -1,45 +1,82 @@
 <Window x:Class="Echoline.Gui.CableDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Cable" Width="420" SizeToContent="Height" ResizeMode="NoResize"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="13">
-    <StackPanel Margin="16">
-        <TextBlock Text="Name" />
-        <TextBox x:Name="NameBox" Margin="0,4,0,10" MaxLength="63" />
+        xmlns:ui="clr-namespace:Echoline.Gui.Controls"
+        Title="Cable" Width="520" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource Bg.Card}" Foreground="{DynamicResource Text.Body}"
+        FontFamily="{StaticResource Font.UI}" FontSize="13" UseLayoutRounding="True">
+    <Window.Resources>
+        <Style x:Key="Field.Label" TargetType="TextBlock">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+            <Setter Property="Margin" Value="0,0,0,7" />
+        </Style>
+    </Window.Resources>
+    <StackPanel Margin="28,24,28,24">
+        <TextBlock x:Name="Heading" Style="{StaticResource T.H2}" FontSize="19" />
+        <TextBlock x:Name="SubHeading" Style="{StaticResource T.Muted}" Margin="0,5,0,0" />
 
-        <Grid Margin="0,0,0,10">
+        <TextBlock Text="Name" Style="{StaticResource Field.Label}" Margin="0,22,0,7" />
+        <TextBox x:Name="NameBox" MaxLength="63" AutomationProperties.Name="Name" TextChanged="Name_Changed" />
+        <TextBlock x:Name="NamePreview" Style="{StaticResource T.Mono}" FontSize="11.5" Margin="0,7,0,0"
+                   Foreground="{DynamicResource Text.Faint}" TextTrimming="CharacterEllipsis" />
+
+        <ui:Caps Text="Format" HorizontalAlignment="Left" Margin="0,22,0,10" />
+        <Grid>
             <Grid.ColumnDefinitions>
                 <ColumnDefinition />
-                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="12" />
                 <ColumnDefinition />
-                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="12" />
                 <ColumnDefinition />
             </Grid.ColumnDefinitions>
             <StackPanel>
-                <TextBlock Text="Sample rate" />
-                <ComboBox x:Name="RateBox" Margin="0,4,0,0" />
+                <TextBlock Text="Sample rate" Style="{StaticResource Field.Label}" />
+                <ComboBox x:Name="RateBox" AutomationProperties.Name="Sample rate" />
             </StackPanel>
             <StackPanel Grid.Column="2">
-                <TextBlock Text="Bits" />
-                <ComboBox x:Name="BitsBox" Margin="0,4,0,0" />
+                <TextBlock Text="Bit depth" Style="{StaticResource Field.Label}" />
+                <ComboBox x:Name="BitsBox" AutomationProperties.Name="Bit depth" />
             </StackPanel>
             <StackPanel Grid.Column="4">
-                <TextBlock Text="Channels" />
-                <ComboBox x:Name="ChannelsBox" Margin="0,4,0,0" />
+                <TextBlock Text="Channels" Style="{StaticResource Field.Label}" />
+                <ComboBox x:Name="ChannelsBox" AutomationProperties.Name="Channels" />
             </StackPanel>
         </Grid>
 
-        <TextBlock Text="Safety gap between Input and Output (frames)" />
-        <TextBox x:Name="SafetyBox" Margin="0,4,0,2" />
-        <TextBlock x:Name="SafetyHint" Foreground="#666" FontSize="11" TextWrapping="Wrap" />
+        <ui:Caps Text="Latency" HorizontalAlignment="Left" Margin="0,24,0,10" />
+        <TextBlock Text="Safety gap between Input and Output (frames)" Style="{StaticResource Field.Label}" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="140" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SafetyBox" AutomationProperties.Name="Safety gap in frames" TextChanged="Safety_Changed" />
+            <TextBlock x:Name="SafetyMs" Grid.Column="1" Style="{StaticResource T.Mono}" Margin="14,0,0,0" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Text.Primary}" />
+        </Grid>
+        <TextBlock x:Name="SafetyHint" Style="{StaticResource T.Muted}" FontSize="12" Margin="0,7,0,0" />
 
-        <TextBlock x:Name="ErrorText" Foreground="#C62828" TextWrapping="Wrap" Margin="0,10,0,0" />
-        <TextBlock x:Name="RestartNote" Foreground="#666" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
-                   Text="Saving restarts the cable: apps using it lose their audio for a moment." />
+        <Border x:Name="ErrorBox" Visibility="Collapsed" Margin="0,18,0,0" Padding="12,9" CornerRadius="10" Background="{DynamicResource Bad.Soft}">
+            <StackPanel Orientation="Horizontal">
+                <ui:Icon Data="{StaticResource Icon.CircleAlert}" Size="15" Foreground="{DynamicResource Bad}" VerticalAlignment="Top" Margin="0,1,0,0" />
+                <TextBlock x:Name="ErrorText" Foreground="{DynamicResource Bad}" TextWrapping="Wrap" Margin="9,0,0,0" MaxWidth="420"
+                           AutomationProperties.LiveSetting="Assertive" />
+            </StackPanel>
+        </Border>
+        <Border x:Name="RestartNote" Margin="0,18,0,0" Padding="12,9" CornerRadius="10" Background="{DynamicResource Bg.Sunken}"
+                BorderBrush="{DynamicResource Line}" BorderThickness="1">
+            <StackPanel Orientation="Horizontal">
+                <ui:Icon Data="{StaticResource Icon.RotateCw}" Size="15" Foreground="{DynamicResource Text.Muted}" VerticalAlignment="Top" Margin="0,1,0,0" />
+                <TextBlock Text="Saving restarts the cable. Apps using it lose their audio for a moment." Style="{StaticResource T.Muted}"
+                           Margin="9,0,0,0" MaxWidth="420" />
+            </StackPanel>
+        </Border>
 
-        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button x:Name="OkButton" Content="Save" Padding="16,4" IsDefault="True" Click="Ok_Click" />
-            <Button Content="Cancel" Padding="16,4" Margin="8,0,0,0" IsCancel="True" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button Content="Cancel" Style="{StaticResource Button.Ghost}" IsCancel="True" MinWidth="90" />
+            <Button x:Name="OkButton" Style="{StaticResource Button.Primary}" IsDefault="True" Margin="10,0,0,0" MinWidth="110" Click="Ok_Click" />
         </StackPanel>
     </StackPanel>
 </Window>

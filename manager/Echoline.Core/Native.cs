@@ -14,7 +14,10 @@ internal static class Native
     public const int SPDRP_FRIENDLYNAME = 0x0C;
     public const int DIF_REGISTERDEVICE = 0x19;
     public const int DIF_PROPERTYCHANGE = 0x12;
+    public const int DICS_ENABLE = 0x01;
+    public const int DICS_DISABLE = 0x02;
     public const int DICS_PROPCHANGE = 0x03;
+    public const int DICS_FLAG_CONFIGSPECIFIC = 0x02;
     public const int DICS_FLAG_GLOBAL = 0x01;
     public const int DIREG_DEV = 0x01;
     public const int KEY_READ = 0x20019;
@@ -176,6 +179,21 @@ internal static class Native
     // ---------------------------------------------------------------- cfgmgr32
     [DllImport("cfgmgr32.dll")]
     public static extern int CM_Get_DevNode_Status(out int status, out int problem, int devInst, int flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DEVPROPKEY
+    {
+        public Guid fmtid;
+        public int pid;
+    }
+
+    public const int DEVPROP_TYPE_FILETIME = 0x10;
+
+    /// <summary>DEVPKEY_Device_LastArrivalDate: when Windows last started (arrived) the device, as a FILETIME.</summary>
+    public static readonly DEVPROPKEY DEVPKEY_Device_LastArrivalDate = new() { fmtid = new Guid("83da6326-97a6-4088-9453-a1923f573b29"), pid = 102 };
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    public static extern int CM_Get_DevNode_PropertyW(int devInst, ref DEVPROPKEY key, out int type, byte[]? buffer, ref int size, int flags);
 
     // Device events for an open handle (CM_Register_Notification, cfgmgr32.h).
     public const int CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE = 1;

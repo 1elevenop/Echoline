@@ -1,4 +1,23 @@
-# Virtual Audio Cable (Windows 11 x64, WaveRT kernel driver)
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+# Echoline: virtual audio cables (Windows 11 x64, WaveRT kernel driver)
+
+## Commands (host, PowerShell from the repo root)
+| Task | Command |
+|---|---|
+| Build driver | `.\build.ps1` (Debug) or `.\build.ps1 -Configuration Release`. Package: `driver\x64\<Config>\package\` |
+| Code Analysis build | the MSBuild line from `build.ps1` plus `/p:RunCodeAnalysis=true` |
+| Ring unit test | VS x64 prompt, in `tests\`: `cl /nologo /W4 /WX /I..\driver\Source\Inc ring_test.c` then `ring_test.exe` |
+| Clock simulation | in `tests\`: `cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c` then `cable_sim_test.exe [minutes] [rate] [frameBytes] [...]` |
+| Manager build + tests | `.\tools\build-manager.ps1` (xunit tests, then publishes `out\tools\echoline.exe` and `EcholineManager.exe`) |
+| One manager test | `dotnet test manager\Echoline.Tests --filter "FullyQualifiedName~MeterBallisticsTests"` |
+| VM tester | `.\tools\build-tester.ps1` (builds `echoline_test.exe` from `tests\vm\echoline_test.cpp`) |
+| VM bundle | `.\tools\make-vm-bundle.ps1 [-Configuration Debug] [-NoBuild]`, then `.\tools\copy-bundle-to-vm.ps1` |
+| Release installer | `.\tools\make-release.ps1 [-NoBuild]` → `out\Echoline-1.0.0\` + zip |
+| VM tests (host drives the VM) | `tools\test-in-vm.ps1 -Exclusive`, `stress-in-vm.ps1 -Verifier`, `latency-in-vm.ps1 [-PeriodMs X]`, `formats-in-vm.ps1`, `multicable-in-vm.ps1 -Count N`, `manager-in-vm.ps1`, `trace-in-vm.ps1`, `get-crash-dump.ps1` |
+
 
 ## Goal
 Each cable has an **Input** endpoint (render) and an **Output** endpoint (capture). Everything played into Input comes out of Output with near-zero added latency and no audio loss. Output gives digital silence (zeros) when nothing is playing. You can run as many cables as you want, created and managed by our own `echoline` app.
@@ -13,8 +32,9 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 
 ## Layout
 - `driver/`: fork of `microsoft/Windows-driver-samples/audio/simpleaudiosample` (upstream commit recorded in the File map below). Solution `SimpleAudioSample.sln`, `x64` (Debug for the VM, Release for packaging).
-- `manager/`: `echoline` core library, CLI and GUI (C# .NET 8, P/Invoke SetupAPI/CfgMgr32). Starts at M4.
-- `tests/`: user-mode unit tests for the ring logic. Starts at M2.
+- `manager/`: `Echoline.sln` (C# .NET 8): `Echoline.Core` (P/Invoke SetupAPI/newdev/CfgMgr32, KS properties), `echoline-cli`, `Echoline.Gui` (WPF), `Echoline.Tests` (xunit).
+- `tests/`: host C tests of the pure-C cable core (`ring_test.c`, `cable_sim_test.c`); `tests/vm/echoline_test.cpp` is the WASAPI tester that runs in the VM.
+- `tools/`: host scripts (`*-in-vm.ps1` drive the VM over PowerShell Direct), `tools/vm/` (run **inside** the VM), `tools/installer/` (release Install/Uninstall), `tools/vmsetup/` (unattended VM).
 - `docs/`: roadmap and blueprint.
 
 ## Audio format contract (M6)
@@ -45,7 +65,7 @@ Each cable has exactly **one** format, configured in its Device Parameters and u
 - **M5** GUI manager: level meters, glitch counters, tray icon.
 - **M6** More formats.
 - **M7** Low latency: packet mode, small IAudioClient3 periods, 3–6 ms target.
-- **M8** Installer and production signing (the user's EV cert / Partner Center).
+- **M8** Installer. No EV certificate: the release is test-signed and the installer turns on test mode (needs Secure Boot off). Plan: free attestation signing through OSSign once the repo is public.
 
 ## Verification
 VM test guide for M1: [docs/VM-TEST-M1.md](docs/VM-TEST-M1.md). **Test VM is automated:** `tools\new-test-vm.ps1 -IsoPath <win11.iso>` (host, admin) creates the Hyper-V VM unattended, using the answer file in `tools\vmsetup\`. It saves the login to `out\vm\`. `tools\copy-bundle-to-vm.ps1` copies the bundle in through Guest Services. Build the VM bundle with `.\tools\make-vm-bundle.ps1`, which creates `out\vm-bundle-<Config>\` (package, cert, devcon, and the VM scripts in `tools\vm\`). The `tools\vm\*.ps1` scripts are for the **VM only**.
@@ -107,15 +127,15 @@ Blueprint names differ from the real tree. Use these:
     - Leaving RUN, STOP and the destructor all unregister it.
     - `UpdatePosition` → `ReadBytes(qpc)` → `CCable::OnRenderAdvance` for render, and `WriteBytes(qpc, bytes)` → `CCable::OnCaptureAdvance` for capture.
 - **M2 (host part) in progress:**
-  - WDK Code Analysis is clean for the cable code. Run `MSBuild … /p:RunCodeAnalysis=true`. The remaining warnings are all upstream sample code: C26495 uninitialized members (pool memory is zeroed), `adapter.cpp` C6387 (intentional NULL test), `minwavert.cpp` C28182 (false positive), and and `tonegenerator.cpp` (removed in M3).
+  - WDK Code Analysis is clean for the cable code. Run `MSBuild … /p:RunCodeAnalysis=true`. The remaining warnings are all upstream sample code: C26495 uninitialized members (pool memory is zeroed), `adapter.cpp` C6387 (intentional NULL test), `minwavert.cpp` C28182 (false positive), and `tonegenerator.cpp` (removed in M3).
   - **Simulation:** `tests/cable_sim_test.c` runs the real `CableCore.h` against a model of the sample's position, timer and notification math and of the audio engine. The model includes jitter, late DPCs, GetPosition polling and pause/resume. Build with `cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c`, then run `cable_sim_test.exe [minutes]`.
   - Result: 1.5 h simulated with 0 lost, repeated or stale frames, a constant 49-frame latency, and 0 underruns.
   - The informational scenarios show `L = 0` underrunning, and a 30 ms-starved engine glitching on any driver.
   - VM tools: `latency-in-vm.ps1` (exclusive: median 12.0 ms, 10.9–12.3 ms, 2026-12-05), `trace-in-vm.ps1` (WPP), stress row 6.3 via `echoline_test.exe --switch-default 5 --exclusive --device <id>` with a second cable as the other device (in an enhanced session Windows shows only "Remote Audio" to the user's desktop and hides the cable, so that route does not work). **6.3 passed 2026-12-05.**
   - Shared-mode tests from the remote PowerShell session record silence (that session's shared audio is muted); exclusive mode is unaffected. Run shared-mode tests in the signed-in console session (**basic**, not enhanced, VMConnect session) with `tools\vm\run-interactive.ps1`. Result 2026-12-05: shared mode carries audio with ~11.5 ms latency (11.3-12.3); not bit-exact (the mixer's float processing, ±1 LSB as in M1).
   - **M2 done (2026-12-05).** The GUI was checked by the user in the VM the same day (meters, tray).
-- **M3 in progress (2026-12-05):**
-  - Any number of cables: the one-instance limit, `CSaveData` and the tone generator are gone. Each cable reads `CableName` and `SafetyFrames` (clamped to 49..24000) from its Device Parameters; other formats are logged and ignored until M6.
+- **M3 done (2026-12-05):**
+  - Any number of cables: the one-instance limit, `CSaveData` and the tone generator are gone. Each cable reads `CableName`, its format and `SafetyFrames` from its Device Parameters. `SafetyFrames` is clamped to 2..rate/2 (`EcholineFormat_Min/MaxSafetyFrames` in `CableFormat.h`, mirrored in `CableConfig.cs`).
   - Endpoint names: Windows shows `<pin name> (<devnode FriendlyName>)`. The driver sets FriendlyName = `CableName`, and the topology bridge pins carry fixed Name GUIDs ([echolinenames.h](driver/Source/Inc/echolinenames.h)) whose `MediaCategories` entries the driver writes in DriverEntry. So a cable named Second shows as "Input (Second)" / "Output (Second)" (option A, chosen by the user 2026-12-05). The render bridge pin must not use category `KSNODETYPE_SPEAKER`: Windows then always says "Speakers" and ignores the Name GUID, so it uses `KSNODETYPE_LINE_CONNECTOR`. A device restart (disable/enable) is enough to pick up a new name.
   - `tools\multicable-in-vm.ps1 -Count N`: N cables at once, staggered exclusive loopbacks (cross-talk check), then back to one cable. 3 and 5 cables pass.
   - The tester finds cables by hardware ID, not by name; with several cables pass `--device <instance id>`. `test-in-vm.ps1` and `stress-in-vm.ps1` expect exactly one cable.
@@ -127,13 +147,13 @@ Blueprint names differ from the real tree. Use these:
 - **M6 code done (2026-12-05):** per-cable formats (see the format contract). `CableFormat.h` holds the rules (shared by driver, `ring_test.c`, the tester and, mirrored, `Echoline.Core.CableConfig`). The ring's chunk count grows with the rate (1024/2048/4096 chunks of 64 frames, ~1.37 s; up to 8 MB per cable at 192 kHz 7.1).
   - **Windows caches each endpoint's device format** and keeps it when the cable's format changes, so shared-mode apps fail until it is updated. `echoline add`/`set` set it through `IPolicyConfig::SetDeviceFormat` (`Echoline.Core\EndpointFormat.cs`); the tester has `--sync-format`.
   - Tests: `cable_sim_test.exe [minutes] [rate] [frameBytes]` passes at 44.1/48/96/192 kHz; `ring_test` covers every frame size and ring size; `tools\formats-in-vm.ps1` (13 formats bit-exact in exclusive mode, Windows device format checked) and `multicable-in-vm.ps1 -Formats ...` (mixed formats at once) pass.
-- **M5 code done (2026-12-05), GUI not yet looked at in the VM:** `KSPROPERTY_ECHOLINE_LEVELS` returns the peak per channel since the last read (`CableCore_Meter` in the render copy path; reading resets it). `Echoline.Core.CableMonitor` reads levels and counters (no admin needed); `echoline status <name>` prints them live. `manager\Echoline.Gui` (WPF, `EcholineManager.exe`, requireAdministrator): cable cards with live meters (`MeterBallistics`: -60..0 dBFS, 24 dB/s fall), glitch counters, add/settings/restart/remove, tray icon (closing hides to the tray; `--tray` starts hidden; `--preview` shows made-up cables to check the layout without a driver).
+- **M5 done (2026-12-05; GUI checked by the user in the VM):** `KSPROPERTY_ECHOLINE_LEVELS` returns the peak per channel since the last read (`CableCore_Meter` in the render copy path; reading resets it). `Echoline.Core.CableMonitor` reads levels and counters (no admin needed); `echoline status <name>` prints them live. `manager\Echoline.Gui` (WPF, `EcholineManager.exe`, requireAdministrator): cable cards with live meters (`MeterBallistics`: -60..0 dBFS, 24 dB/s fall), glitch counters, add/settings/restart/remove, tray icon (closing hides to the tray; `--tray` starts hidden; `--preview` shows made-up cables to check the layout without a driver).
 - **M7 code done (2026-12-05):** `UpdatePosition` uses 100 ns math; a packet completes when the position passes its end (`TimerNotifyRT`), so packets need not be whole ms; the timer runs at a quarter packet (0.5-1 ms); the wave interfaces publish `DEVPKEY_KsAudio_PacketSize_Constraints2` (min period 3 ms; 2 ms passed the simulation at 48/96/192 kHz but not at 44.1 kHz under heavy jitter) for IAudioClient3. Results in the VM: engine periods min 2 ms with the first constraint (now 3 ms) vs default 10 ms; exclusive event-driven loopback latency 3.0 ms at a 3 ms period, 2.1 ms at 2 ms (bit-exact), was ~11.5 ms. Simulation: packets down to 96 frames stay exact with a 0.5 ms timer when late DPC + engine delay stay below ~half a period; slower than that glitches on any driver.
   - Tools: `echoline_test --period-ms X` (event-driven exclusive), `--engine-periods`; `latency-in-vm.ps1 -PeriodMs X`; `cable_sim_test.exe minutes rate frameBytes 1 packetFrames dpcUs [safety]`.
 - **32-bit float done (2026-12-05):** Windows' endpoint builder only asks a pin for formats when the pin lists a PCM data range; with a float range alone it never asks and creates no endpoints. So a float cable's pin lists its float range plus a PCM range with the same rate, size and channels (`BuildCableFormatTables`); `DataRangeIntersection` answers a PCM request with the float format, and the device formats and `IsFormatSupported` stay float-only, so nothing is converted. `PROPOSEDATAFORMAT` also accepts a plain `KSDATAFORMAT_WAVEFORMATEX` now. Float cables loop back bit-exact (exclusive; 3.0 ms at a 3 ms period).
 - **M7 shared mode (2026-12-05):** `echoline_test --period-ms X` without `--exclusive` opens an IAudioClient3 shared stream at that engine period. VM: 10 ms default 11.4 ms, 5 ms 6.4 ms (clean), 3 ms 4.4 ms (occasional glitches, VM scheduling). Shared mode is never bit-exact (mixer), so judge it by dropouts.
 - **M8 in progress (2026-12-05): product name Echoline** (user's choice). Driver `echoline.sys`/`echoline.inf`/`echoline.cat`, service `Echoline`, device "Echoline Virtual Cable", version 1.0.0 (`<TimeStamp>1.0.0.0` in `Main.vcxproj`, `echoline.rc`). Everything VCable was renamed to Echoline: CLI `echoline.exe` (`manager\echoline-cli`), GUI `EcholineManager.exe`, `manager\Echoline.sln`, tester `echoline_test.exe`. Kept: the test VM name `VCable-Test`, its `C:\vcable` folder and `tools\vmsetup`.
   - Installer (no certificate yet, test-signed): `.\tools\make-release.ps1` builds `out\Echoline-1.0.0\` (+ zip) from `tools\installer\` (not `tools\release\`: `.gitignore` ignores `Release/`). `Install.cmd`: checks test mode from `SystemStartOptions` (the running boot, not the BCD); if off, checks Secure Boot (offers a restart into the firmware), explains test mode, asks, pauses BitLocker for one restart, sets testsigning, and registers the logon task "Echoline - finish install" that resumes after the restart. Then cert, files to Program Files\Echoline, `echoline install-driver` (DIIRFLAG_FORCE_INF; ERROR_NO_MORE_ITEMS = fine), one cable, Start menu, PATH, Settings > Apps entry. Rerunning it repairs. `Uninstall.ps1` (`echoline uninstall-driver` removes every cable and every driver package with our hardware ID) asks whether to turn test mode off.
-- **Known leftovers:** `g_DoNotCreateDataFiles`/`g_DisableToneGenerator` in `adapter.cpp` are now unused. The solution is still `driver\SimpleAudioSample.sln` and internal C++ names keep the sample's `SimpleAudioSample` prefix.
+- **Known leftovers:** `g_DoNotCreateDataFiles`/`g_DisableToneGenerator` in `adapter.cpp` are now unused. The comments in `cable.h` (~L19, ~L40) still say the safety default is 1 ms + 1 frame; `CableFormat.h` is the truth (2 frames). `RESUME-HERE.md` is a stale 2026-12-04 snapshot: trust this file instead. The solution is still `driver\SimpleAudioSample.sln` and internal C++ names keep the sample's `SimpleAudioSample` prefix.
 
 Endpoint naming (checked in the VM, 2026-12-05): the INF `szPname` strings are not what `mmsys.cpl` shows. The part in parentheses is the devnode FriendlyName (now set per cable by the driver); the part before it comes from the topology bridge pin: its Name GUID with a `MediaCategories` entry, except that category `KSNODETYPE_SPEAKER` always shows "Speakers".
