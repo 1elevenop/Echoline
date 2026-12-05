@@ -1732,6 +1732,58 @@ PropertyHandler_CableCounters
 }
 
 //=============================================================================
+// KSPROPSETID_VCable / KSPROPERTY_VCABLE_LEVELS (GET): peak per channel since the last
+// LEVELS read (vcableprops.h). Reading resets the peaks.
+static
+NTSTATUS
+PropertyHandler_CableLevels
+(
+    _In_ PPCPROPERTY_REQUEST    PropertyRequest,
+    _In_ CMiniportWaveRT*       pWave
+)
+{
+    PAGED_CODE();
+
+    if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+    {
+        return PropertyHandler_BasicSupport(PropertyRequest,
+                                            KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
+                                            VT_ILLEGAL);
+    }
+    if (!(PropertyRequest->Verb & KSPROPERTY_TYPE_GET))
+    {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    const ULONG cbSize = sizeof(VCABLE_LEVELS);
+    if (PropertyRequest->ValueSize == 0)
+    {
+        PropertyRequest->ValueSize = cbSize;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (PropertyRequest->ValueSize < cbSize || PropertyRequest->Value == NULL)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    PADAPTERCOMMON  pAdapterComm = pWave->GetAdapterCommObj();
+    CCable*         pCable = (pAdapterComm != NULL) ? pAdapterComm->GetCable() : NULL;
+    if (pCable == NULL)
+    {
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    C_ASSERT(VCABLE_LEVELS_CHANNELS == CABLE_CORE_MAX_METER_CHANNELS);
+    PVCABLE_LEVELS pOut = (PVCABLE_LEVELS)PropertyRequest->Value;
+    RtlZeroMemory(pOut, cbSize);
+    pOut->Size     = cbSize;
+    pOut->Version  = VCABLE_LEVELS_VERSION;
+    pOut->Channels = pCable->TakePeaks(pOut->Peak);
+
+    PropertyRequest->ValueSize = cbSize;
+    return STATUS_SUCCESS;
+}
+//=============================================================================
 NTSTATUS
 PropertyHandler_WaveFilter
 ( 
@@ -1781,6 +1833,11 @@ Return Value:
             default:
                 DPF(D_TERSE, ("[PropertyHandler_WaveFilter: Invalid Device Request]"));
         }
+    }
+    else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_VCable) &&
+             PropertyRequest->PropertyItem->Id == KSPROPERTY_VCABLE_LEVELS)
+    {
+        ntStatus = PropertyHandler_CableLevels(PropertyRequest, pWaveHelper);
     }
     else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_VCable) &&
              PropertyRequest->PropertyItem->Id == KSPROPERTY_VCABLE_COUNTERS)

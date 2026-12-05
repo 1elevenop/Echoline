@@ -221,3 +221,29 @@ VOID CCable::OnCaptureAdvance
     CableCore_OnCaptureAdvance(&m_Core, Owner, Qpc.QuadPart, DmaBuffer, DmaBufferSize, LinearBytes, Bytes);
     KeReleaseSpinLock(&m_Lock, irql);
 }
+
+//=============================================================================
+_Use_decl_annotations_
+VOID CCable::SetMeter(ULONG Channels, ULONG SampleBytes)
+{
+    KIRQL irql;
+    KeAcquireSpinLock(&m_Lock, &irql);
+    CableCore_SetMeter(&m_Core, Channels, SampleBytes);
+    KeReleaseSpinLock(&m_Lock, irql);
+}
+
+//=============================================================================
+_Use_decl_annotations_
+ULONG CCable::TakePeaks(PULONG Peaks)
+{
+    KIRQL irql;
+    unsigned int tmp[CABLE_CORE_MAX_METER_CHANNELS];
+    KeAcquireSpinLock(&m_Lock, &irql);
+    ULONG channels = CableCore_TakePeaks(&m_Core, tmp);
+    KeReleaseSpinLock(&m_Lock, irql);
+    for (ULONG i = 0; i < CABLE_CORE_MAX_METER_CHANNELS; i++)
+    {
+        Peaks[i] = tmp[i];
+    }
+    return channels;
+}

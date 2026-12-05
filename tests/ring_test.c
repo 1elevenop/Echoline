@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "CableRingCore.h"
 #include "CableFormat.h"
+#include "CableCore.h"
 
 /* Every frame size and ring size a cable can have (CableFormat.h) is tested. */
 static unsigned FB = 4u, CC = 1024u;
@@ -133,6 +134,24 @@ int main(void)
         CHECK(VCableFormat_ChunkCount(44100) == 1024 && VCableFormat_ChunkCount(96000) == 2048 && VCableFormat_ChunkCount(192000) == 4096);
         /* the ring holds at least 1.3 s, more than the 500 ms maximum margin, at every rate */
         CHECK((long long)VCableFormat_ChunkCount(192000) * VCABLE_CHUNK_FRAMES >= 192000LL * 13 / 10);
+    }
+
+    /* 9. level meter (CableCore_Meter): peak per channel, 16-bit and 24-in-32, reset on take */
+    {
+        static CABLE_CORE c;
+        unsigned int pk[CABLE_CORE_MAX_METER_CHANNELS];
+        short s16[6] = { 100, -200, -32768, 50, 7, -7 };            /* 3 frames of stereo */
+        int s32[4] = { 1000 << 16, -(2000 << 16), 0x7FFF0000, 0 };   /* 2 frames of stereo, 24-in-32 */
+        memset(&c, 0, sizeof(c));
+        c.BlockAlign = 4; CableCore_SetMeter(&c, 2, 2);
+        CableCore_Meter(&c, (const unsigned char*)s16, 3);
+        CHECK(CableCore_TakePeaks(&c, pk) == 2 && pk[0] == 32768 && pk[1] == 200);
+        CHECK(CableCore_TakePeaks(&c, pk) == 2 && pk[0] == 0 && pk[1] == 0);
+        c.BlockAlign = 8; CableCore_SetMeter(&c, 2, 4);
+        CableCore_Meter(&c, (const unsigned char*)s32, 2);
+        CHECK(CableCore_TakePeaks(&c, pk) == 2 && pk[0] == 32767 && pk[1] == 2000);
+        CableCore_SetMeter(&c, 3, 4);                                 /* BlockAlign mismatch: off */
+        CHECK(c.MeterChannels == 0);
     }
 
     /* 7. clock: exact, monotonic, no overflow over 30 days at 10 MHz */

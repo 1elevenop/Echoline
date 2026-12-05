@@ -1,10 +1,10 @@
 namespace VCable.Cli;
 
-public enum Verb { List, Add, Remove, Rename, Set, Restart, InstallDriver, Help }
+public enum Verb { List, Add, Remove, Rename, Set, Restart, InstallDriver, Status, Help }
 
 /// <summary>A parsed command line. Options that were not given are null.</summary>
 public sealed record Command(Verb Verb, string? Target = null, string? NewName = null,
-                             int? Rate = null, int? Bits = null, int? Channels = null, int? Safety = null);
+                             int? Rate = null, int? Bits = null, int? Channels = null, int? Safety = null, int? Seconds = null);
 
 public static class CommandLine
 {
@@ -17,13 +17,14 @@ public static class CommandLine
   vcable rename <name or device ID> <new name>
   vcable set <name or device ID> [--rate <Hz>] [--bits <16|24>] [--ch <n>] [--safety <frames>]
   vcable restart <name or device ID>
+  vcable status <name or device ID> [--seconds N]    live peak levels and glitch counters
   vcable install-driver <path to SimpleAudioSample.inf>
 
 Each cable shows in Windows as ""Input (<name>)"" (play into it) and ""Output (<name>)"" (record from it).
 Formats (both endpoints of a cable always share one): --rate 44100, 48000 (default), 96000, 192000;
 --bits 16 (default) or 24 (24-bit in a 32-bit container); --ch 1, 2 (default), 4, 6 (5.1), 8 (7.1).
 --safety is the gap kept between Input and Output: 1 ms + 1 frame (the default, 49 at 48 kHz) to 500 ms.
-Everything except 'list' needs an Administrator command prompt.
+Everything except 'list' and 'status' needs an Administrator command prompt.
 
 Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reboot.";
 
@@ -41,12 +42,13 @@ Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reb
             "set" => Verb.Set,
             "restart" => Verb.Restart,
             "install-driver" => Verb.InstallDriver,
+            "status" or "meter" => Verb.Status,
             "help" or "-h" or "--help" or "/?" => Verb.Help,
             _ => throw new ArgumentException($"Unknown command '{args[0]}'."),
         };
 
         var positional = new List<string>();
-        int? rate = null, bits = null, ch = null, safety = null;
+        int? rate = null, bits = null, ch = null, safety = null, seconds = null;
         for (int i = 1; i < args.Count; i++)
         {
             string a = args[i];
@@ -60,6 +62,7 @@ Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reb
                 case "--bits": bits = n; break;
                 case "--ch": case "--channels": ch = n; break;
                 case "--safety": safety = n; break;
+                case "--seconds": seconds = n; break;
                 default: throw new ArgumentException($"Unknown option '{a}'.");
             }
         }
@@ -73,6 +76,8 @@ Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reb
         };
         if (positional.Count != want)
             throw new ArgumentException(want == 0 ? $"'{verbText}' takes no names." : $"'{verbText}' needs {want} name(s), got {positional.Count}.");
+        if (seconds != null && verb != Verb.Status)
+            throw new ArgumentException("--seconds is only for 'status'.");
         if (hasOptions && verb is not (Verb.Add or Verb.Set))
             throw new ArgumentException($"'{verbText}' takes no options.");
         if (verb == Verb.Set && !hasOptions)
@@ -81,6 +86,6 @@ Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reb
         return new Command(verb,
             Target: positional.Count > 0 ? positional[0] : null,
             NewName: positional.Count > 1 ? positional[1] : null,
-            Rate: rate, Bits: bits, Channels: ch, Safety: safety);
+            Rate: rate, Bits: bits, Channels: ch, Safety: safety, Seconds: seconds);
     }
 }

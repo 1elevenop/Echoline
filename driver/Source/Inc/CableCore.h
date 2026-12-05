@@ -39,6 +39,8 @@ extern "C" {
 #define CABLE_CORE_EBUSY    (-2)
 #define CABLE_CORE_ENOTREADY (-3)
 
+#define CABLE_CORE_MAX_METER_CHANNELS 8
+
 typedef struct _CABLE_CORE
 {
     CABLE_RING          Ring;
@@ -62,6 +64,12 @@ typedef struct _CABLE_CORE
     unsigned long long  UnderrunFrames;      // capture read frames render had not provided yet
     unsigned long long  RenderSkippedFrames; // render frames dropped: cable not advanced in time
     unsigned long long  BusyRejects;         // 2nd render/capture stream refused (it plays/records nothing)
+
+    // Level meter: peak |sample| per channel of the audio entering the cable since the last
+    // CableCore_TakePeaks, on a 16-bit scale (0..32768). Set up by CableCore_SetMeter.
+    unsigned int        MeterChannels;      // 0 = metering off
+    unsigned int        MeterSampleBytes;   // 2 = 16-bit PCM, 4 = 32-bit container (24-bit PCM)
+    unsigned int        Peak[CABLE_CORE_MAX_METER_CHANNELS];
 } CABLE_CORE;
 
 static __inline long long CableCore_FrameAt(const CABLE_CORE* C, long long Qpc)
@@ -100,6 +108,62 @@ static __inline int CableCore_Init(
     C->QpcFrequency = QpcFrequency;
     C->Ready        = 1;
     return CABLE_CORE_OK;
+}
+
+// Turns on the level meter for interleaved PCM with SampleBytes (2 or 4) per sample.
+// Call after CableCore_Init; anything else (or BlockAlign mismatch) leaves it off.
+static __inline void CableCore_SetMeter(CABLE_CORE* C, unsigned int Channels, unsigned int SampleBytes)
+{
+    C->MeterChannels = 0;
+    if (Channels >= 1 && Channels <= CABLE_CORE_MAX_METER_CHANNELS && (SampleBytes == 2 || SampleBytes == 4) &&
+        C->BlockAlign == Channels * SampleBytes)
+    {
+        C->MeterSampleBytes = SampleBytes;
+        C->MeterChannels    = Channels;
+    }
+}
+
+// Updates the peaks from Frames interleaved frames (whole frames, BlockAlign bytes each).
+static __inline void CableCore_Meter(CABLE_CORE* C, const unsigned char* P, unsigned long long Frames)
+{
+    unsigned long long f;
+    unsigned int ch, chs = C->MeterChannels;
+    if (chs == 0)
+    {
+        return;
+    }
+    for (f = 0; f < Frames; f++)
+    {
+        for (ch = 0; ch < chs; ch++)
+        {
+            int v;
+            unsigned int a;
+            if (C->MeterSampleBytes == 2)
+            {
+                v = (short)(P[0] | (P[1] << 8));
+            }
+            else
+            {
+                v = (short)(P[2] | (P[3] << 8));          // top 16 bits of the 32-bit container
+            }
+            a = (unsigned int)(v < 0 ? -v : v);
+            if (a > C->Peak[ch]) C->Peak[ch] = a;
+            P += C->MeterSampleBytes;
+        }
+    }
+}
+
+// Copies the peaks to Out (CABLE_CORE_MAX_METER_CHANNELS entries) and resets them.
+// Returns the number of metered channels (0 = metering off).
+static __inline unsigned int CableCore_TakePeaks(CABLE_CORE* C, unsigned int* Out)
+{
+    unsigned int ch;
+    for (ch = 0; ch < CABLE_CORE_MAX_METER_CHANNELS; ch++)
+    {
+        Out[ch] = C->Peak[ch];
+        C->Peak[ch] = 0;
+    }
+    return C->MeterChannels;
 }
 
 static __inline void CableCore_Detach(CABLE_CORE* C)
@@ -235,6 +299,7 @@ static __inline void CableCore_PushRender(CABLE_CORE* C, long long TargetFrame)
         }
 
         CableRing_Write(&C->Ring, from, C->RenderDma + dmaOffset, (unsigned long long)n);
+        CableCore_Meter(C, C->RenderDma + dmaOffset, (unsigned long long)n);
         from += n;
     }
 

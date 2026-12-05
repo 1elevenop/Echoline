@@ -16,6 +16,10 @@ Abstract:
     ever grow while the cable device exists, so a tool reads them before and after
     a run and compares.
 
+    KSPROPERTY_VCABLE_LEVELS (GET) returns VCABLE_LEVELS: the peak |sample| per channel of the
+    audio played into the cable since the previous LEVELS read (any reader resets it), on a
+    16-bit scale. The manager polls it ~20 times a second for its level meters.
+
 --*/
 
 #ifndef _VCABLE_PROPS_H_
@@ -33,7 +37,8 @@ DEFINE_GUID(KSPROPSETID_VCable, STATIC_KSPROPSETID_VCable);
 
 typedef enum
 {
-    KSPROPERTY_VCABLE_COUNTERS = 1      // GET: VCABLE_COUNTERS
+    KSPROPERTY_VCABLE_COUNTERS = 1,     // GET: VCABLE_COUNTERS
+    KSPROPERTY_VCABLE_LEVELS   = 2      // GET: VCABLE_LEVELS
 } KSPROPERTY_VCABLE;
 
 #define VCABLE_COUNTERS_VERSION 1
@@ -48,5 +53,16 @@ typedef struct _VCABLE_COUNTERS
     ULONG       DetachedStreams;        // streams detached by a format mismatch (silence)
     ULONG       Reserved;
 } VCABLE_COUNTERS, *PVCABLE_COUNTERS;
+
+#define VCABLE_LEVELS_VERSION   1
+#define VCABLE_LEVELS_CHANNELS  8
+
+typedef struct _VCABLE_LEVELS
+{
+    ULONG       Size;                   // sizeof(VCABLE_LEVELS) filled by the driver
+    ULONG       Version;                // VCABLE_LEVELS_VERSION
+    ULONG       Channels;               // channels in use (the cable's format); 0 = no meter
+    ULONG       Peak[VCABLE_LEVELS_CHANNELS];   // 0 (silence) .. 32768 (full scale)
+} VCABLE_LEVELS, *PVCABLE_LEVELS;
 
 #endif // _VCABLE_PROPS_H_

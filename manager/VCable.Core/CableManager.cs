@@ -57,6 +57,7 @@ public static class CableManager
     /// </summary>
     public static (CableInfo Cable, bool NeedsReboot) Add(CableConfig config)
     {
+        LastWarning = null;
         CheckConfig(config);
         EnsureNameIsFree(config.Name, exceptInstanceId: null);
 
@@ -116,6 +117,7 @@ public static class CableManager
     /// <summary>Changes a cable's settings and restarts it. Returns true if a reboot is needed.</summary>
     public static bool Change(CableInfo cable, CableConfig newConfig)
     {
+        LastWarning = null;
         CheckConfig(newConfig);
         if (!newConfig.Name.Equals(cable.Config.Name, StringComparison.OrdinalIgnoreCase))
             EnsureNameIsFree(newConfig.Name, exceptInstanceId: cable.InstanceId);

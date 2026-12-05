@@ -626,6 +626,8 @@ Return Value:
         DPF(D_ERROR, ("CCable::Initialize failed, 0x%x", ntStatus)),
         Done);
 
+    m_pCable->SetMeter(m_Format.Channels, m_Format.ContainerBits / 8);
+
 Done:
 
     return ntStatus;

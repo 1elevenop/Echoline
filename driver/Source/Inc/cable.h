@@ -118,6 +118,12 @@ public:
     ULONGLONG GetBusyRejects() const         { return m_Core.BusyRejects; }       // 2nd stream refused
     LONG      GetDetachedStreams() const     { return m_DetachedStreams; }         // format mismatch
 
+    // Level meter (CableCore_SetMeter / _TakePeaks), under the lock.
+    _IRQL_requires_max_(DISPATCH_LEVEL)
+    VOID SetMeter(_In_ ULONG Channels, _In_ ULONG SampleBytes);
+    _IRQL_requires_max_(DISPATCH_LEVEL)
+    ULONG TakePeaks(_Out_writes_(CABLE_CORE_MAX_METER_CHANNELS) PULONG Peaks);
+
     // A stream whose format does not match the cable stays detached (records silence or
     // discards what it plays). Counted so it is never silent without a trace.
     VOID NoteDetachedStream()                { InterlockedIncrement(&m_DetachedStreams); }

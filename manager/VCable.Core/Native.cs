@@ -136,6 +136,36 @@ internal static class Native
     [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool DiInstallDriverW(IntPtr hwndParent, string infPath, int flags, out bool needReboot);
 
+    // ---------------------------------------------------------------- device interfaces + KS
+    public const int DIGCF_DEVICEINTERFACE = 0x10;
+    public const uint GENERIC_READ = 0x80000000, GENERIC_WRITE = 0x40000000;
+    public const uint FILE_SHARE_READ = 1, FILE_SHARE_WRITE = 2, OPEN_EXISTING = 3;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_DEVICE_INTERFACE_DATA
+    {
+        public int cbSize;
+        public Guid InterfaceClassGuid;
+        public int Flags;
+        public IntPtr Reserved;
+    }
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern bool SetupDiEnumDeviceInterfaces(DevInfoSet set, IntPtr devInfo, ref Guid interfaceClass, int index,
+        ref SP_DEVICE_INTERFACE_DATA data);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiGetDeviceInterfaceDetailW(DevInfoSet set, ref SP_DEVICE_INTERFACE_DATA data, IntPtr detail,
+        int detailSize, out int required, IntPtr devInfo);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint creation,
+        uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool DeviceIoControl(SafeFileHandle device, uint code, byte[] inBuf, int inSize, byte[] outBuf, int outSize,
+        out int returned, IntPtr overlapped);
+
     // ---------------------------------------------------------------- cfgmgr32
     [DllImport("cfgmgr32.dll")]
     public static extern int CM_Get_DevNode_Status(out int status, out int problem, int devInst, int flags);

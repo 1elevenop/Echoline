@@ -16,4 +16,6 @@ if (-not $NoTest) {
 $out = Join-Path $root 'out\tools'
 dotnet publish (Join-Path $root 'manager\vcable\vcable.csproj') -c Release -o $out --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { throw "publishing vcable.exe failed ($LASTEXITCODE)" }
-Write-Host "Built $out\vcable.exe"
+dotnet publish (Join-Path $root 'manager\VCable.Gui\VCable.Gui.csproj') -c Release -o $out --nologo -v quiet
+if ($LASTEXITCODE -ne 0) { throw "publishing VCableManager.exe failed ($LASTEXITCODE)" }
+Write-Host "Built $out\vcable.exe and $out\VCableManager.exe"

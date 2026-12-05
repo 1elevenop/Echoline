@@ -15,7 +15,7 @@ static int Run(string[] args)
         return 2;
     }
 
-    if (cmd.Verb is not (Verb.List or Verb.Help) && !IsAdmin())
+    if (cmd.Verb is not (Verb.List or Verb.Help or Verb.Status) && !IsAdmin())
     {
         Console.Error.WriteLine("vcable: this command changes devices; run it from an Administrator command prompt.");
         return 1;
@@ -67,6 +67,10 @@ static int Run(string[] args)
                 Console.WriteLine($"Restarted '{cmd.Target}'.");
                 break;
 
+            case Verb.Status:
+                if (!PrintStatus(CableManager.Find(cmd.Target!), cmd.Seconds ?? 3)) return 1;
+                break;
+
             case Verb.InstallDriver:
                 reboot = CableManager.InstallDriverPackage(cmd.Target!);
                 Console.WriteLine("Driver package installed.");
@@ -114,6 +118,29 @@ static void PrintList(IReadOnlyList<CableInfo> cables)
         string safety = $"{f.SafetyFrames} ({f.SafetyFrames * 1000.0 / f.SampleRate:0.0} ms)";
         Console.WriteLine($"{f.Name.PadRight(w)}  {state,-10} {f.FormatText,-21} {safety,-14} {c.InstanceId}");
     }
+}
+
+// Counters, then the peak level per channel every 250 ms for seconds.
+static bool PrintStatus(CableInfo cable, int seconds)
+{
+    using var mon = CableMonitor.Open(cable.InstanceId);
+    if (mon == null)
+    {
+        Console.Error.WriteLine($"vcable: cannot read '{cable.Config.Name}' (is it running? state: {cable.State}).");
+        return false;
+    }
+    var c = mon.ReadCounters()!;
+    Console.WriteLine($"{cable.Config.Name} ({cable.InstanceId}), {cable.Config.FormatText}, {cable.State}");
+    Console.WriteLine($"  underrun frames {c.UnderrunFrames}, render frames skipped {c.RenderSkippedFrames}, streams refused {c.BusyRejects}, streams detached {c.DetachedStreams}");
+    mon.ReadLevels();   // drop the peak that built up before now
+    for (int i = 0; i < Math.Max(1, seconds) * 4; i++)
+    {
+        Thread.Sleep(250);
+        var lv = mon.ReadLevels();
+        if (lv == null) { Console.WriteLine("  levels: not available"); break; }
+        Console.WriteLine("  peak dBFS: " + string.Join("  ", lv.Peaks.Select(p => p > 0 ? $"{CableLevels.ToDb(p),6:0.0}" : "  -inf")));
+    }
+    return true;
 }
 
 static bool IsAdmin()
