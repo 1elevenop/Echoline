@@ -121,6 +121,13 @@ Return Value:
         m_pDeviceFormat = NULL;
     }
 
+    if (m_pCableTables)
+    {
+        ExFreePoolWithTag( m_pCableTables, MINWAVERT_POOLTAG );
+        m_pCableTables = NULL;
+        m_DeviceFormatsAndModes = NULL;
+    }
+
     if (m_pMixFormat)
     {
         ExFreePoolWithTag( m_pMixFormat, MINWAVERT_POOLTAG );
@@ -211,77 +218,52 @@ Arguments:
 --*/
 {
     UNREFERENCED_PARAMETER(PinId);
-
-    ULONG                   requiredSize;
+    UNREFERENCED_PARAMETER(MyDataRange);
 
     PAGED_CODE();
 
-    if (!IsEqualGUIDAligned(ClientDataRange->Specifier, KSDATAFORMAT_SPECIFIER_WAVEFORMATEX))
+    //
+    // Virtual cable: every streaming pin supports exactly one format, this cable's
+    // (BuildCableFormatTables). Answer with it if the client's range allows it.
+    //
+    if (!IsEqualGUIDAligned(ClientDataRange->Specifier, KSDATAFORMAT_SPECIFIER_WAVEFORMATEX) ||
+        m_pCableTables == NULL)
     {
         return STATUS_NOT_IMPLEMENTED;
     }
 
-    //If called for the mic array pin, set ResultantFormat to be the endpoint's only supported format.
-    //Otherwise, allow the class handler to set ResultantFormat.  
-    if ((this->m_DeviceType) == eMicArrayDevice1)
+    const KSDATAFORMAT_WAVEFORMATEXTENSIBLE* ours = &m_pCableTables->DeviceFormat;
+    if (!IsEqualGUIDAligned(ClientDataRange->SubFormat, KSDATAFORMAT_SUBTYPE_WILDCARD) &&
+        !IsEqualGUIDAligned(ClientDataRange->SubFormat, ours->DataFormat.SubFormat))
     {
-        requiredSize = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE);
-
-        //
-        // Validate return buffer size, if the request is only for the
-        // size of the resultant structure, return it now before
-        // returning other types of errors.
-        //
-        if (!OutputBufferLength)
-        {
-            *ResultantFormatLength = requiredSize;
-            return STATUS_BUFFER_OVERFLOW;
-        }
-        else if (OutputBufferLength < requiredSize)
-        {
-            return STATUS_BUFFER_TOO_SMALL;
-        }
-
-        //Set ResultantFormat to be the only supported format for the MicArray endpoint. 
-        PKSDATAFORMAT_WAVEFORMATEXTENSIBLE resultantFormat;
-        resultantFormat = (PKSDATAFORMAT_WAVEFORMATEXTENSIBLE)ResultantFormat;
-        *resultantFormat = *MicArrayPinSupportedDeviceFormats;
-        *ResultantFormatLength = requiredSize;
-
-        return STATUS_SUCCESS;
+        return STATUS_NO_MATCH;
     }
-    else
+    if (ClientDataRange->FormatSize >= sizeof(KSDATARANGE_AUDIO))
     {
-        requiredSize = sizeof(KSDATAFORMAT_WAVEFORMATEX);
-
-        //
-        // Validate return buffer size, if the request is only for the
-        // size of the resultant structure, return it now before
-        // returning other types of errors.
-        //
-        if (!OutputBufferLength)
-        {
-            *ResultantFormatLength = requiredSize;
-            return STATUS_BUFFER_OVERFLOW;
-        }
-        else if (OutputBufferLength < requiredSize)
-        {
-            return STATUS_BUFFER_TOO_SMALL;
-        }
-
-        // Verify channel count is supported. This routine assumes a separate data
-        // range for each supported channel count.
-        if (((PKSDATARANGE_AUDIO)MyDataRange)->MaximumChannels != ((PKSDATARANGE_AUDIO)ClientDataRange)->MaximumChannels)
+        const KSDATARANGE_AUDIO* client = (const KSDATARANGE_AUDIO*)ClientDataRange;
+        if (client->MaximumChannels < ours->WaveFormatExt.Format.nChannels ||
+            client->MinimumBitsPerSample > ours->WaveFormatExt.Format.wBitsPerSample ||
+            client->MaximumBitsPerSample < ours->WaveFormatExt.Format.wBitsPerSample ||
+            client->MinimumSampleFrequency > ours->WaveFormatExt.Format.nSamplesPerSec ||
+            client->MaximumSampleFrequency < ours->WaveFormatExt.Format.nSamplesPerSec)
         {
             return STATUS_NO_MATCH;
         }
-
-        //
-        // Ok, let the class handler do the rest.
-        //
-        return STATUS_NOT_IMPLEMENTED;
     }
 
+    const ULONG requiredSize = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE);
+    if (!OutputBufferLength)
+    {
+        *ResultantFormatLength = requiredSize;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (OutputBufferLength < requiredSize || ResultantFormat == NULL)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+    *(PKSDATAFORMAT_WAVEFORMATEXTENSIBLE)ResultantFormat = *ours;
+    *ResultantFormatLength = requiredSize;
+    return STATUS_SUCCESS;
 } // DataRangeIntersection
 
 //=============================================================================
@@ -375,6 +357,7 @@ Return Value:
     m_ulMixDrmContentId                 = 0;
     m_pbMuted = NULL;
     m_plVolumeLevel = NULL;
+    m_pCableTables = NULL;
     RtlZeroMemory(&m_MixDrmRights, sizeof(m_MixDrmRights));
 
     //
@@ -404,16 +387,125 @@ Return Value:
         }
     }
     
-    // 
+    //
     // For KS event support.
     //
     if (!NT_SUCCESS(Port_->QueryInterface(IID_IPortEvents, (PVOID *)&m_pPortEvents)))
     {
         m_pPortEvents = NULL;
     }
-    
+
+    //
+    // This cable's format (M6): GetDescription and every format check use these tables.
+    //
+    ntStatus = BuildCableFormatTables();
+
     return ntStatus;
 } // Init
+
+//=============================================================================
+// Per-miniport copies of the static tables in the *wavtable.h files, with the streaming pin
+// narrowed to this cable's one format (CAdapterCommon::GetCableFormat). Both endpoints of a
+// cable build theirs from the same format, so they always match. The static tables stay as
+// the layout template (pin order, modes, attribute list) and are never written.
+//
+#pragma code_seg("PAGE")
+_Use_decl_annotations_
+NTSTATUS
+CMiniportWaveRT::BuildCableFormatTables()
+{
+    PAGED_CODE();
+
+    const VCABLE_FORMAT* f = (m_pAdapterCommon != NULL) ? m_pAdapterCommon->GetCableFormat() : NULL;
+    if (f == NULL || m_FilterDesc.Pins == NULL || m_DeviceFormatsAndModes == NULL ||
+        m_FilterDesc.PinCount > VCABLE_MAX_WAVE_PINS || m_DeviceFormatsAndModesCount > VCABLE_MAX_WAVE_PINS)
+    {
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+
+    CABLE_FORMAT_TABLES* t = (CABLE_FORMAT_TABLES*)ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(CABLE_FORMAT_TABLES), MINWAVERT_POOLTAG);
+    if (t == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    const GUID subFormat = f->IsFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
+
+    // The one device format.
+    KSDATAFORMAT_WAVEFORMATEXTENSIBLE* df = &t->DeviceFormat;
+    df->DataFormat.FormatSize   = sizeof(KSDATAFORMAT_WAVEFORMATEXTENSIBLE);
+    df->DataFormat.MajorFormat  = KSDATAFORMAT_TYPE_AUDIO;
+    df->DataFormat.SubFormat    = subFormat;
+    df->DataFormat.Specifier    = KSDATAFORMAT_SPECIFIER_WAVEFORMATEX;
+    df->WaveFormatExt.Format.wFormatTag      = WAVE_FORMAT_EXTENSIBLE;
+    df->WaveFormatExt.Format.nChannels       = (WORD)f->Channels;
+    df->WaveFormatExt.Format.nSamplesPerSec  = f->SampleRate;
+    df->WaveFormatExt.Format.nAvgBytesPerSec = f->AvgBytesPerSec;
+    df->WaveFormatExt.Format.nBlockAlign     = (WORD)f->BlockAlign;
+    df->WaveFormatExt.Format.wBitsPerSample  = (WORD)f->ContainerBits;
+    df->WaveFormatExt.Format.cbSize          = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    df->WaveFormatExt.Samples.wValidBitsPerSample = (WORD)f->ValidBits;
+    df->WaveFormatExt.dwChannelMask          = f->ChannelMask;
+    df->WaveFormatExt.SubFormat              = subFormat;
+
+    RtlCopyMemory(t->Pins, m_FilterDesc.Pins, m_FilterDesc.PinCount * sizeof(PCPIN_DESCRIPTOR));
+    RtlCopyMemory(t->FormatsAndModes, m_DeviceFormatsAndModes, m_DeviceFormatsAndModesCount * sizeof(PIN_DEVICE_FORMATS_AND_MODES));
+
+    BOOLEAN done = FALSE;
+    NTSTATUS ntStatus = STATUS_SUCCESS;
+    for (ULONG i = 0; i < m_DeviceFormatsAndModesCount && i < m_FilterDesc.PinCount && NT_SUCCESS(ntStatus); i++)
+    {
+        PIN_DEVICE_FORMATS_AND_MODES* fm = &t->FormatsAndModes[i];
+        if (fm->WaveFormatsCount == 0)
+        {
+            continue;               // bridge pin: no formats
+        }
+        PCPIN_DESCRIPTOR* pin = &t->Pins[i];
+        const ULONG nRanges = pin->KsPinDescriptor.DataRangesCount;
+        if (done || fm->ModeAndDefaultFormatCount > VCABLE_MAX_PIN_MODES || nRanges == 0 || nRanges > VCABLE_MAX_PIN_RANGES ||
+            pin->KsPinDescriptor.DataRanges[0]->FormatSize < sizeof(KSDATARANGE_AUDIO))
+        {
+            ntStatus = STATUS_INVALID_DEVICE_STATE;     // the tables have a layout this code does not expect
+            break;
+        }
+
+        fm->WaveFormats      = df;
+        fm->WaveFormatsCount = 1;
+        for (ULONG m = 0; m < fm->ModeAndDefaultFormatCount; m++)
+        {
+            t->Modes[m].Mode          = fm->ModeAndDefaultFormat[m].Mode;
+            t->Modes[m].DefaultFormat = &df->DataFormat;
+        }
+        fm->ModeAndDefaultFormat = t->Modes;
+
+        // Data range: the template's range (keeps its attribute flag), narrowed to min = max.
+        t->StreamRange = *(PKSDATARANGE_AUDIO)pin->KsPinDescriptor.DataRanges[0];
+        t->StreamRange.DataRange.SubFormat  = subFormat;
+        t->StreamRange.MaximumChannels      = f->Channels;
+        t->StreamRange.MinimumBitsPerSample = f->ContainerBits;
+        t->StreamRange.MaximumBitsPerSample = f->ContainerBits;
+        t->StreamRange.MinimumSampleFrequency = f->SampleRate;
+        t->StreamRange.MaximumSampleFrequency = f->SampleRate;
+        for (ULONG r = 0; r < nRanges; r++)
+        {
+            t->StreamRangePtrs[r] = pin->KsPinDescriptor.DataRanges[r];     // e.g. the attribute list
+        }
+        t->StreamRangePtrs[0] = PKSDATARANGE(&t->StreamRange);
+        pin->KsPinDescriptor.DataRanges = t->StreamRangePtrs;
+        done = TRUE;
+    }
+
+    if (!NT_SUCCESS(ntStatus) || !done)
+    {
+        ExFreePoolWithTag(t, MINWAVERT_POOLTAG);
+        return NT_SUCCESS(ntStatus) ? STATUS_INVALID_DEVICE_STATE : ntStatus;
+    }
+
+    m_FilterDesc.Pins       = t->Pins;
+    m_DeviceFormatsAndModes = t->FormatsAndModes;
+    m_pCableTables          = t;
+    return STATUS_SUCCESS;
+}
 
 //=============================================================================
 #pragma code_seg("PAGE")

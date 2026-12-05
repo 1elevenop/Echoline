@@ -21,6 +21,9 @@ public static class CableManager
 {
     public const string HardwareId = @"ROOT\VirtualAudioCable";
 
+    /// <summary>A non-fatal problem from the last Add or Change (e.g. Windows' format setting not updated).</summary>
+    public static string? LastWarning { get; internal set; }
+
     // Registry value names in "Device Parameters" (driver/Source/Inc/cable.h).
     private const string ValName = "CableName", ValRate = "SampleRate", ValBits = "BitsPerSample",
                          ValChannels = "Channels", ValSafety = "SafetyFrames";
@@ -81,6 +84,7 @@ public static class CableManager
                 throw Win32("DiInstallDevice", err);
             }
             string id = InstanceId(set, ref data);
+            EndpointFormat.Sync(config);   // best effort: Windows' cached device format = the cable's
             return (Read(set, ref data, id), reboot);
         }
         catch
@@ -121,6 +125,9 @@ public static class CableManager
             WriteConfig(set, ref data, newConfig);
             reboot = RestartDevice(set, ref data);
         });
+        // Windows keeps each endpoint's old device format after a format change, and shared-mode
+        // apps then cannot open the cable. Set it to the new format.
+        if (!reboot) EndpointFormat.Sync(newConfig);
         return reboot;
     }
 
@@ -147,7 +154,7 @@ public static class CableManager
     {
         string? err = CableConfig.ValidateName(c.Name)
                       ?? CableConfig.ValidateFormat(c.SampleRate, c.BitsPerSample, c.Channels)
-                      ?? CableConfig.ValidateSafetyFrames(c.SafetyFrames);
+                      ?? CableConfig.ValidateSafetyFrames(c.SafetyFrames, c.SampleRate);
         if (err != null) throw new CableException(err);
     }
 
@@ -217,12 +224,14 @@ public static class CableManager
             {
                 using var key = RegistryKey.FromHandle(h);
                 string name = key.GetValue(ValName) as string ?? "";
-                cfg = new CableConfig(
-                    CableConfig.ValidateName(name) == null ? name : CableConfig.DefaultName,
-                    key.GetValue(ValRate) as int? ?? CableConfig.DefaultSampleRate,
-                    key.GetValue(ValBits) as int? ?? CableConfig.DefaultBitsPerSample,
-                    key.GetValue(ValChannels) as int? ?? CableConfig.DefaultChannels,
-                    key.GetValue(ValSafety) as int? ?? CableConfig.MinSafetyFrames);
+                int rate = key.GetValue(ValRate) as int? ?? CableConfig.DefaultSampleRate;
+                int bits = key.GetValue(ValBits) as int? ?? CableConfig.DefaultBitsPerSample;
+                int ch = key.GetValue(ValChannels) as int? ?? CableConfig.DefaultChannels;
+                if (CableConfig.ValidateFormat(rate, bits, ch) != null)   // the driver then uses the default format
+                    (rate, bits, ch) = (CableConfig.DefaultSampleRate, CableConfig.DefaultBitsPerSample, CableConfig.DefaultChannels);
+                int min = CableConfig.MinSafetyFrames(rate), max = CableConfig.MaxSafetyFrames(rate);
+                int safety = Math.Clamp(key.GetValue(ValSafety) as int? ?? min, min, max);   // as the driver clamps it
+                cfg = new CableConfig(CableConfig.ValidateName(name) == null ? name : CableConfig.DefaultName, rate, bits, ch, safety);
             }
         }
         int cr = CM_Get_DevNode_Status(out int status, out int problem, data.DevInst, 0);

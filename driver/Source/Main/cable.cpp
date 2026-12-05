@@ -52,7 +52,8 @@ NTSTATUS CCable::Initialize
 (
     ULONG SampleRate,
     ULONG BlockAlign,
-    ULONG SafetyFrames
+    ULONG SafetyFrames,
+    ULONG ChunkCount
 )
 {
     if (m_RingMemory != NULL)
@@ -64,8 +65,8 @@ NTSTATUS CCable::Initialize
         return STATUS_INVALID_PARAMETER;
     }
 
-    const size_t tagBytes  = CableRing_TagBytes(VCABLE_CHUNK_COUNT);
-    const size_t dataBytes = CableRing_DataBytes(BlockAlign, VCABLE_CHUNK_FRAMES, VCABLE_CHUNK_COUNT);
+    const size_t tagBytes  = CableRing_TagBytes(ChunkCount);
+    const size_t dataBytes = CableRing_DataBytes(BlockAlign, VCABLE_CHUNK_FRAMES, ChunkCount);
 
     // Tags first (8-byte aligned), audio data after.
     PUCHAR mem = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, tagBytes + dataBytes, VCABLE_POOLTAG);
@@ -83,7 +84,7 @@ NTSTATUS CCable::Initialize
                                 mem + tagBytes,
                                 (unsigned long long*)mem,
                                 VCABLE_CHUNK_FRAMES,
-                                VCABLE_CHUNK_COUNT,
+                                ChunkCount,
                                 SampleRate,
                                 BlockAlign,
                                 SafetyFrames,
@@ -102,8 +103,8 @@ NTSTATUS CCable::Initialize
         ExFreePoolWithTag(mem, VCABLE_POOLTAG);
     }
     TraceEvents(result == CABLE_CORE_OK ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_ERROR, TRACE_CABLE,
-                "Cable ring init: %lu Hz, %lu B/frame, safety %lu frames -> %!STATUS!",
-                SampleRate, BlockAlign, SafetyFrames, CableCoreToNtStatus(result));
+                "Cable ring init: %lu Hz, %lu B/frame, safety %lu frames, %lu chunks -> %!STATUS!",
+                SampleRate, BlockAlign, SafetyFrames, ChunkCount, CableCoreToNtStatus(result));
     return CableCoreToNtStatus(result);
 }
 

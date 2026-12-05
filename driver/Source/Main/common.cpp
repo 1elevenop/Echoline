@@ -47,6 +47,7 @@ class CAdapterCommon :
         DWORD                   m_dwIdleRequests;
         CCable*                 m_pCable;               // Virtual cable (non-paged).
         WCHAR                   m_CableName[VCABLE_MAX_NAME_CHARS + 1];
+        VCABLE_FORMAT           m_Format;               // this cable's one format (both endpoints)
 
         NTSTATUS ReadCableConfig(_Out_ PULONG SafetyFrames);
 
@@ -231,6 +232,7 @@ class CAdapterCommon :
 
         STDMETHODIMP_(CCable*) GetCable() { return m_pCable; }
         STDMETHODIMP_(PCWSTR)  GetCableName() { return m_CableName; }
+        STDMETHODIMP_(const VCABLE_FORMAT*) GetCableFormat() { return &m_Format; }
 
         //=====================================================================
         // friends
@@ -561,6 +563,7 @@ Return Value:
     m_pHW                   = NULL;
     m_pPortClsEtwHelper     = NULL;
     RtlStringCchCopyW(m_CableName, ARRAYSIZE(m_CableName), VCABLE_DEFAULT_NAME);
+    (void)VCableFormat_Make(VCABLE_DEFAULT_RATE, VCABLE_DEFAULT_BITS, VCABLE_DEFAULT_CHANNELS, &m_Format);
 
     InitializeListHead(&m_SubdeviceCache);
 
@@ -613,10 +616,11 @@ Return Value:
     }
     IF_FAILED_JUMP(ntStatus, Done);
 
-    ULONG safetyFrames = VCABLE_DEFAULT_SAFETY_FRAMES;
+    ULONG safetyFrames = 0;
     (void)ReadCableConfig(&safetyFrames);    // a missing or bad value only means defaults
 
-    ntStatus = m_pCable->Initialize(VCABLE_SAMPLE_RATE, VCABLE_BLOCK_ALIGN, safetyFrames);
+    ntStatus = m_pCable->Initialize(m_Format.SampleRate, m_Format.BlockAlign, safetyFrames,
+                                    VCableFormat_ChunkCount(m_Format.SampleRate));
     IF_FAILED_ACTION_JUMP(
         ntStatus,
         DPF(D_ERROR, ("CCable::Initialize failed, 0x%x", ntStatus)),
@@ -650,7 +654,7 @@ static BOOLEAN QueryRegDword(_In_ HANDLE Key, _In_ PCWSTR Name, _Out_ PULONG Val
 
 //=============================================================================
 // Per-cable configuration from this devnode's "Device Parameters" key (see cable.h).
-// Fills m_CableName and *SafetyFrames; anything missing or invalid keeps its default.
+// Fills m_CableName, m_Format and *SafetyFrames; anything missing or invalid keeps its default.
 #pragma code_seg("PAGE")
 NTSTATUS
 CAdapterCommon::ReadCableConfig
@@ -659,7 +663,8 @@ CAdapterCommon::ReadCableConfig
 )
 {
     PAGED_CODE();
-    *SafetyFrames = VCABLE_DEFAULT_SAFETY_FRAMES;
+    (void)VCableFormat_Make(VCABLE_DEFAULT_RATE, VCABLE_DEFAULT_BITS, VCABLE_DEFAULT_CHANNELS, &m_Format);
+    *SafetyFrames = VCableFormat_MinSafetyFrames(m_Format.SampleRate);
 
     HANDLE key = NULL;
     NTSTATUS ntStatus = IoOpenDeviceRegistryKey(m_pPhysicalDeviceObject, PLUGPLAY_REGKEY_DEVICE, KEY_READ, &key);
@@ -697,23 +702,26 @@ CAdapterCommon::ReadCableConfig
         }
     }
 
-    // Format: only the v1 locked format exists until M6. Anything else is reported and ignored.
-    ULONG rate = 0, bits = 0, ch = 0;
-    BOOLEAN hasRate = QueryRegDword(key, L"SampleRate", &rate);
-    BOOLEAN hasBits = QueryRegDword(key, L"BitsPerSample", &bits);
-    BOOLEAN hasCh   = QueryRegDword(key, L"Channels", &ch);
-    if ((hasRate && rate != VCABLE_SAMPLE_RATE) || (hasBits && bits != VCABLE_BITS_PER_SAMPLE) || (hasCh && ch != VCABLE_CHANNELS))
+    // Format (CableFormat.h). Each value missing falls back to its default; an unsupported
+    // combination falls back to the default format as a whole.
+    ULONG rate = VCABLE_DEFAULT_RATE, bits = VCABLE_DEFAULT_BITS, ch = VCABLE_DEFAULT_CHANNELS, v = 0;
+    if (QueryRegDword(key, L"SampleRate", &v))    rate = v;
+    if (QueryRegDword(key, L"BitsPerSample", &v)) bits = v;
+    if (QueryRegDword(key, L"Channels", &v))      ch = v;
+    if (VCableFormat_Make(rate, bits, ch, &m_Format) != 0)
     {
         TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE,
-                    "Configured format %lu Hz %lu-bit %lu ch is not supported yet; using 48000 Hz 16-bit 2 ch",
+                    "Configured format %lu Hz %lu-bit %lu ch is not supported; using 48000 Hz 16-bit 2 ch",
                     rate, bits, ch);
     }
+    *SafetyFrames = VCableFormat_MinSafetyFrames(m_Format.SampleRate);
 
-    // SafetyFrames: never below 1 ms + 1 frame (see cable.h), never above 500 ms.
+    // SafetyFrames: never below 1 ms + 1 frame, never above 500 ms, at this cable's rate.
     ULONG safety = 0;
     if (QueryRegDword(key, L"SafetyFrames", &safety))
     {
-        ULONG clamped = max((ULONG)VCABLE_DEFAULT_SAFETY_FRAMES, min(safety, (ULONG)VCABLE_MAX_SAFETY_FRAMES));
+        ULONG clamped = max((ULONG)VCableFormat_MinSafetyFrames(m_Format.SampleRate),
+                            min(safety, (ULONG)VCableFormat_MaxSafetyFrames(m_Format.SampleRate)));
         if (clamped != safety)
         {
             TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE, "SafetyFrames %lu out of range; using %lu", safety, clamped);
@@ -730,7 +738,8 @@ CAdapterCommon::ReadCableConfig
                                           PLUGPLAY_PROPERTY_PERSISTENT, DEVPROP_TYPE_STRING,
                                           (ULONG)((wcslen(m_CableName) + 1) * sizeof(WCHAR)), m_CableName);
     TraceEvents(NT_SUCCESS(st) ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_WARNING, TRACE_CABLE,
-                "Cable '%ws': safety %lu frames, friendly name set %!STATUS!", m_CableName, *SafetyFrames, st);
+                "Cable '%ws': %lu Hz %lu-bit %lu ch, safety %lu frames, friendly name set %!STATUS!",
+                m_CableName, m_Format.SampleRate, m_Format.ConfigBits, m_Format.Channels, *SafetyFrames, st);
     return STATUS_SUCCESS;
 }
 

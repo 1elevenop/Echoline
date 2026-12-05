@@ -34,6 +34,7 @@
 #include <audiopolicy.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmsystem.h>
+#include <ksmedia.h>                    // KSDATAFORMAT_SUBTYPE_PCM / _IEEE_FLOAT
 #include <winioctl.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
@@ -51,9 +52,13 @@
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "setupapi.lib")
 #pragma comment(lib, "cfgmgr32.lib")
+#pragma comment(lib, "advapi32.lib")
 
-static const UINT32 RATE = 48000;
-static const UINT16 CH = 2;
+#include "../../driver/Source/Inc/CableFormat.h"   // VCABLE_FORMAT: the formats a cable can have
+// Format of the cable under test, read from its Device Parameters (ReadCableFormat).
+static VCABLE_FORMAT g_fmt;
+#define RATE (g_fmt.SampleRate)
+#define CH   ((UINT16)g_fmt.Channels)
 
 #define CHECK_HR(expr, what) do { HRESULT _hr = (expr); if (FAILED(_hr)) { \
     fwprintf(stderr, L"ERROR: %s failed (0x%08lX)\n", what, (unsigned long)_hr); return false; } } while (0)
@@ -77,14 +82,30 @@ static int16_t SafeSample(uint16_t v)
     if (s == 0) s = 1;               // never 0, so a real frame is never mistaken for silence
     return s;
 }
-// Frame n packed as (L & 0xFFFF) | (R << 16).
-static uint32_t SeqFrame(uint64_t n)
+// Sample k of frame n as a 16-bit value: random, about -12 dBFS, never 0.
+static int16_t Sample16(uint64_t n, unsigned k) { return SafeSample((uint16_t)SplitMix(n * 8 + k)); }
+
+// Frame n of the test signal in the cable's device format (16-bit PCM, 24-bit PCM in a 32-bit
+// container, or 32-bit float). Every sample is non-zero, so a real frame never looks like silence.
+static void DeviceFrame(uint64_t n, BYTE* dst)
 {
-    uint64_t h = SplitMix(n);
-    uint16_t l = (uint16_t)SafeSample((uint16_t)(h & 0xFFFF));
-    uint16_t r = (uint16_t)SafeSample((uint16_t)((h >> 16) & 0xFFFF));
-    return (uint32_t)l | ((uint32_t)r << 16);
+    for (unsigned k = 0; k < CH; k++)
+    {
+        int16_t s = Sample16(n, k);
+        if (g_fmt.IsFloat)                ((float*)dst)[k] = (float)s / 32768.0f;
+        else if (g_fmt.ContainerBits == 32) ((int32_t*)dst)[k] = (int32_t)((uint32_t)(uint16_t)s << 16 | (uint32_t)(SplitMix(n * 8 + k) >> 40 & 0xFF00));
+        else                              ((int16_t*)dst)[k] = s;
+    }
 }
+
+// 64-bit key of one frame's device-format bytes; 0 means an all-zero (silent) frame.
+static uint64_t FrameKey(const BYTE* p)
+{
+    uint64_t h = 1469598103934665603ULL; bool any = false;
+    for (unsigned i = 0; i < g_fmt.BlockAlign; i++) { h = (h ^ p[i]) * 1099511628211ULL; any |= p[i] != 0; }
+    return any ? (h | 1) : 0;
+}
+static uint64_t SeqKey(uint64_t n) { BYTE b[VCABLE_MAX_BLOCK_ALIGN]; DeviceFrame(n, b); return FrameKey(b); }
 
 // Captured float sample -> 16-bit value. Exact for values that started as k/32768.
 static int16_t FloatTo16(float x)
@@ -95,11 +116,6 @@ static int16_t FloatTo16(float x)
     if (v < -32768.0) v = -32768.0;
     return (int16_t)v;
 }
-static uint32_t PackFloats(float l, float r)
-{
-    return (uint32_t)(uint16_t)FloatTo16(l) | ((uint32_t)(uint16_t)FloatTo16(r) << 16);
-}
-
 // ---------------------------------------------------------------- devices
 struct Endpoint
 {
@@ -228,7 +244,7 @@ struct CableDelta
         wprintf(L"Driver: streams refused (busy): %llu%s\n", busy,
                 busy ? L"  FAIL - another stream already owned that side of the cable; this one got only silence" : L"");
         wprintf(L"Driver: streams detached      : %llu%s\n", detached,
-                detached ? L"  FAIL - a stream's format did not match the cable (48 kHz 16-bit stereo); it got only silence" : L"");
+                detached ? L"  FAIL - a stream's format did not match the cable's format; it got only silence" : L"");
         wprintf(L"Driver: capture underrun      : %llu frames (info)\n", underrun);
         wprintf(L"Driver: render frames skipped : %llu frames (info)\n", skipped);
     }
@@ -299,27 +315,33 @@ struct Stream
     IAudioCaptureClient* capture = nullptr;
     IAudioClock* clock = nullptr;
     UINT32 bufferFrames = 0;
-    bool pcm16 = false;              // exclusive mode: raw 16-bit frames, no engine in between
+    bool raw = false;                // exclusive mode: frames in the device format, no engine in between
     ~Stream() { SafeRelease(render); SafeRelease(capture); SafeRelease(clock); SafeRelease(client); }
 };
 
 // --exclusive: open both endpoints in WASAPI exclusive mode with the cable's own format
-// (48 kHz 16-bit stereo). The Windows mixer, its effects, limiter and float conversion are
+// (from its Device Parameters). The Windows mixer, its effects, limiter and float conversion are
 // all bypassed, so whatever differs between played and recorded frames is the driver's.
 static bool g_exclusive = false;
 // --device <instance id part>: test only the cable whose device instance ID contains this
 // (e.g. ROOT\MEDIA\0001), for machines with several cables.
 static std::wstring g_deviceMatch;
+static bool g_syncFormat = false;     // --sync-format (see SyncDeviceFormat)
 
 static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
 {
-    WAVEFORMATEX wf = {};
-    wf.wFormatTag = WAVE_FORMAT_PCM;
-    wf.nChannels = CH;
-    wf.nSamplesPerSec = RATE;
-    wf.wBitsPerSample = 16;
-    wf.nBlockAlign = CH * 2;
-    wf.nAvgBytesPerSec = RATE * wf.nBlockAlign;
+    WAVEFORMATEXTENSIBLE wfx = {};
+    wfx.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    wfx.Format.nChannels = CH;
+    wfx.Format.nSamplesPerSec = RATE;
+    wfx.Format.wBitsPerSample = (WORD)g_fmt.ContainerBits;
+    wfx.Format.nBlockAlign = (WORD)g_fmt.BlockAlign;
+    wfx.Format.nAvgBytesPerSec = g_fmt.AvgBytesPerSec;
+    wfx.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    wfx.Samples.wValidBitsPerSample = (WORD)g_fmt.ValidBits;
+    wfx.dwChannelMask = g_fmt.ChannelMask;
+    wfx.SubFormat = g_fmt.IsFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
+    WAVEFORMATEX& wf = wfx.Format;
     REFERENCE_TIME dur = isRender ? 1000000 : 2000000;
     HRESULT hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, 0, &wf, nullptr);
     if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED)
@@ -336,8 +358,8 @@ static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
                          L"\"Allow applications to take exclusive control\").\n");
     if (hr == AUDCLNT_E_DEVICE_IN_USE)
         fwprintf(stderr, L"ERROR: another program is using the device, so exclusive mode is not available.\n");
-    CHECK_HR(hr, L"IAudioClient::Initialize (exclusive, 48 kHz 16-bit stereo)");
-    s.pcm16 = true;
+    CHECK_HR(hr, L"IAudioClient::Initialize (exclusive, the cable's format)");
+    s.raw = true;
     return true;
 }
 
@@ -362,10 +384,16 @@ static bool OpenStream(IMMDevice* dev, bool isRender, Stream& s)
     bool isFloat = mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
                    (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
                     ((WAVEFORMATEXTENSIBLE*)mix)->SubFormat.Data1 == WAVE_FORMAT_IEEE_FLOAT);
+    if (g_fmt.ContainerBits != 16 || g_fmt.IsFloat)
+    {
+        fwprintf(stderr, L"ERROR: shared mode is only bit-exact for 16-bit cables; use --exclusive for %u-bit.\n", g_fmt.ConfigBits);
+        CoTaskMemFree(mix);
+        return false;
+    }
     if (!isFloat || mix->wBitsPerSample != 32 || mix->nSamplesPerSec != RATE || mix->nChannels != CH)
     {
-        fwprintf(stderr, L"ERROR: engine mix format is not 48000 Hz 32-bit float stereo (%lu Hz, %u-bit, %u ch)\n",
-                 mix->nSamplesPerSec, mix->wBitsPerSample, mix->nChannels);
+        fwprintf(stderr, L"ERROR: engine mix format is not %u Hz 32-bit float %u ch (%lu Hz, %u-bit, %u ch)\n",
+                 RATE, (unsigned)CH, mix->nSamplesPerSec, mix->wBitsPerSample, mix->nChannels);
         CoTaskMemFree(mix);
         return false;
     }
@@ -385,7 +413,8 @@ struct Packet { size_t firstIndex; UINT64 qpc100ns; };
 
 struct Capture
 {
-    std::vector<uint32_t> frames;
+    std::vector<uint64_t> frames;         // FrameKey of each captured frame
+    std::vector<BYTE> head;               // device-format bytes of the first frames, for Diagnose
     std::vector<Packet> packets;
     unsigned discontinuities = 0;
     unsigned packetsSeen = 0;
@@ -403,10 +432,16 @@ struct Capture
             packetsSeen++;
             packets.push_back({ frames.size(), qpc });
             const float* src = (const float*)data;
-            const uint32_t* raw = (const uint32_t*)data;
+            BYTE fb[VCABLE_MAX_BLOCK_ALIGN];
             for (UINT32 i = 0; i < n; i++)
-                frames.push_back((fl & AUDCLNT_BUFFERFLAGS_SILENT) ? 0u
-                                 : s.pcm16 ? raw[i] : PackFloats(src[2 * i], src[2 * i + 1]));
+            {
+                const BYTE* p = fb;
+                if (fl & AUDCLNT_BUFFERFLAGS_SILENT) memset(fb, 0, g_fmt.BlockAlign);
+                else if (s.raw) p = data + (size_t)i * g_fmt.BlockAlign;
+                else for (unsigned k = 0; k < CH; k++) ((int16_t*)fb)[k] = FloatTo16(src[(size_t)i * CH + k]);   // shared: 16-bit cables only
+                frames.push_back(FrameKey(p));
+                if (head.size() < (size_t)8 * RATE * g_fmt.BlockAlign) head.insert(head.end(), p, p + g_fmt.BlockAlign);
+            }
             CHECK_HR(s.capture->ReleaseBuffer(n), L"Capture ReleaseBuffer");
         }
     }
@@ -491,43 +526,51 @@ static unsigned ListActiveSessions(IMMDevice* dev, const wchar_t* side)
     return active;
 }
 
-// The recording is not a bit-exact copy. Say how it differs: first frames, and the best
-// normalized correlation of the left channel against the signal (same audio but altered
-// volume/format gives r close to 1; resampled or unrelated audio gives r near 0).
-static void Diagnose(const std::vector<uint32_t>& c, size_t i0)
+// Channel-0 sample of a device-format frame, on the 16-bit scale.
+static double Sample0(const BYTE* p)
 {
-    // Skip a low-level noise floor: start where real signal energy appears (|sample| > 256).
+    if (g_fmt.IsFloat) return *(const float*)p * 32768.0;
+    if (g_fmt.ContainerBits == 32) return (double)(*(const int32_t*)p) / 65536.0;
+    return *(const int16_t*)p;
+}
+
+// The recording is not a bit-exact copy. Say how it differs: first frames, and the best
+// normalized correlation of channel 0 against the signal (same audio but altered volume or
+// format gives r close to 1; resampled or unrelated audio gives r near 0).
+// head holds the first captured frames in the device format; i0 indexes into it.
+static void Diagnose(const std::vector<BYTE>& head, size_t i0)
+{
+    const size_t ba = g_fmt.BlockAlign, frames = head.size() / ba;
+    auto F = [&](size_t i) { return head.data() + i * ba; };
     size_t loud = i0;
-    while (loud < c.size() && abs((int16_t)(c[loud] & 0xFFFF)) <= 256 && abs((int16_t)(c[loud] >> 16)) <= 256) loud++;
-    if (loud < c.size() && loud > i0)
+    while (loud < frames && fabs(Sample0(F(loud))) <= 256) loud++;
+    wprintf(L"\nDiagnosis:\n");
+    if (loud < frames && loud > i0)
     {
-        unsigned maxNoise = 0;
-        for (size_t n = i0; n < loud; n++)
-        {
-            unsigned a = (unsigned)abs((int16_t)(c[n] & 0xFFFF)), b = (unsigned)abs((int16_t)(c[n] >> 16));
-            maxNoise = std::max(maxNoise, std::max(a, b));
-        }
-        wprintf(L"\nDiagnosis:\n  %zu low-level frames (max |sample| %u) before the signal: a noise floor is present.\n", loud - i0, maxNoise);
+        double maxNoise = 0;
+        for (size_t n = i0; n < loud; n++) maxNoise = std::max(maxNoise, fabs(Sample0(F(n))));
+        wprintf(L"  %zu low-level frames (max |sample| %.0f) before the signal: a noise floor is present.\n", loud - i0, maxNoise);
         i0 = loud;
     }
-    else wprintf(L"\nDiagnosis:\n");
-    wprintf(L"  first received frames (L,R)  vs  expected start of signal:\n");
-    for (int k = 0; k < 4 && i0 + k < c.size(); k++)
+    wprintf(L"  first received frames (channel 0)  vs  expected start of signal:\n");
+    BYTE e[VCABLE_MAX_BLOCK_ALIGN];
+    for (int k = 0; k < 4 && i0 + k < frames; k++)
     {
-        uint32_t got = c[i0 + k], exp = SeqFrame((uint64_t)k);
-        wprintf(L"    (%6d,%6d)   vs   (%6d,%6d)\n", (int16_t)(got & 0xFFFF), (int16_t)(got >> 16), (int16_t)(exp & 0xFFFF), (int16_t)(exp >> 16));
+        DeviceFrame((uint64_t)k, e);
+        wprintf(L"    %8.1f   vs   %8.1f\n", Sample0(F(i0 + k)), Sample0(e));
     }
-    const size_t M = 4800;
-    if (i0 + M >= c.size()) return;
+    const size_t M = std::min<size_t>(4800, RATE / 10);
+    if (i0 + M + 4800 >= frames) return;
     double bestR = 0, bestGain = 0; int bestK = -1;
+    std::vector<double> y(M + 4800);
+    for (size_t n = 0; n < y.size(); n++) { DeviceFrame(n, e); y[n] = Sample0(e); }
     for (int k = 0; k < 4800; k++)
     {
         double sxy = 0, sxx = 0, syy = 0;
         for (size_t n = 0; n < M; n++)
         {
-            double x = (int16_t)(c[i0 + n] & 0xFFFF);
-            double y = (int16_t)(SeqFrame((uint64_t)k + n) & 0xFFFF);
-            sxy += x * y; sxx += x * x; syy += y * y;
+            double x = Sample0(F(i0 + n)), yy = y[(size_t)k + n];
+            sxy += x * yy; sxx += x * x; syy += yy * yy;
         }
         double r = (sxx > 0 && syy > 0) ? sxy / sqrt(sxx * syy) : 0;
         if (fabs(r) > fabs(bestR)) { bestR = r; bestK = k; bestGain = sxy / syy; }
@@ -567,6 +610,37 @@ static std::wstring DeviceId(IMMDevice* d)
     return s;
 }
 
+// --sync-format: Windows caches each endpoint's device format (the format the audio engine
+// opens it with in shared mode) and keeps it when the cable's format changes. This sets both
+// endpoints of the cable to the cable's format, with a float mix format of the same rate and
+// channels, the way the Sound control panel's "Default Format" list does.
+static bool SyncDeviceFormat(IMMDevice* dev)
+{
+    WAVEFORMATEXTENSIBLE dev_ = {}, mix = {};
+    dev_.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    dev_.Format.nChannels = CH;
+    dev_.Format.nSamplesPerSec = RATE;
+    dev_.Format.wBitsPerSample = (WORD)g_fmt.ContainerBits;
+    dev_.Format.nBlockAlign = (WORD)g_fmt.BlockAlign;
+    dev_.Format.nAvgBytesPerSec = g_fmt.AvgBytesPerSec;
+    dev_.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    dev_.Samples.wValidBitsPerSample = (WORD)g_fmt.ValidBits;
+    dev_.dwChannelMask = g_fmt.ChannelMask;
+    dev_.SubFormat = g_fmt.IsFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
+    mix = dev_;
+    mix.Format.wBitsPerSample = 32;
+    mix.Format.nBlockAlign = (WORD)(CH * 4);
+    mix.Format.nAvgBytesPerSec = RATE * CH * 4;
+    mix.Samples.wValidBitsPerSample = 32;
+    mix.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+    IPolicyConfig* pc = nullptr;
+    CHECK_HR(CoCreateInstance(__uuidof(CPolicyConfigClient), nullptr, CLSCTX_ALL, __uuidof(IPolicyConfig), (void**)&pc), L"policy config");
+    HRESULT hr = pc->SetDeviceFormat(DeviceId(dev).c_str(), &dev_.Format, &mix.Format);
+    pc->Release();
+    CHECK_HR(hr, L"SetDeviceFormat");
+    return true;
+}
+
 static bool SetDefaultAll(IPolicyConfig* pc, const std::wstring& id)
 {
     for (ERole r : { eConsole, eMultimedia, eCommunications })
@@ -582,10 +656,18 @@ static bool PlayOnDefault(IMMDeviceEnumerator* en, DWORD ms, std::wstring& playe
     IMMDevice* d = nullptr;
     CHECK_HR(en->GetDefaultAudioEndpoint(eRender, eConsole, &d), L"GetDefaultAudioEndpoint");
     playedOn = DeviceName(d);
+    // Any device's own mix format (32-bit float), like a media player; not the cable checks in OpenStream.
     Stream s;
-    bool ok = OpenStream(d, true, s);
+    WAVEFORMATEX* mix = nullptr;
+    HRESULT hr = d->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&s.client);
     d->Release();
-    if (!ok) return false;
+    if (SUCCEEDED(hr)) hr = s.client->GetMixFormat(&mix);
+    if (SUCCEEDED(hr)) hr = s.client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 1000000, 0, mix, nullptr);
+    const UINT32 mixCh = mix ? mix->nChannels : 2, mixRate = mix ? mix->nSamplesPerSec : 48000;
+    if (mix) CoTaskMemFree(mix);
+    if (SUCCEEDED(hr)) hr = s.client->GetBufferSize(&s.bufferFrames);
+    if (SUCCEEDED(hr)) hr = s.client->GetService(__uuidof(IAudioRenderClient), (void**)&s.render);
+    CHECK_HR(hr, L"open the default playback device");
     uint64_t n = 0;
     auto Feed = [&]() -> bool {
         UINT32 pad = 0;
@@ -595,7 +677,8 @@ static bool PlayOnDefault(IMMDeviceEnumerator* en, DWORD ms, std::wstring& playe
         BYTE* buf = nullptr;
         CHECK_HR(s.render->GetBuffer(room, &buf), L"Render GetBuffer");
         float* f = (float*)buf;
-        for (UINT32 i = 0; i < room; i++, n++) f[2 * i] = f[2 * i + 1] = 0.25f * (float)sin(2 * 3.14159265 * 440.0 * (double)n / RATE);
+        for (UINT32 i = 0; i < room; i++, n++)
+            for (UINT32 k = 0; k < mixCh; k++) f[(size_t)i * mixCh + k] = 0.25f * (float)sin(2 * 3.14159265 * 440.0 * (double)n / mixRate);
         CHECK_HR(s.render->ReleaseBuffer(room, 0), L"Render ReleaseBuffer");
         return true;
     };
@@ -669,6 +752,21 @@ static int RunSwitchDefault(int cycles, const std::wstring& cableMatch)
     return rc;
 }
 
+// Reads the cable's format from its devnode's Device Parameters, with the driver's rules
+// (CableFormat.h): missing values take their defaults, an unsupported mix means the default.
+static void ReadCableFormat(const std::wstring& instanceId)
+{
+    DWORD rate = VCABLE_DEFAULT_RATE, bits = VCABLE_DEFAULT_BITS, ch = VCABLE_DEFAULT_CHANNELS;
+    std::wstring key = L"SYSTEM\\CurrentControlSet\\Enum\\" + instanceId + L"\\Device Parameters";
+    auto Get = [&](const wchar_t* name, DWORD& v) {
+        DWORD x = 0, size = sizeof(x);
+        if (RegGetValueW(HKEY_LOCAL_MACHINE, key.c_str(), name, RRF_RT_REG_DWORD, nullptr, &x, &size) == ERROR_SUCCESS) v = x;
+    };
+    if (!instanceId.empty()) { Get(L"SampleRate", rate); Get(L"BitsPerSample", bits); Get(L"Channels", ch); }
+    if (VCableFormat_Make(rate, bits, ch, &g_fmt) != 0)
+        wprintf(L"warning: the cable's configured format (%lu Hz %lu-bit %lu ch) is not supported; the driver uses 48000 Hz 16-bit 2 ch\n", rate, bits, ch);
+}
+
 // ---------------------------------------------------------------- main test
 static int Run(int seconds, const std::wstring& renderMatch, const std::wstring& captureMatch, bool listOnly)
 {
@@ -716,6 +814,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     }
     if (adapters[0].empty()) wprintf(L"warning: could not read the cable's device ID; assuming one cable.\n");
     const std::wstring adapterId = adapters[0];
+    ReadCableFormat(adapterId);
     VCABLE_COUNTERS cBefore = {};
     const bool haveCounters = ReadCableCounters(adapterId, cBefore);
     if (!haveCounters) wprintf(L"warning: cannot read the driver's cable counters (old driver?); refused/detached streams will not be detected.\n");
@@ -723,9 +822,17 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     rAll.clear(); cAll.clear();      // ownership moves to rEp / cEp (released at the end)
     wprintf(L"Cable device: %s\n", adapters[0].empty() ? L"?" : adapters[0].c_str());
     wprintf(L"Playback  (Input):  %s\nRecording (Output): %s\n", rEp.name.c_str(), cEp.name.c_str());
-    wprintf(L"Mode: %s\n", g_exclusive ? L"EXCLUSIVE (48 kHz 16-bit straight to the driver, Windows mixer bypassed)"
+    wprintf(L"Cable format: %u Hz, %u-bit%s, %u ch (from its Device Parameters)\n", g_fmt.SampleRate, g_fmt.ConfigBits,
+            g_fmt.IsFloat ? L" float" : (g_fmt.ConfigBits == 24 ? L" in 32" : L""), g_fmt.Channels);
+    wprintf(L"Mode: %s\n", g_exclusive ? L"EXCLUSIVE (the cable's format straight to the driver, Windows mixer bypassed)"
                                        : L"shared (through the Windows audio engine, like normal apps)");
-    wprintf(L"Formats (bit-exact needs 48000 Hz on both sides; 16-bit or float mix is fine):\n");
+    wprintf(L"Windows' view of the formats (the device format must equal the cable format):\n");
+    if (g_syncFormat)
+    {
+        bool ok = SyncDeviceFormat(rEp.dev) && SyncDeviceFormat(cEp.dev);
+        Sleep(1000);     // the endpoint property store updates asynchronously
+        wprintf(L"  Windows device format set to the cable format: %s\n", ok ? L"done" : L"FAILED");
+    }
     PrintDeviceFormats(rEp.dev, L"Playback");
     PrintDeviceFormats(cEp.dev, L"Recording");
     unsigned others = ListActiveSessions(rEp.dev, L"Playback side") + ListActiveSessions(cEp.dev, L"Recording side");
@@ -775,14 +882,13 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         UINT32 n = (UINT32)std::min<uint64_t>(room, feedTotal - written);
         BYTE* buf = nullptr;
         CHECK_HR(rs.render->GetBuffer(n, &buf), L"Render GetBuffer");
-        uint32_t* dst = (uint32_t*)buf;
-        float* fdst = (float*)dst;
+        const size_t outBytes = rs.raw ? g_fmt.BlockAlign : (size_t)CH * sizeof(float);
         for (UINT32 i = 0; i < n; i++)
         {
-            uint32_t fr = (written + i < total) ? SeqFrame(written + i) : 0u;
-            if (rs.pcm16) { dst[i] = fr; continue; }
-            fdst[2 * i]     = (float)(int16_t)(fr & 0xFFFF) / 32768.0f;
-            fdst[2 * i + 1] = (float)(int16_t)(fr >> 16) / 32768.0f;
+            BYTE* dst = buf + (size_t)i * outBytes;
+            if (written + i >= total) { memset(dst, 0, outBytes); continue; }
+            if (rs.raw) { DeviceFrame(written + i, dst); continue; }
+            for (unsigned k = 0; k < CH; k++) ((float*)dst)[k] = (float)Sample16(written + i, k) / 32768.0f;   // 16-bit cables only
         }
         CHECK_HR(rs.render->ReleaseBuffer(n, 0), L"Render ReleaseBuffer");
         written += n;
@@ -841,7 +947,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     }
 
     // ---------------------------------------------------------------- analysis
-    const std::vector<uint32_t>& c = cap.frames;
+    const std::vector<uint64_t>& c = cap.frames;
     size_t idleNonZero = 0;
     for (size_t i = 0; i < idleEnd && i < c.size(); i++) if (c[i]) idleNonZero++;
 
@@ -855,14 +961,16 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
                 cable.Fault() ? L" (the driver refused or detached a stream, see above)" : L"");
         return 1;
     }
-    // Precompute the whole signal once and index it (frame value -> first index), so the
-    // analysis is O(frames) even when the recording is badly damaged.
-    std::vector<uint32_t> seq((size_t)total);
-    for (uint64_t n = 0; n < total; n++) seq[(size_t)n] = SeqFrame(n);
-    std::unordered_map<uint32_t, uint64_t> head;
+    // Precompute the whole signal once and index it by a 4-frame window (a single small frame,
+    // e.g. 16-bit mono, is too short to be unique), so the analysis is O(frames) even when the
+    // recording is badly damaged.
+    std::vector<uint64_t> seq((size_t)total);
+    for (uint64_t n = 0; n < total; n++) seq[(size_t)n] = SeqKey(n);
+    auto S = [&](uint64_t n) -> uint64_t { return n < total ? seq[(size_t)n] : ~0ULL; };
+    auto Win = [](const std::vector<uint64_t>& v, size_t j) { return SplitMix(v[j] ^ SplitMix(v[j + 1] ^ SplitMix(v[j + 2] ^ SplitMix(v[j + 3])))); };
+    std::unordered_map<uint64_t, uint64_t> head;
     head.reserve((size_t)total);
-    for (uint64_t n = 0; n < total; n++) head.emplace(seq[(size_t)n], n);
-    auto S = [&](uint64_t n) -> uint32_t { return n < total ? seq[(size_t)n] : 0xFFFFFFFFu; };
+    for (uint64_t n = 0; n + 3 < total; n++) head.emplace(Win(seq, (size_t)n), n);
     // The first non-zero frame should be signal frame 0. Allow a few odd frames before it
     // (counted as corrupt) so one stray sample doesn't hide an otherwise perfect run.
     size_t junkBeforeSignal = 0;
@@ -872,7 +980,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     for (size_t j = i0; j + 3 < c.size() && j < i0 + RATE; j++)
     {
         if (c[j] == 0) continue;
-        auto it = head.find(c[j]);
+        auto it = head.find(Win(c, j));
         if (it == head.end()) continue;
         uint64_t k = it->second;
         if (c[j + 1] == S(k + 1) && c[j + 2] == S(k + 2) && c[j + 3] == S(k + 3))
@@ -880,7 +988,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     }
     if (!synced)
     {
-        Diagnose(c, i0);
+        Diagnose(cap.head, i0);
         if (idleNonZero) wprintf(L"  note: the cable was NOT silent before the test started, so other audio is being mixed in.\n");
         wprintf(L"\nRESULT: FAIL - recorded audio is not a bit-exact copy of the played signal.\n");
         return 1;
@@ -904,7 +1012,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         bool found = false;
         if (i + 4 <= c.size())
         {
-            auto it = head.find(c[i]);
+            auto it = head.find(Win(c, i));
             if (it != head.end())
             {
                 uint64_t j = it->second;
@@ -919,9 +1027,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         {
             if (shown < 5)
             {
-                uint32_t g = c[i], x = S(e);
-                wprintf(L"  mismatch at signal frame %llu: got (%d,%d) expected (%d,%d)\n", (unsigned long long)e,
-                        (int16_t)(g & 0xFFFF), (int16_t)(g >> 16), (int16_t)(x & 0xFFFF), (int16_t)(x >> 16));
+                wprintf(L"  mismatch at signal frame %llu (received frame %zu is not that frame)\n", (unsigned long long)e, i);
                 shown++;
             }
             corrupt++; i++; e++;
@@ -932,9 +1038,8 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     for (; i < c.size(); i++) if (c[i]) { if (!tailNonZero) tailFirst = i; tailNonZero++; }
     if (tailNonZero)
     {
-        auto it = head.find(c[tailFirst]);
-        wprintf(L"  first non-zero frame after the signal: %zu frames after its end, (%d,%d), %s\n",
-                tailFirst - tailStart, (int16_t)(c[tailFirst] & 0xFFFF), (int16_t)(c[tailFirst] >> 16),
+        auto it = tailFirst + 3 < c.size() ? head.find(Win(c, tailFirst)) : head.end();
+        wprintf(L"  first non-zero frame after the signal: %zu frames after its end, %s\n", tailFirst - tailStart,
                 it != head.end() ? L"a copy of an earlier signal frame (stale replay)" : L"not a signal frame");
         if (it != head.end()) wprintf(L"    = signal frame %llu\n", (unsigned long long)it->second);
     }
@@ -947,7 +1052,8 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     }
 
     wprintf(L"\n=========== Virtual Cable loopback test ===========\n");
-    wprintf(L"Signal played                 : %llu frames (%d s @ 48 kHz, 16-bit stereo)\n", (unsigned long long)total, seconds);
+    wprintf(L"Signal played                 : %llu frames (%d s @ %u Hz, %u-bit, %u ch)\n", (unsigned long long)total, seconds,
+            g_fmt.SampleRate, g_fmt.ConfigBits, g_fmt.Channels);
     wprintf(L"Frames received bit-exact     : %llu\n", (unsigned long long)matched);
     wprintf(L"Idle silence (before)         : %s (%zu non-zero frames)\n", idleNonZero ? L"FAIL" : L"OK", idleNonZero);
     wprintf(L"Start of signal lost          : %llu frames\n", (unsigned long long)k0);
@@ -985,7 +1091,8 @@ int wmain(int argc, wchar_t** argv)
         else if (s == L"--exclusive") g_exclusive = true;
         else if (s == L"--switch-default" && a + 1 < argc) switchCycles = _wtoi(argv[++a]);
         else if (s == L"--device" && a + 1 < argc) g_deviceMatch = argv[++a];
-        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--device <instance id part>] [--render <name part>] [--capture <name part>] [--list] [--switch-default N]\n"); return 2; }
+        else if (s == L"--sync-format") g_syncFormat = true;
+        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--device <instance id part>] [--render <name part>] [--capture <name part>] [--list] [--switch-default N] [--sync-format]\n"); return 2; }
     }
     if (seconds < 3) seconds = 3;
     if (seconds > 1200) seconds = 1200;

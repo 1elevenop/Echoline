@@ -17,6 +17,21 @@ Abstract:
 //=============================================================================
 // Referenced Forward
 //=============================================================================
+// This cable's format tables (minwavert.cpp, BuildCableFormatTables).
+#define VCABLE_MAX_WAVE_PINS    8
+#define VCABLE_MAX_PIN_MODES    4
+#define VCABLE_MAX_PIN_RANGES   4
+
+struct CABLE_FORMAT_TABLES
+{
+    KSDATAFORMAT_WAVEFORMATEXTENSIBLE   DeviceFormat;
+    KSDATARANGE_AUDIO                   StreamRange;
+    PKSDATARANGE                        StreamRangePtrs[VCABLE_MAX_PIN_RANGES];
+    MODE_AND_DEFAULT_FORMAT             Modes[VCABLE_MAX_PIN_MODES];
+    PCPIN_DESCRIPTOR                    Pins[VCABLE_MAX_WAVE_PINS];
+    PIN_DEVICE_FORMATS_AND_MODES        FormatsAndModes[VCABLE_MAX_WAVE_PINS];
+};
+
 class CMiniportWaveRTStream;
 typedef CMiniportWaveRTStream *PCMiniportWaveRTStream;
 
@@ -52,6 +67,7 @@ private:
     KIRQL                               m_DeviceFormatsAndModesIrql;
     ULONG                               m_DeviceFormatsAndModesCount; 
     USHORT                              m_DeviceMaxChannels;
+    struct CABLE_FORMAT_TABLES *        m_pCableTables;     // this cable's format tables (Init); owns the memory
     PDRMPORT                            m_pDrmPort;
     DRMRIGHTS                           m_MixDrmRights;
     ULONG                               m_ulMixDrmContentId;
@@ -110,6 +126,9 @@ protected:
     (
         void
     );
+
+    _IRQL_requires_(PASSIVE_LEVEL)
+    NTSTATUS BuildCableFormatTables();
 
 public:
     DECLARE_STD_UNKNOWN();

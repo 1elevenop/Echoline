@@ -24,15 +24,19 @@
 #include "CableCore.h"
 
 #define QPC_FREQ        10000000LL      /* 10 MHz, 1 tick = 100 ns */
-#define RATE            48000u
-#define FB              4u              /* 16-bit stereo */
-#define BYTES_PER_SEC   (RATE * FB)
+/* Format under test (command line: minutes rate frameBytes). frameBytes >= 4: each frame's first   */
+/* 4 bytes carry its index. The ring is scaled like the driver's (VCABLE_CHUNK_COUNT_FOR_RATE).     */
+static unsigned RATE = 48000u, FB = 4u;
+#define MAX_RATE        192000u
+#define MAX_FB          32u             /* 8 ch x 32-bit */
 #define PERIOD_MS       10u
-#define PACKET_FRAMES   (RATE * PERIOD_MS / 1000u)  /* 480 */
+#define PACKET_FRAMES   (RATE * PERIOD_MS / 1000u)  /* whole frames: 441 at 44.1 kHz */
 #define PACKETS         2u
 #define DMA_BYTES       (PACKET_FRAMES * PACKETS * FB)
+#define MAX_DMA_BYTES   (MAX_RATE * PERIOD_MS / 1000u * PACKETS * MAX_FB)
 #define CHUNK_FRAMES    64u
-#define CHUNK_COUNT     1024u
+#define CHUNK_COUNT     (1024u * ((RATE + 47999u) / 48000u > 2u ? 4u : (RATE + 47999u) / 48000u))
+#define MAX_CHUNK_COUNT 4096u
 #define MS              10000LL         /* QPC ticks per ms */
 #define SEC             QPC_FREQ
 
@@ -47,11 +51,11 @@ typedef struct
 {
     int                capture;
     int                running;
-    unsigned char      dma[DMA_BYTES];
+    unsigned char      dma[MAX_DMA_BYTES];
     unsigned long long linear;              /* m_ullLinearPosition (bytes) */
     long long          dmaTsHns;            /* m_ullDmaTimeStamp */
     long long          carryHns;            /* m_hnsElapsedTimeCarryForward */
-    unsigned long long byteCarry;           /* m_byteDisplacementCarryForward */
+    unsigned long long frameCarry;          /* m_frameDisplacementCarryForward */
     long long          lastDpcHns;          /* m_ullLastDPCTimeStamp */
     long long          dpcCarryHns;         /* m_hnsDPCTimeCarryForward */
     long long          nextDpc;             /* qpc of next timer DPC */
@@ -78,8 +82,8 @@ typedef struct
 } SCENARIO;
 
 static CABLE_CORE g_core;
-static unsigned char g_ringData[FB * CHUNK_FRAMES * CHUNK_COUNT];
-static unsigned long long g_ringTags[CHUNK_COUNT];
+static unsigned char g_ringData[MAX_FB * CHUNK_FRAMES * MAX_CHUNK_COUNT];
+static unsigned long long g_ringTags[MAX_CHUNK_COUNT];
 static STREAM g_render, g_capture;
 
 /* render engine bookkeeping */
@@ -150,8 +154,10 @@ static void update_position(STREAM* s, long long qpc)
     unsigned long long bytes;
 
     s->carryHns = (hnsNow - s->dmaTsHns + s->carryHns) % 10000;
-    bytes = (BYTES_PER_SEC * ms + s->byteCarry) / 1000;
-    s->byteCarry = (BYTES_PER_SEC * ms + s->byteCarry) % 1000;
+    /* M6: the driver advances in whole frames (rate * ms / 1000, remainder carried), so the */
+    /* position stays frame-aligned at rates like 44.1 kHz where 1 ms is not whole frames.   */
+    bytes = ((unsigned long long)RATE * ms + s->frameCarry) / 1000 * FB;
+    s->frameCarry = ((unsigned long long)RATE * ms + s->frameCarry) % 1000;
 
     if (s->capture)
         CableCore_OnCaptureAdvance(&g_core, s, qpc, s->dma, DMA_BYTES, s->linear, (unsigned)bytes);
@@ -336,13 +342,17 @@ int main(int argc, char** argv)
 {
     int fail = 0;
     long long minutes = (argc > 1) ? atoll(argv[1]) : 60;
+    if (argc > 2) RATE = (unsigned)atoi(argv[2]);
+    if (argc > 3) FB = (unsigned)atoi(argv[3]);
+    if (RATE < 8000 || RATE > MAX_RATE || FB < 4 || FB > MAX_FB) { printf("usage: cable_sim_test [minutes] [rate <= %u] [frameBytes 4..%u]\n", MAX_RATE, MAX_FB); return 2; }
+    printf("rate %u Hz, %u bytes/frame, ring %u chunks of %u frames\n", RATE, FB, CHUNK_COUNT, CHUNK_FRAMES);
 
-    /* Driver default safety margin: 1 ms + 1 frame (VCABLE_DEFAULT_SAFETY_FRAMES). */
-    const unsigned SAFE = RATE / 1000 + 1;
+    /* Driver default safety margin: 1 ms (rounded up) + 1 frame (VCABLE_MIN_SAFETY_FRAMES(rate)). */
+    const unsigned SAFE = (RATE + 999) / 1000 + 1;
     /* Strict scenarios keep (late DPC + engine delay) below one period: a healthy engine. */
     SCENARIO normal = { "normal jitter",  minutes * 60 * SEC,     5 * MS / 10, 200,  3 * MS, 50000,  2 * MS, SAFE, 1 };
     SCENARIO heavy  = { "heavy jitter",   minutes * 60 * SEC / 2, 2 * MS,      2000, 5 * MS, 200000, 3 * MS, SAFE, 1 };
-    SCENARIO bigsaf = { "safety 5 ms",    10 * 60 * SEC,          1 * MS,      500,  5 * MS, 100000, 3 * MS, 240,  1 };
+    SCENARIO bigsaf = { "safety 5 ms",    10 * 60 * SEC,          1 * MS,      500,  5 * MS, 100000, 3 * MS, RATE / 200, 1 };
     /* Informational: why the margin exists, and what an overloaded engine looks like. */
     SCENARIO zero   = { "safety 0 (unsafe)", 10 * 60 * SEC,       5 * MS / 10, 200,  3 * MS, 50000,  2 * MS, 0,    0 };
     SCENARIO starve = { "engine starved (DPC stalls 30 ms)", 10 * 60 * SEC, 1 * MS, 300, 30 * MS, 50000, 3 * MS, SAFE, 0 };

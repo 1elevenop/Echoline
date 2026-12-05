@@ -236,6 +236,7 @@ typedef struct _ENDPOINT_MINIPAIR
 //=============================================================================
 
 class CCable;   // cable.h
+#include "CableFormat.h"    // VCABLE_FORMAT (plain C, no dependencies)
 
 DEFINE_GUID(IID_IAdapterCommon,
 0x7eda2950, 0xbf9f, 0x11d0, 0x87, 0x1f, 0x0, 0xa0, 0xc9, 0x11, 0xb5, 0x44);
@@ -469,6 +470,13 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
     // This cable's name from its devnode's "Device Parameters\CableName" ("CABLE" if unset).
     // Endpoints are named "<name> Input" and "<name> Output".
     STDMETHOD_(PCWSTR, GetCableName)
+    (
+        THIS
+    ) PURE;
+
+    // This cable's one audio format (CableFormat.h), shared by both endpoints. Valid
+    // from Init on; the wave miniports build their format tables from it.
+    STDMETHOD_(const VCABLE_FORMAT*, GetCableFormat)
     (
         THIS
     ) PURE;

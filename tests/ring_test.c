@@ -3,10 +3,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "CableRingCore.h"
+#include "CableFormat.h"
 
-#define FB 4u
+/* Every frame size and ring size a cable can have (CableFormat.h) is tested. */
+static unsigned FB = 4u, CC = 1024u;
 #define CF 64u
-#define CC 1024u
+#define MAX_FB 32u
+#define MAX_CC 4096u
 #define RING_FRAMES ((long long)CF * CC)
 
 static int g_fail = 0;
@@ -29,11 +32,11 @@ static int matches(const unsigned char* p, long long frame, unsigned long long f
 
 static int is_zero(const unsigned char* p, size_t n) { size_t i; for (i = 0; i < n; i++) if (p[i]) return 0; return 1; }
 
-int main(void)
+static void ring_tests(void)
 {
-    static unsigned char data[FB * CF * CC];
-    static unsigned long long tags[CC];
-    static unsigned char buf[FB * 200000];
+    static unsigned char data[MAX_FB * CF * MAX_CC];
+    static unsigned long long tags[MAX_CC];
+    static unsigned char buf[MAX_FB * 200000];
     CABLE_RING r;
     long long f;
 
@@ -100,6 +103,37 @@ int main(void)
     CHECK(CableRing_Read(&r, 5000, buf, 600) >= 300);
     CHECK(matches(buf, 5000, 300));
     CHECK(is_zero(buf + FB * 300, FB * 300));
+}
+
+int main(void)
+{
+    static const unsigned frameSizes[] = { 2, 4, 8, 12, 16, 24, 32 };   /* 16-bit and 24-in-32, 1..8 ch */
+    static const unsigned chunkCounts[] = { 1024, 2048, 4096 };
+    unsigned a, b;
+    for (a = 0; a < sizeof(frameSizes) / sizeof(frameSizes[0]); a++)
+        for (b = 0; b < sizeof(chunkCounts) / sizeof(chunkCounts[0]); b++)
+        {
+            int before = g_fail;
+            FB = frameSizes[a]; CC = chunkCounts[b];
+            ring_tests();
+            if (g_fail != before) printf("  ^ with %u bytes/frame, %u chunks\n", FB, CC);
+        }
+
+    /* 8. formats (CableFormat.h) */
+    {
+        VCABLE_FORMAT fm;
+        CHECK(VCableFormat_Make(48000, 16, 2, &fm) == 0 && fm.BlockAlign == 4 && fm.ContainerBits == 16 && fm.ChannelMask == 3);
+        CHECK(VCableFormat_Make(192000, 24, 8, &fm) == 0 && fm.BlockAlign == 32 && fm.ValidBits == 24 && fm.ChannelMask == 0x63F);
+        CHECK(VCableFormat_Make(44100, 16, 1, &fm) == 0 && fm.BlockAlign == 2 && fm.AvgBytesPerSec == 88200);
+        CHECK(VCableFormat_Make(22050, 16, 2, &fm) != 0 && fm.SampleRate == 48000 && fm.BlockAlign == 4);  /* falls back as a whole */
+        CHECK(VCableFormat_Make(48000, 32, 2, &fm) != 0);   /* float: not yet */
+        CHECK(VCableFormat_Make(48000, 16, 3, &fm) != 0);
+        CHECK(VCableFormat_MinSafetyFrames(48000) == 49 && VCableFormat_MinSafetyFrames(44100) == 46);
+        CHECK(VCableFormat_MinSafetyFrames(192000) == 193 && VCableFormat_MaxSafetyFrames(48000) == 24000);
+        CHECK(VCableFormat_ChunkCount(44100) == 1024 && VCableFormat_ChunkCount(96000) == 2048 && VCableFormat_ChunkCount(192000) == 4096);
+        /* the ring holds at least 1.3 s, more than the 500 ms maximum margin, at every rate */
+        CHECK((long long)VCableFormat_ChunkCount(192000) * VCABLE_CHUNK_FRAMES >= 192000LL * 13 / 10);
+    }
 
     /* 7. clock: exact, monotonic, no overflow over 30 days at 10 MHz */
     {
@@ -114,6 +148,8 @@ int main(void)
             for (t = 0; t < freq; t += 977) { long long v = CableClock_FramesAt(epoch + t, epoch, freq, 48000); if (v < prev) mono = 0; prev = v; }
             CHECK(mono);
         }
+        CHECK(CableClock_FramesAt(epoch + freq, epoch, freq, 44100) == 44100);
+        CHECK(CableClock_FramesAt(epoch + freq * 86400LL * 30, epoch, freq, 192000) == 192000LL * 86400 * 30);
     }
 
     printf(g_fail ? "%d FAILED\n" : "all ring tests passed\n", g_fail);

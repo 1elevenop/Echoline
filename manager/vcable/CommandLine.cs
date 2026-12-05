@@ -12,16 +12,17 @@ public static class CommandLine
 @"vcable - manage Virtual Audio Cables
 
   vcable list
-  vcable add <name> [--safety <frames>] [--rate 48000 --bits 16 --ch 2]
+  vcable add <name> [--rate <Hz>] [--bits <16|24>] [--ch <n>] [--safety <frames>]
   vcable remove <name or device ID>
   vcable rename <name or device ID> <new name>
-  vcable set <name or device ID> [--safety <frames>] [--rate 48000 --bits 16 --ch 2]
+  vcable set <name or device ID> [--rate <Hz>] [--bits <16|24>] [--ch <n>] [--safety <frames>]
   vcable restart <name or device ID>
   vcable install-driver <path to SimpleAudioSample.inf>
 
 Each cable shows in Windows as ""Input (<name>)"" (play into it) and ""Output (<name>)"" (record from it).
---safety is the gap kept between Input and Output: 49 (about 1 ms, the default) to 24000 frames.
-Only 48000 Hz, 16-bit, 2 channels is supported for now.
+Formats (both endpoints of a cable always share one): --rate 44100, 48000 (default), 96000, 192000;
+--bits 16 (default) or 24 (24-bit in a 32-bit container); --ch 1, 2 (default), 4, 6 (5.1), 8 (7.1).
+--safety is the gap kept between Input and Output: 1 ms + 1 frame (the default, 49 at 48 kHz) to 500 ms.
 Everything except 'list' needs an Administrator command prompt.
 
 Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reboot.";

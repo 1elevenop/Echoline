@@ -56,22 +56,41 @@ public class CableConfigTests
         Assert.NotNull(CableConfig.ValidateName(new string('a', CableConfig.MaxNameLength + 1)));
     }
 
-    [Fact] public void OnlyTheV1FormatForNow()
-    {
-        Assert.Null(CableConfig.ValidateFormat(48000, 16, 2));
-        Assert.NotNull(CableConfig.ValidateFormat(44100, 16, 2));
-        Assert.NotNull(CableConfig.ValidateFormat(48000, 24, 2));
-        Assert.NotNull(CableConfig.ValidateFormat(48000, 16, 8));
-    }
+    [Theory]
+    [InlineData(48000, 16, 2)]
+    [InlineData(44100, 16, 1)]
+    [InlineData(96000, 24, 6)]
+    [InlineData(192000, 24, 8)]
+    [InlineData(48000, 16, 4)]
+    public void SupportedFormats(int rate, int bits, int ch) => Assert.Null(CableConfig.ValidateFormat(rate, bits, ch));
+
+    [Theory]
+    [InlineData(22050, 16, 2)]
+    [InlineData(88200, 16, 2)]
+    [InlineData(48000, 32, 2)]   // float: not yet
+    [InlineData(48000, 8, 2)]
+    [InlineData(48000, 16, 3)]
+    [InlineData(48000, 16, 0)]
+    [InlineData(48000, 16, 16)]
+    public void UnsupportedFormats(int rate, int bits, int ch) => Assert.NotNull(CableConfig.ValidateFormat(rate, bits, ch));
 
     [Fact] public void SafetyRangeMatchesTheDriver()
     {
-        // driver/Source/Inc/cable.h: VCABLE_DEFAULT_SAFETY_FRAMES = 48000/1000+1, VCABLE_MAX_SAFETY_FRAMES = 48000/2
-        Assert.Equal(49, CableConfig.MinSafetyFrames);
-        Assert.Equal(24000, CableConfig.MaxSafetyFrames);
-        Assert.NotNull(CableConfig.ValidateSafetyFrames(48));
-        Assert.Null(CableConfig.ValidateSafetyFrames(49));
-        Assert.Null(CableConfig.ValidateSafetyFrames(24000));
-        Assert.NotNull(CableConfig.ValidateSafetyFrames(24001));
+        // driver/Source/Inc/CableFormat.h: VCableFormat_MinSafetyFrames = ceil(rate/1000)+1, Max = rate/2
+        Assert.Equal(49, CableConfig.MinSafetyFrames(48000));
+        Assert.Equal(46, CableConfig.MinSafetyFrames(44100));
+        Assert.Equal(193, CableConfig.MinSafetyFrames(192000));
+        Assert.Equal(24000, CableConfig.MaxSafetyFrames(48000));
+        Assert.NotNull(CableConfig.ValidateSafetyFrames(48, 48000));
+        Assert.Null(CableConfig.ValidateSafetyFrames(49, 48000));
+        Assert.Null(CableConfig.ValidateSafetyFrames(24000, 48000));
+        Assert.NotNull(CableConfig.ValidateSafetyFrames(24001, 48000));
+        Assert.NotNull(CableConfig.ValidateSafetyFrames(100, 192000));
+    }
+
+    [Fact] public void BlockAlignUsesA32BitContainerFor24Bit()
+    {
+        Assert.Equal(4, CableConfig.Default("x").BlockAlign);
+        Assert.Equal(32, (CableConfig.Default("x") with { BitsPerSample = 24, Channels = 8 }).BlockAlign);
     }
 }

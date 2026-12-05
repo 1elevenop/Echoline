@@ -11,6 +11,7 @@ internal static class Native
     public const int DIGCF_ALLCLASSES = 0x04;
     public const int DICD_GENERATE_ID = 0x01;
     public const int SPDRP_HARDWAREID = 0x01;
+    public const int SPDRP_FRIENDLYNAME = 0x0C;
     public const int DIF_REGISTERDEVICE = 0x19;
     public const int DIF_PROPERTYCHANGE = 0x12;
     public const int DICS_PROPCHANGE = 0x03;

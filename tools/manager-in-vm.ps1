@@ -55,7 +55,7 @@ try {
     $r = V 'add', 'game'
     Check 'add duplicate name is refused' ($r.Rc -eq 1 -and $r.Text -match 'already exists') $r.Text.Trim()
 
-    $r = V 'add', 'Bad', '--rate', '44100'
+    $r = V 'add', 'Bad', '--rate', '22050'
     Check 'add unsupported format is refused' ($r.Rc -eq 1) $r.Text.Trim()
 
     $r = V 'rename', 'Game', 'Music'
@@ -65,6 +65,20 @@ try {
 
     $r = V 'set', 'Music', '--safety', '200'
     Check 'set --safety 200' ($r.Rc -in 0, 3 -and (V 'list').Text -match '(?m)^Music\s+\S+\s.* 200 ') $r.Text.Trim()
+
+    # M6: a format change restarts the cable and updates Windows' cached device format.
+    $r = V 'set', 'Music', '--rate', '96000', '--bits', '24', '--ch', '6'
+    WaitEndpoint 'Input (Music)'
+    $t = Invoke-Command -Session $session -ArgumentList $id { param($d) & C:\vcable\vcable_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String }
+    $devFmts = @($t -split "`n" | Where-Object { $_ -match '(Playback|Recording) device format' } | ForEach-Object { ($_ -replace '^.*:\s*', '').Trim() })
+    $ok = $r.Rc -in 0, 3 -and $r.Text -notmatch 'warning' -and $devFmts.Count -eq 2 -and @($devFmts | Where-Object { $_ -ne '96000 Hz, 32-bit PCM, 6 ch' }).Count -eq 0 -and $t -match 'RESULT: PASS'
+    Check 'set --rate 96000 --bits 24 --ch 6 (Windows format + loopback)' $ok "$($devFmts -join ' / '); $(($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '')"
+
+    $r = V 'set', 'Music', '--bits', '32'
+    Check 'set --bits 32 (float) is refused for now' ($r.Rc -eq 1 -and $r.Text -match 'float') $r.Text.Trim()
+
+    $r = V 'set', 'Music', '--rate', '48000', '--bits', '16', '--ch', '2'
+    WaitEndpoint 'Input (Music)'
 
     $r = V 'restart', 'Music'
     WaitEndpoint 'Input (Music)'

@@ -1322,8 +1322,15 @@ VOID CMiniportWaveRTStream::UpdatePosition
     //
     // need to divide by 1000 because m_ulDmaMovementRate is average bytes per sec.
 
-    ULONG ByteDisplacement = ((m_ulDmaMovementRate * TimeElapsedInMS) + m_byteDisplacementCarryForward) / 1000 ;
-    m_byteDisplacementCarryForward = ((m_ulDmaMovementRate * TimeElapsedInMS) + m_byteDisplacementCarryForward) % 1000;
+    //
+    // Virtual cable (M6): advance in WHOLE FRAMES. The sample advanced in bytes, which at rates
+    // where 1 ms is not a whole number of frames (44.1 kHz) leaves the position mid-frame. So
+    // m_byteDisplacementCarryForward now carries the frame remainder (rate * ms % 1000), and the
+    // 64-bit math cannot overflow at 192 kHz, 8 channels (tests/cable_sim_test.c models this).
+    //
+    const ULONGLONG frameUnits = (ULONGLONG)m_pWfExt->Format.nSamplesPerSec * TimeElapsedInMS + m_byteDisplacementCarryForward;
+    m_byteDisplacementCarryForward = (ULONG)(frameUnits % 1000);
+    ULONG ByteDisplacement = (ULONG)((frameUnits / 1000) * m_pWfExt->Format.nBlockAlign);
 
     // Increment presentation position even after last buffer is rendered.
     m_ullPresentationPosition += ByteDisplacement;

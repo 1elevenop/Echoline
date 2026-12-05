@@ -17,14 +17,14 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The original blu
 - `tests/`: user-mode unit tests for the ring logic. Starts at M2.
 - `docs/`: roadmap and blueprint.
 
-## Audio format contract (v1, locked)
-48,000 Hz, 16-bit PCM, 2 channels (`KSAUDIO_SPEAKER_STEREO`). That is 4 bytes per frame, 192,000 B/s, and 1,920 B per 10 ms. Both endpoints of a cable must expose exactly the same format, with min = max in the data ranges. More formats come in M6, but the two sides of a cable always share one format and the driver never converts.
+## Audio format contract (M6)
+Each cable has exactly **one** format, configured in its Device Parameters and used by both endpoints; the driver never converts. Default 48,000 Hz, 16-bit PCM, 2 channels (4 bytes per frame). Allowed ([CableFormat.h](driver/Source/Inc/CableFormat.h)): rates 44100, 48000, 96000, 192000; `BitsPerSample` 16 (PCM) or 24 (**24-bit PCM in a 32-bit container**, `wValidBitsPerSample` 24, the WASAPI exclusive layout); channels 1, 2, 4, 6 (5.1), 8 (7.1) with the standard masks. An unsupported combination falls back to the default as a whole. 32-bit float is **not** supported yet: with a float-only pin the Windows audio endpoint builder leaves both endpoints not present (open item). Each wave miniport builds per-cable copies of its pin/data-range/device-format tables (`CMiniportWaveRT::BuildCableFormatTables`) with min = max.
 
 ## Core design (do not regress)
 1. **One clock per cable.** `cableFrame = (QPC_now - epoch) * rate / QPC_freq`. Render and capture positions both come from it, so they never drift. Never give streams their own clocks, and never use free-running FIFOs between them.
-2. **Lock-step advance (`CableCore_OnCaptureAdvance` / `_OnRenderAdvance`).** Under the cable spinlock, any position update (timer DPC or `GetPosition`) first copies render DMA → ring up to `now`, then ring → capture DMA, delayed by `L` = safety margin. **`L` defaults to 1 ms + 1 frame (49 frames at 48 kHz) and must not go lower.** The sample's position math can report up to that much ahead of the cable clock, and `L = 0` underruns, as `tests/cable_sim_test.c` proves.
+2. **Lock-step advance (`CableCore_OnCaptureAdvance` / `_OnRenderAdvance`).** Under the cable spinlock, any position update (timer DPC or `GetPosition`) first copies render DMA → ring up to `now`, then ring → capture DMA, delayed by `L` = safety margin. **`L` defaults to 1 ms (rounded up) + 1 frame (49 frames at 48 kHz, 46 at 44.1 kHz, 193 at 192 kHz) and must not go lower.** The sample's position math can report up to that much ahead of the cable clock, and `L = 0` underruns, as `tests/cable_sim_test.c` proves.
 3. **Time-indexed ring with chunk tags.** The ring is indexed by absolute frame `mod N` (N = 1 s). It is split into 1 ms chunks, each tagged with the absolute chunk number that last wrote it. A chunk whose tag doesn't match reads as **zeros**. That means silence when idle, no stale replay, and no Reset race.
-4. Copies always handle **DMA buffer wrap** (two-piece copy) and use **whole frames only**.
+4. Copies always handle **DMA buffer wrap** (two-piece copy) and use **whole frames only**. The stream position also advances in whole frames (`UpdatePosition`: `rate * ms / 1000` with the remainder carried); the sample's byte-based math left 44.1 kHz positions mid-frame.
 5. **Multi-cable means one root devnode per cable** (hardware ID `ROOT\VirtualAudioCable`). Per-cable config lives in the devnode's `Device Parameters` key: `CableName`, `SampleRate`, `BitsPerSample`, `Channels`, `SafetyFrames`. Endpoint names are "<CableName> Input" and "<CableName> Output". The defaults are "CABLE Input" and "CABLE Output".
 6. Glitch counters and peak levels are exposed through a custom KS property set for the manager.
 
@@ -86,8 +86,8 @@ Blueprint names differ from the real tree. Use these:
 | Stream → adapter | `m_pMiniport->GetAdapterCommObj()` ([minwavert.h](driver/Source/Main/minwavert.h) ~L203, weak ref `m_pAdapterCommon`) |
 | Stream transfer path | [driver/Source/Main/minwavertstream.cpp](driver/Source/Main/minwavertstream.cpp): `UpdatePosition` (~L1302) calls `WriteBytes` (capture, tone ~L1392) / `ReadBytes` (render, SaveData ~L1425); `TimerNotifyRT` (~L1547, `ExAllocateTimer` ~L243); `SetState` (~L1126+) |
 | Tone / file-save (to remove from the path) | `Source/Utilities/ToneGenerator.*`, `Source/Utilities/savedata.*` (`m_ToneGenerator`, `m_SaveData` in the stream) |
-| Render formats (CABLE Input) | [driver/Source/Filters/speakerwavtable.h](driver/Source/Filters/speakerwavtable.h): already 48k/16-bit/2ch |
-| Capture formats (CABLE Output) | [driver/Source/Filters/micarraywavtable.h](driver/Source/Filters/micarraywavtable.h): 48k / 16-bit / 2ch (changed from 32-bit in M1) |
+| Render formats (Input) | [driver/Source/Filters/speakerwavtable.h](driver/Source/Filters/speakerwavtable.h): the layout template; the real per-cable tables are built at runtime (`BuildCableFormatTables`) |
+| Capture formats (Output) | [driver/Source/Filters/micarraywavtable.h](driver/Source/Filters/micarraywavtable.h): same, template only |
 | Cable ring (pure C, unit-tested) | [driver/Source/Inc/CableRingCore.h](driver/Source/Inc/CableRingCore.h). Tests are in [tests/ring_test.c](tests/ring_test.c) |
 | Cable sync logic (pure C, simulated) | [driver/Source/Inc/CableCore.h](driver/Source/Inc/CableCore.h). Simulation in [tests/cable_sim_test.c](tests/cable_sim_test.c) |
 | Kernel wrapper (spinlock, memory, QPC) | [driver/Source/Inc/cable.h](driver/Source/Inc/cable.h), [driver/Source/Main/cable.cpp](driver/Source/Main/cable.cpp) (`CCable`, owned by `CAdapterCommon::m_pCable`) |
@@ -123,6 +123,9 @@ Blueprint names differ from the real tree. Use these:
   - `add` creates the devnode, writes Device Parameters, then `DiInstallDevice` (driver from the driver store), so the driver starts with the right name. Changes restart the device with `DIF_PROPERTYCHANGE`.
   - Build: `.\tools\build-manager.ps1` (tests, then a self-contained `out\tools\vcable.exe`). VM check: `.\tools\manager-in-vm.ps1` (every command, endpoint names, loopback after add/restart): passes.
   - `manager\nuget.config` adds nuget.org, which this host's global NuGet.Config lacks.
+- **M6 code done (2026-12-05):** per-cable formats (see the format contract). `CableFormat.h` holds the rules (shared by driver, `ring_test.c`, the tester and, mirrored, `VCable.Core.CableConfig`). The ring's chunk count grows with the rate (1024/2048/4096 chunks of 64 frames, ~1.37 s; up to 8 MB per cable at 192 kHz 7.1).
+  - **Windows caches each endpoint's device format** and keeps it when the cable's format changes, so shared-mode apps fail until it is updated. `vcable add`/`set` set it through `IPolicyConfig::SetDeviceFormat` (`VCable.Core\EndpointFormat.cs`); the tester has `--sync-format`.
+  - Tests: `cable_sim_test.exe [minutes] [rate] [frameBytes]` passes at 44.1/48/96/192 kHz; `ring_test` covers every frame size and ring size; `tools\formats-in-vm.ps1` (13 formats bit-exact in exclusive mode, Windows device format checked) and `multicable-in-vm.ps1 -Formats ...` (mixed formats at once) pass.
 - **Known leftovers:** the sys/INF file names are still `simpleaudiosample.*`; `g_DoNotCreateDataFiles`/`g_DisableToneGenerator` in `adapter.cpp` are now unused.
 
 Endpoint naming (checked in the VM, 2026-12-05): the INF `szPname` strings are not what `mmsys.cpl` shows. The part in parentheses is the devnode FriendlyName (now set per cable by the driver); the part before it comes from the topology bridge pin: its Name GUID with a `MediaCategories` entry, except that category `KSNODETYPE_SPEAKER` always shows "Speakers".

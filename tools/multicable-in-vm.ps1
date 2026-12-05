@@ -16,6 +16,8 @@ param(
     [string]$VMName = 'VCable-Test',
     [ValidateRange(2, 16)][int]$Count = 3,
     [int]$Seconds = 20,
+    # Optional per-cable formats 'rate/bits/channels' (cable 1 first); others keep 48000/16/2.
+    [string[]]$Formats = @(),
     [switch]$KeepCables
 )
 $ErrorActionPreference = 'Stop'
@@ -32,7 +34,7 @@ $session = New-PSSession -VMName $VMName -Credential $cred
 
 # Brings the VM to exactly $n cables named VC1..VCn (or leaves names alone with -NoNames).
 $setCables = {
-    param($n, $names)
+    param($n, $names, $formats)
     Set-Location C:\vcable
     $hwid = 'ROOT\VirtualAudioCable'
     $list = { @(Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains $hwid } | Sort-Object InstanceId) }
@@ -42,9 +44,16 @@ $setCables = {
     foreach ($d in & $list) {
         $i++
         $k = "HKLM:\SYSTEM\CurrentControlSet\Enum\$($d.InstanceId)\Device Parameters"
+        $fmt = if ($formats -and $i -le $formats.Count) { $formats[$i - 1] } else { '48000/16/2' }
+        $rate, $bits, $ch = $fmt -split '/' | ForEach-Object { [int]$_ }
+        $p = Get-ItemProperty $k -ErrorAction SilentlyContinue
+        $fmtChanged = $p.SampleRate -ne $rate -or $p.BitsPerSample -ne $bits -or $p.Channels -ne $ch
+        New-ItemProperty $k -Name SampleRate -Value $rate -PropertyType DWord -Force | Out-Null
+        New-ItemProperty $k -Name BitsPerSample -Value $bits -PropertyType DWord -Force | Out-Null
+        New-ItemProperty $k -Name Channels -Value $ch -PropertyType DWord -Force | Out-Null
         $want = if ($names) { "VC$i" } else { $null }
         $have = (Get-ItemProperty $k -ErrorAction SilentlyContinue).CableName
-        if ($want -ne $have) {
+        if ($want -ne $have -or $fmtChanged) {
             if ($want) { New-ItemProperty $k -Name CableName -Value $want -PropertyType String -Force | Out-Null }
             else { Remove-ItemProperty $k -Name CableName -ErrorAction SilentlyContinue }
             Disable-PnpDevice -InstanceId $d.InstanceId -Confirm:$false; Start-Sleep 1
@@ -60,7 +69,7 @@ $ok = $true
 try {
     Copy-Item -ToSession $session -Path $exe -Destination 'C:\vcable\vcable_test.exe' -Force
     Write-Host "Setting up $Count cables..." -ForegroundColor Cyan
-    $devs = Invoke-Command -Session $session -ScriptBlock $setCables -ArgumentList $Count, $true
+    $devs = Invoke-Command -Session $session -ScriptBlock $setCables -ArgumentList $Count, $true, $Formats
     $devs | ForEach-Object { Write-Host "  $($_.Id)  $($_.Status)" }
     if (@($devs | Where-Object Status -ne 'OK').Count) { throw "Not every cable started (see above)" }
     $report += Invoke-Command -Session $session { C:\vcable\vcable_test.exe --list 2>&1 | Out-String }
@@ -75,7 +84,7 @@ try {
             $i++
             $out = "C:\vcable\multi$i.txt"
             $procs += [pscustomobject]@{ Id = $id; Out = $out
-                P = Start-Process C:\vcable\vcable_test.exe -ArgumentList '--seconds', "$sec", '--exclusive', '--device', $id -PassThru -RedirectStandardOutput $out -WindowStyle Hidden }
+                P = Start-Process C:\vcable\vcable_test.exe -ArgumentList '--seconds', "$sec", '--exclusive', '--sync-format', '--device', $id -PassThru -RedirectStandardOutput $out -WindowStyle Hidden }
             Start-Sleep 3
         }
         foreach ($p in $procs) { $p.P.WaitForExit() }
@@ -92,7 +101,7 @@ try {
 finally {
     if (-not $KeepCables) {
         Write-Host "Back to one cable..." -ForegroundColor Cyan
-        try { Invoke-Command -Session $session -ScriptBlock $setCables -ArgumentList 1, $false | Out-Null } catch { Write-Host "  cleanup failed: $($_.Exception.Message)" -ForegroundColor Red }
+        try { Invoke-Command -Session $session -ScriptBlock $setCables -ArgumentList 1, $false, @() | Out-Null } catch { Write-Host "  cleanup failed: $($_.Exception.Message)" -ForegroundColor Red }
     }
     Remove-PSSession $session -ErrorAction SilentlyContinue
 }
