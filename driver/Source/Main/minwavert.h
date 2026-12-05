@@ -26,6 +26,7 @@ struct CABLE_FORMAT_TABLES
 {
     KSDATAFORMAT_WAVEFORMATEXTENSIBLE   DeviceFormat;
     KSDATARANGE_AUDIO                   StreamRange;
+    KSDATARANGE_AUDIO                   StreamRangePcm;     // float cables only: the PCM way in for Windows
     PKSDATARANGE                        StreamRangePtrs[VCABLE_MAX_PIN_RANGES];
     MODE_AND_DEFAULT_FORMAT             Modes[VCABLE_MAX_PIN_MODES];
     PCPIN_DESCRIPTOR                    Pins[VCABLE_MAX_WAVE_PINS];

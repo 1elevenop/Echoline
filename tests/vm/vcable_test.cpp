@@ -946,7 +946,8 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         }
         UINT32 room = rs.bufferFrames - pad;
         if (room == 0 || written >= feedTotal) return true;
-        UINT32 n = (UINT32)std::min<uint64_t>(room, feedTotal - written);
+        // Event mode takes exactly one whole buffer per event (zeros past the end of the signal).
+        UINT32 n = rs.event ? room : (UINT32)std::min<uint64_t>(room, feedTotal - written);
         BYTE* buf = nullptr;
         CHECK_HR(rs.render->GetBuffer(n, &buf), L"Render GetBuffer");
         const size_t outBytes = rs.raw ? g_fmt.BlockAlign : (size_t)CH * sizeof(float);

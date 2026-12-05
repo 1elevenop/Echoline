@@ -127,7 +127,7 @@ int main(void)
         CHECK(VCableFormat_Make(192000, 24, 8, &fm) == 0 && fm.BlockAlign == 32 && fm.ValidBits == 24 && fm.ChannelMask == 0x63F);
         CHECK(VCableFormat_Make(44100, 16, 1, &fm) == 0 && fm.BlockAlign == 2 && fm.AvgBytesPerSec == 88200);
         CHECK(VCableFormat_Make(22050, 16, 2, &fm) != 0 && fm.SampleRate == 48000 && fm.BlockAlign == 4);  /* falls back as a whole */
-        CHECK(VCableFormat_Make(48000, 32, 2, &fm) != 0);   /* float: not yet */
+        CHECK(VCableFormat_Make(48000, 32, 2, &fm) == 0 && fm.IsFloat && fm.BlockAlign == 8 && fm.ValidBits == 32);   /* float (M6) */
         CHECK(VCableFormat_Make(48000, 16, 3, &fm) != 0);
         CHECK(VCableFormat_MinSafetyFrames(48000) == 2 && VCableFormat_MinSafetyFrames(44100) == 2);   /* M7 */
         CHECK(VCableFormat_MinSafetyFrames(192000) == 2 && VCableFormat_MaxSafetyFrames(48000) == 24000);

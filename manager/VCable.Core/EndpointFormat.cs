@@ -47,14 +47,17 @@ internal static class EndpointFormat
                                        "shared-mode apps may not open it until you pick the format in Sound settings.";
             return;
         }
-        IntPtr dev = Wfx(cable.SampleRate, cable.BitsPerSample == 16 ? 16 : 32, cable.BitsPerSample, cable.Channels, isFloat: false);
+        IntPtr dev = Wfx(cable.SampleRate, cable.BitsPerSample == 16 ? 16 : 32, cable.BitsPerSample, cable.Channels, isFloat: cable.BitsPerSample == 32);
         IntPtr mix = Wfx(cable.SampleRate, 32, 32, cable.Channels, isFloat: true);
         try
         {
             var pc = (IPolicyConfig)new PolicyConfigClient();
             foreach (var (name, id) in ids)
             {
+                // Right after a cable appears Windows can refuse once (AUDCLNT_E_UNSUPPORTED_FORMAT) while
+                // the endpoint finishes starting: retry for a few seconds.
                 int hr = pc.SetDeviceFormat(id, dev, mix);
+                for (int retry = 0; hr < 0 && retry < 6; retry++) { Thread.Sleep(500); hr = pc.SetDeviceFormat(id, dev, mix); }
                 if (hr < 0) CableManager.LastWarning = $"Windows refused the new format for '{name}' (0x{hr:X8}).";
             }
             Marshal.ReleaseComObject(pc);

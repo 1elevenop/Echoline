@@ -14,8 +14,8 @@ public sealed record CableConfig(string Name, int SampleRate, int BitsPerSample,
     public const int DefaultChannels = 2;
 
     public static readonly int[] SampleRates = [44100, 48000, 96000, 192000];
-    /// <summary>16 = 16-bit PCM; 24 = 24-bit PCM in a 32-bit container. 32-bit float is not supported yet.</summary>
-    public static readonly int[] BitDepths = [16, 24];
+    /// <summary>16 = 16-bit PCM; 24 = 24-bit PCM in a 32-bit container; 32 = 32-bit IEEE float.</summary>
+    public static readonly int[] BitDepths = [16, 24, 32];
     public static readonly int[] ChannelCounts = [1, 2, 4, 6, 8];
 
     /// <summary>2 frames at every rate (M7: the driver's 100 ns position math is within one frame of its clock).</summary>
@@ -29,7 +29,7 @@ public sealed record CableConfig(string Name, int SampleRate, int BitsPerSample,
     /// <summary>Bytes per frame, as the driver lays it out (24-bit uses a 32-bit container).</summary>
     public int BlockAlign => Channels * (BitsPerSample == 16 ? 2 : 4);
 
-    public string FormatText => $"{SampleRate} Hz {BitsPerSample}-bit {Channels}ch";
+    public string FormatText => $"{SampleRate} Hz {(BitsPerSample == 32 ? "32-bit float" : $"{BitsPerSample}-bit")} {Channels}ch";
 
     /// <summary>Returns null if valid, otherwise a message for the user.</summary>
     public static string? ValidateName(string? name)
@@ -47,8 +47,7 @@ public sealed record CableConfig(string Name, int SampleRate, int BitsPerSample,
         if (!SampleRates.Contains(sampleRate))
             return $"Sample rate must be one of {string.Join(", ", SampleRates)} Hz.";
         if (!BitDepths.Contains(bitsPerSample))
-            return bitsPerSample == 32 ? "32-bit float is not supported yet. Use 16 or 24 bits."
-                                       : $"Bits per sample must be {string.Join(" or ", BitDepths)}.";
+            return $"Bits per sample must be 16, 24 or 32 (float).";
         if (!ChannelCounts.Contains(channels))
             return $"Channels must be one of {string.Join(", ", ChannelCounts)} (mono, stereo, quad, 5.1, 7.1).";
         return null;

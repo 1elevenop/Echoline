@@ -15,7 +15,9 @@ Abstract:
       BitsPerSample  16 = 16-bit PCM
                      24 = 24-bit PCM in a 32-bit container (wValidBitsPerSample 24),
                           the layout WASAPI exclusive mode and most apps use
-                     32 = 32-bit IEEE float
+                     32 = 32-bit IEEE float (the pin also lists a PCM data range so that
+                          Windows' endpoint builder asks for a format at all; the answer and
+                          every format check stay float-only, see BuildCableFormatTables)
       Channels       1 (mono), 2 (stereo), 4 (quad), 6 (5.1), 8 (7.1)
 
 --*/
@@ -41,7 +43,7 @@ typedef struct _VCABLE_FORMAT
 {
     unsigned int    SampleRate;
     unsigned int    Channels;
-    unsigned int    ConfigBits;         // the configured value: 16 or 24
+    unsigned int    ConfigBits;         // the configured value: 16, 24 or 32 (float)
     unsigned int    ContainerBits;      // wBitsPerSample: 16 or 32
     unsigned int    ValidBits;          // wValidBitsPerSample: 16, 24 or 32
     int             IsFloat;            // 1 = IEEE float, 0 = PCM
@@ -68,7 +70,7 @@ static __inline unsigned int VCableFormat_ChannelMask(unsigned int Channels)
 static __inline int VCableFormat_Make(unsigned int Rate, unsigned int Bits, unsigned int Channels, VCABLE_FORMAT* F)
 {
     int ok = (Rate == 44100u || Rate == 48000u || Rate == 96000u || Rate == 192000u) &&
-             (Bits == 16u || Bits == 24u) &&
+             (Bits == 16u || Bits == 24u || Bits == 32u) &&
              VCableFormat_ChannelMask(Channels) != 0;
     if (!ok)
     {

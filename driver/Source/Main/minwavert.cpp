@@ -237,7 +237,11 @@ Arguments:
     }
 
     const KSDATAFORMAT_WAVEFORMATEXTENSIBLE* ours = &m_pCableTables->DeviceFormat;
-    if (!IsEqualGUIDAligned(ClientDataRange->SubFormat, KSDATAFORMAT_SUBTYPE_WILDCARD) &&
+    // A float cable answers a PCM request with its float format (see BuildCableFormatTables).
+    const BOOLEAN pcmAskingFloat = IsEqualGUIDAligned(ClientDataRange->SubFormat, KSDATAFORMAT_SUBTYPE_PCM) &&
+                                   IsEqualGUIDAligned(ours->DataFormat.SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+    if (!pcmAskingFloat &&
+        !IsEqualGUIDAligned(ClientDataRange->SubFormat, KSDATAFORMAT_SUBTYPE_WILDCARD) &&
         !IsEqualGUIDAligned(ClientDataRange->SubFormat, ours->DataFormat.SubFormat))
     {
         return STATUS_NO_MATCH;
@@ -495,6 +499,20 @@ CMiniportWaveRT::BuildCableFormatTables()
             t->StreamRangePtrs[r] = pin->KsPinDescriptor.DataRanges[r];     // e.g. the attribute list
         }
         t->StreamRangePtrs[0] = PKSDATARANGE(&t->StreamRange);
+
+        // A float cable also lists a PCM range with the same rate, size and channels. Windows'
+        // endpoint builder only asks for formats with PCM ranges, so with a float range alone it
+        // never gets a format and creates no endpoints. The PCM range is only a way in: the
+        // answer (DataRangeIntersection), the device formats and IsFormatSupported are float
+        // only, so nobody can open the cable as PCM and nothing is converted.
+        if (f->IsFloat && nRanges == 2 && (pin->KsPinDescriptor.DataRanges[0]->Flags & KSDATARANGE_ATTRIBUTES))
+        {
+            t->StreamRangePcm = t->StreamRange;
+            t->StreamRangePcm.DataRange.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+            t->StreamRangePtrs[2] = PKSDATARANGE(&t->StreamRangePcm);
+            t->StreamRangePtrs[3] = t->StreamRangePtrs[1];      // the same attribute list follows it
+            pin->KsPinDescriptor.DataRangesCount = 4;
+        }
         pin->KsPinDescriptor.DataRanges = t->StreamRangePtrs;
         done = TRUE;
     }

@@ -12,7 +12,8 @@ param(
     [string[]]$Formats = @(
         '48000/16/2', '44100/16/2', '96000/16/2', '192000/16/2',
         '48000/24/2', '48000/16/1', '48000/16/4', '48000/16/6', '48000/16/8',
-        '44100/24/6', '96000/24/8', '192000/24/8', '192000/24/1'),
+        '44100/24/6', '96000/24/8', '192000/24/8', '192000/24/1',
+        '48000/32/2', '44100/32/1', '96000/32/6', '192000/32/8'),
     [int]$Seconds = 5
 )
 $ErrorActionPreference = 'Stop'
@@ -58,7 +59,7 @@ try {
         $devFmt = ($r.Text -split "`n" | Where-Object { $_ -match 'Playback device format' }) -replace '^.*:\s*', '' | Select-Object -First 1
         $lat = if ($r.Text -match 'Latency \(Input -> Output\)\s*:\s*([\d.]+) ms') { "$($Matches[1]) ms" } else { '-' }
         # Windows must now report the cable's format on both endpoints (24-bit = 32-bit container).
-        $want = '{0} Hz, {1}, {2} ch' -f $rate, $(if ($bits -eq 16) { '16-bit PCM' } else { '32-bit PCM' }), $ch
+        $want = '{0} Hz, {1}, {2} ch' -f $rate, $(if ($bits -eq 16) { '16-bit PCM' } elseif ($bits -eq 24) { '32-bit PCM' } else { '32-bit float' }), $ch
         $devFmts = @($r.Text -split "`n" | Where-Object { $_ -match '(Playback|Recording) device format' } | ForEach-Object { ($_ -replace '^.*:\s*', '').Trim() })
         $pass = $r.Rc -eq 0 -and $devFmts.Count -eq 2 -and @($devFmts | Where-Object { $_ -ne $want }).Count -eq 0
         $rows += [pscustomobject]@{ Format = $fmt; Result = $(if ($pass) { 'PASS' } else { 'FAIL' }); WindowsDeviceFormat = "$devFmt".Trim(); Latency = $lat }

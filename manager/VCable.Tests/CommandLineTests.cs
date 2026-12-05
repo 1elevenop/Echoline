@@ -62,12 +62,13 @@ public class CableConfigTests
     [InlineData(96000, 24, 6)]
     [InlineData(192000, 24, 8)]
     [InlineData(48000, 16, 4)]
+    [InlineData(48000, 32, 2)]   // 32-bit float
+    [InlineData(192000, 32, 8)]
     public void SupportedFormats(int rate, int bits, int ch) => Assert.Null(CableConfig.ValidateFormat(rate, bits, ch));
 
     [Theory]
     [InlineData(22050, 16, 2)]
     [InlineData(88200, 16, 2)]
-    [InlineData(48000, 32, 2)]   // float: not yet
     [InlineData(48000, 8, 2)]
     [InlineData(48000, 16, 3)]
     [InlineData(48000, 16, 0)]

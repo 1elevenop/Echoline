@@ -74,8 +74,10 @@ try {
     $ok = $r.Rc -in 0, 3 -and $r.Text -notmatch 'warning' -and $devFmts.Count -eq 2 -and @($devFmts | Where-Object { $_ -ne '96000 Hz, 32-bit PCM, 6 ch' }).Count -eq 0 -and $t -match 'RESULT: PASS'
     Check 'set --rate 96000 --bits 24 --ch 6 (Windows format + loopback)' $ok "$($devFmts -join ' / '); $(($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '')"
 
-    $r = V 'set', 'Music', '--bits', '32'
-    Check 'set --bits 32 (float) is refused for now' ($r.Rc -eq 1 -and $r.Text -match 'float') $r.Text.Trim()
+    $r = V 'set', 'Music', '--rate', '48000', '--bits', '32', '--ch', '2'
+    WaitEndpoint 'Input (Music)'
+    $t = Invoke-Command -Session $session -ArgumentList $id { param($d) & C:\vcable\vcable_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String }
+    Check 'set --bits 32 (float), loopback' ($r.Rc -in 0, 3 -and $r.Text -notmatch 'warning' -and $t -match '32-bit float, 2 ch' -and $t -match 'RESULT: PASS') "$(($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '')"
 
     $r = V 'set', 'Music', '--rate', '48000', '--bits', '16', '--ch', '2'
     WaitEndpoint 'Input (Music)'

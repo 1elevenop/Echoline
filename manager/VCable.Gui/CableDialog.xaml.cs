@@ -21,7 +21,7 @@ public partial class CableDialog : Window
 
         NameBox.Text = current.Name;
         Fill(RateBox, CableConfig.SampleRates.Select(r => (r, $"{r} Hz")), current.SampleRate);
-        Fill(BitsBox, CableConfig.BitDepths.Select(b => (b, b == 24 ? "24 (in 32)" : $"{b}")), current.BitsPerSample);
+        Fill(BitsBox, CableConfig.BitDepths.Select(b => (b, b == 24 ? "24 (in 32)" : b == 32 ? "32 (float)" : $"{b}")), current.BitsPerSample);
         Fill(ChannelsBox, ChannelChoices, current.Channels);
         SafetyBox.Text = current.SafetyFrames.ToString();
 
