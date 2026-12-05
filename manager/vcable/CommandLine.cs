@@ -1,0 +1,85 @@
+namespace VCable.Cli;
+
+public enum Verb { List, Add, Remove, Rename, Set, Restart, InstallDriver, Help }
+
+/// <summary>A parsed command line. Options that were not given are null.</summary>
+public sealed record Command(Verb Verb, string? Target = null, string? NewName = null,
+                             int? Rate = null, int? Bits = null, int? Channels = null, int? Safety = null);
+
+public static class CommandLine
+{
+    public const string Usage =
+@"vcable - manage Virtual Audio Cables
+
+  vcable list
+  vcable add <name> [--safety <frames>] [--rate 48000 --bits 16 --ch 2]
+  vcable remove <name or device ID>
+  vcable rename <name or device ID> <new name>
+  vcable set <name or device ID> [--safety <frames>] [--rate 48000 --bits 16 --ch 2]
+  vcable restart <name or device ID>
+  vcable install-driver <path to SimpleAudioSample.inf>
+
+Each cable shows in Windows as ""Input (<name>)"" (play into it) and ""Output (<name>)"" (record from it).
+--safety is the gap kept between Input and Output: 49 (about 1 ms, the default) to 24000 frames.
+Only 48000 Hz, 16-bit, 2 channels is supported for now.
+Everything except 'list' needs an Administrator command prompt.
+
+Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reboot.";
+
+    /// <summary>Parses args; throws ArgumentException with a user-facing message on bad input.</summary>
+    public static Command Parse(IReadOnlyList<string> args)
+    {
+        if (args.Count == 0) return new Command(Verb.Help);
+        string verbText = args[0].ToLowerInvariant();
+        Verb verb = verbText switch
+        {
+            "list" or "ls" => Verb.List,
+            "add" or "create" => Verb.Add,
+            "remove" or "rm" or "delete" => Verb.Remove,
+            "rename" => Verb.Rename,
+            "set" => Verb.Set,
+            "restart" => Verb.Restart,
+            "install-driver" => Verb.InstallDriver,
+            "help" or "-h" or "--help" or "/?" => Verb.Help,
+            _ => throw new ArgumentException($"Unknown command '{args[0]}'."),
+        };
+
+        var positional = new List<string>();
+        int? rate = null, bits = null, ch = null, safety = null;
+        for (int i = 1; i < args.Count; i++)
+        {
+            string a = args[i];
+            if (!a.StartsWith("--", StringComparison.Ordinal)) { positional.Add(a); continue; }
+            if (i + 1 >= args.Count) throw new ArgumentException($"{a} needs a value.");
+            string v = args[++i];
+            int n = int.TryParse(v, out int parsed) ? parsed : throw new ArgumentException($"{a} needs a number, not '{v}'.");
+            switch (a.ToLowerInvariant())
+            {
+                case "--rate": rate = n; break;
+                case "--bits": bits = n; break;
+                case "--ch": case "--channels": ch = n; break;
+                case "--safety": safety = n; break;
+                default: throw new ArgumentException($"Unknown option '{a}'.");
+            }
+        }
+        bool hasOptions = rate != null || bits != null || ch != null || safety != null;
+
+        int want = verb switch
+        {
+            Verb.List or Verb.Help => 0,
+            Verb.Rename => 2,
+            _ => 1,
+        };
+        if (positional.Count != want)
+            throw new ArgumentException(want == 0 ? $"'{verbText}' takes no names." : $"'{verbText}' needs {want} name(s), got {positional.Count}.");
+        if (hasOptions && verb is not (Verb.Add or Verb.Set))
+            throw new ArgumentException($"'{verbText}' takes no options.");
+        if (verb == Verb.Set && !hasOptions)
+            throw new ArgumentException("'set' needs at least one option, e.g. --safety 96.");
+
+        return new Command(verb,
+            Target: positional.Count > 0 ? positional[0] : null,
+            NewName: positional.Count > 1 ? positional[1] : null,
+            Rate: rate, Bits: bits, Channels: ch, Safety: safety);
+    }
+}

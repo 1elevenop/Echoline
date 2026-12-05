@@ -1,0 +1,141 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace VCable.Core;
+
+/// <summary>P/Invoke declarations for SetupAPI, newdev and CfgMgr32 (Windows SDK headers).</summary>
+internal static class Native
+{
+    // ---------------------------------------------------------------- constants
+    public const int DIGCF_PRESENT = 0x02;
+    public const int DIGCF_ALLCLASSES = 0x04;
+    public const int DICD_GENERATE_ID = 0x01;
+    public const int SPDRP_HARDWAREID = 0x01;
+    public const int DIF_REGISTERDEVICE = 0x19;
+    public const int DIF_PROPERTYCHANGE = 0x12;
+    public const int DICS_PROPCHANGE = 0x03;
+    public const int DICS_FLAG_GLOBAL = 0x01;
+    public const int DIREG_DEV = 0x01;
+    public const int KEY_READ = 0x20019;
+    public const int DI_NEEDRESTART = 0x80;
+    public const int DI_NEEDREBOOT = 0x100;
+    public const int CR_SUCCESS = 0;
+    public const int DN_STARTED = 0x08;
+    public const int DN_HAS_PROBLEM = 0x400;
+    public const int ERROR_NO_MORE_ITEMS = 259;
+    public const int ERROR_NO_SUCH_DEVINST = unchecked((int)0xE000020B);
+    public const int ERROR_NO_DRIVER_SELECTED = unchecked((int)0xE0000203);
+    public const int ERROR_NO_COMPAT_DRIVERS = unchecked((int)0xE0000228);
+    public static readonly IntPtr INVALID_HANDLE_VALUE = new(-1);
+
+    /// <summary>Media class {4d36e96c-e325-11ce-bfc1-08002be10318}, as in the INF.</summary>
+    public static readonly Guid MediaClassGuid = new("4d36e96c-e325-11ce-bfc1-08002be10318");
+
+    // ---------------------------------------------------------------- structs
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_DEVINFO_DATA
+    {
+        public int cbSize;
+        public Guid ClassGuid;
+        public int DevInst;
+        public IntPtr Reserved;
+        public static SP_DEVINFO_DATA Create() => new() { cbSize = Marshal.SizeOf<SP_DEVINFO_DATA>() };
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_CLASSINSTALL_HEADER
+    {
+        public int cbSize;
+        public int InstallFunction;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SP_PROPCHANGE_PARAMS
+    {
+        public SP_CLASSINSTALL_HEADER ClassInstallHeader;
+        public int StateChange;
+        public int Scope;
+        public int HwProfile;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct SP_DEVINSTALL_PARAMS
+    {
+        public int cbSize;
+        public int Flags;
+        public int FlagsEx;
+        public IntPtr hwndParent;
+        public IntPtr InstallMsgHandler;
+        public IntPtr InstallMsgHandlerContext;
+        public IntPtr FileQueue;
+        public IntPtr ClassInstallReserved;
+        public int Reserved;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+        public string DriverPath;
+    }
+
+    // ---------------------------------------------------------------- setupapi
+    public sealed class DevInfoSet : SafeHandleZeroOrMinusOneIsInvalid
+    {
+        public DevInfoSet() : base(true) { }
+        protected override bool ReleaseHandle() => SetupDiDestroyDeviceInfoList(handle);
+    }
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern DevInfoSet SetupDiGetClassDevsW(IntPtr classGuid, string? enumerator, IntPtr hwndParent, int flags);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern DevInfoSet SetupDiCreateDeviceInfoList(ref Guid classGuid, IntPtr hwndParent);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern bool SetupDiEnumDeviceInfo(DevInfoSet set, int index, ref SP_DEVINFO_DATA data);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiGetDeviceInstanceIdW(DevInfoSet set, ref SP_DEVINFO_DATA data, char[] buffer, int size, out int required);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiGetDeviceRegistryPropertyW(DevInfoSet set, ref SP_DEVINFO_DATA data, int property,
+        out int regType, byte[]? buffer, int size, out int required);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiSetDeviceRegistryPropertyW(DevInfoSet set, ref SP_DEVINFO_DATA data, int property, byte[] buffer, int size);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiCreateDeviceInfoW(DevInfoSet set, string deviceName, ref Guid classGuid, string? description,
+        IntPtr hwndParent, int flags, ref SP_DEVINFO_DATA data);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern bool SetupDiCallClassInstaller(int installFunction, DevInfoSet set, ref SP_DEVINFO_DATA data);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern bool SetupDiSetClassInstallParamsW(DevInfoSet set, ref SP_DEVINFO_DATA data, ref SP_PROPCHANGE_PARAMS p, int size);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SetupDiGetDeviceInstallParamsW(DevInfoSet set, ref SP_DEVINFO_DATA data, ref SP_DEVINSTALL_PARAMS p);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    public static extern SafeRegistryHandle SetupDiOpenDevRegKey(DevInfoSet set, ref SP_DEVINFO_DATA data, int scope, int hwProfile,
+        int keyType, int samDesired);
+
+    [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern SafeRegistryHandle SetupDiCreateDevRegKeyW(DevInfoSet set, ref SP_DEVINFO_DATA data, int scope, int hwProfile,
+        int keyType, IntPtr infHandle, IntPtr infSectionName);
+
+    // ---------------------------------------------------------------- newdev
+    [DllImport("newdev.dll", SetLastError = true)]
+    public static extern bool DiInstallDevice(IntPtr hwndParent, DevInfoSet set, ref SP_DEVINFO_DATA data, IntPtr driverInfo, int flags,
+        out bool needReboot);
+
+    [DllImport("newdev.dll", SetLastError = true)]
+    public static extern bool DiUninstallDevice(IntPtr hwndParent, DevInfoSet set, ref SP_DEVINFO_DATA data, int flags, out bool needReboot);
+
+    [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool DiInstallDriverW(IntPtr hwndParent, string infPath, int flags, out bool needReboot);
+
+    // ---------------------------------------------------------------- cfgmgr32
+    [DllImport("cfgmgr32.dll")]
+    public static extern int CM_Get_DevNode_Status(out int status, out int problem, int devInst, int flags);
+}

@@ -9,3 +9,5 @@ Release/
 *.user
 *.aps
 *.log
+bin/
+obj/

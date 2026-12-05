@@ -1,0 +1,275 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32;
+using static VCable.Core.Native;
+
+namespace VCable.Core;
+
+/// <summary>One installed cable: a root devnode with hardware ID ROOT\VirtualAudioCable.</summary>
+public sealed record CableInfo(string InstanceId, CableConfig Config, CableState State, int ProblemCode);
+
+public enum CableState { Running, Disabled, Problem, NotStarted }
+
+public sealed class CableException(string message) : Exception(message);
+
+/// <summary>
+/// Creates, lists, changes and removes cables. Every change except <see cref="List"/> needs
+/// administrator rights. Design: docs/ROADMAP.md section 5.
+/// </summary>
+public static class CableManager
+{
+    public const string HardwareId = @"ROOT\VirtualAudioCable";
+
+    // Registry value names in "Device Parameters" (driver/Source/Inc/cable.h).
+    private const string ValName = "CableName", ValRate = "SampleRate", ValBits = "BitsPerSample",
+                         ValChannels = "Channels", ValSafety = "SafetyFrames";
+
+    // ---------------------------------------------------------------- read
+    public static IReadOnlyList<CableInfo> List()
+    {
+        var result = new List<CableInfo>();
+        ForEachCable((set, data, id) => { result.Add(Read(set, ref data, id)); return true; });
+        return result.OrderBy(c => c.Config.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.InstanceId).ToList();
+    }
+
+    /// <summary>Finds a cable by its name (case-insensitive) or its device instance ID.</summary>
+    public static CableInfo Find(string nameOrId)
+    {
+        var all = List();
+        var byId = all.FirstOrDefault(c => c.InstanceId.Equals(nameOrId, StringComparison.OrdinalIgnoreCase));
+        if (byId != null) return byId;
+        var byName = all.Where(c => c.Config.Name.Equals(nameOrId, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (byName.Count == 1) return byName[0];
+        if (byName.Count > 1)
+            throw new CableException($"Several cables are named '{nameOrId}'. Use the device ID instead: " +
+                                     string.Join(", ", byName.Select(c => c.InstanceId)));
+        throw new CableException($"No cable named '{nameOrId}'. Run 'vcable list' to see the cables.");
+    }
+
+    // ---------------------------------------------------------------- change
+    /// <summary>
+    /// Creates a cable: a new root devnode, its config, then the driver from the driver store
+    /// (stage it once with <see cref="InstallDriverPackage"/>). Returns true if Windows asks for a reboot.
+    /// </summary>
+    public static (CableInfo Cable, bool NeedsReboot) Add(CableConfig config)
+    {
+        CheckConfig(config);
+        EnsureNameIsFree(config.Name, exceptInstanceId: null);
+
+        var cls = MediaClassGuid;
+        using var set = SetupDiCreateDeviceInfoList(ref cls, IntPtr.Zero);
+        if (set.IsInvalid) throw Win32("SetupDiCreateDeviceInfoList");
+        var data = SP_DEVINFO_DATA.Create();
+        if (!SetupDiCreateDeviceInfoW(set, "MEDIA", ref cls, null, IntPtr.Zero, DICD_GENERATE_ID, ref data))
+            throw Win32("SetupDiCreateDeviceInfo");
+        byte[] hwid = Encoding.Unicode.GetBytes(HardwareId + "\0\0");
+        if (!SetupDiSetDeviceRegistryPropertyW(set, ref data, SPDRP_HARDWAREID, hwid, hwid.Length))
+            throw Win32("SetupDiSetDeviceRegistryProperty(HardwareID)");
+        if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, set, ref data))
+            throw Win32("DIF_REGISTERDEVICE");
+
+        // From here on the devnode exists: remove it again if anything fails.
+        try
+        {
+            WriteConfig(set, ref data, config);   // before the driver starts, so it starts with this name
+            if (!DiInstallDevice(IntPtr.Zero, set, ref data, IntPtr.Zero, 0, out bool reboot))
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err == ERROR_NO_DRIVER_SELECTED || err == ERROR_NO_COMPAT_DRIVERS)
+                    throw new CableException("The cable driver is not in the driver store. Run 'vcable install-driver <path to the .inf>' first.");
+                throw Win32("DiInstallDevice", err);
+            }
+            string id = InstanceId(set, ref data);
+            return (Read(set, ref data, id), reboot);
+        }
+        catch
+        {
+            DiUninstallDevice(IntPtr.Zero, set, ref data, 0, out _);
+            throw;
+        }
+    }
+
+    /// <summary>Removes a cable. Returns true if Windows asks for a reboot (the cable was in use).</summary>
+    public static bool Remove(string nameOrId)
+    {
+        var cable = Find(nameOrId);
+        bool reboot = false;
+        WithDevice(cable.InstanceId, (set, data) =>
+        {
+            if (!DiUninstallDevice(IntPtr.Zero, set, ref data, 0, out reboot)) throw Win32("DiUninstallDevice");
+        });
+        return reboot;
+    }
+
+    /// <summary>Renames a cable and restarts it so Windows shows the new name. Returns true if a reboot is needed.</summary>
+    public static bool Rename(string nameOrId, string newName)
+    {
+        var cable = Find(nameOrId);
+        return Change(cable, cable.Config with { Name = newName });
+    }
+
+    /// <summary>Changes a cable's settings and restarts it. Returns true if a reboot is needed.</summary>
+    public static bool Change(CableInfo cable, CableConfig newConfig)
+    {
+        CheckConfig(newConfig);
+        if (!newConfig.Name.Equals(cable.Config.Name, StringComparison.OrdinalIgnoreCase))
+            EnsureNameIsFree(newConfig.Name, exceptInstanceId: cable.InstanceId);
+        bool reboot = false;
+        WithDevice(cable.InstanceId, (set, data) =>
+        {
+            WriteConfig(set, ref data, newConfig);
+            reboot = RestartDevice(set, ref data);
+        });
+        return reboot;
+    }
+
+    /// <summary>Restarts a cable (stops and starts its driver). Returns true if a reboot is needed.</summary>
+    public static bool Restart(string nameOrId)
+    {
+        var cable = Find(nameOrId);
+        bool reboot = false;
+        WithDevice(cable.InstanceId, (set, data) => reboot = RestartDevice(set, ref data));
+        return reboot;
+    }
+
+    /// <summary>Adds the driver package to the driver store and updates any existing cables to it.</summary>
+    public static bool InstallDriverPackage(string infPath)
+    {
+        string full = Path.GetFullPath(infPath);
+        if (!File.Exists(full)) throw new CableException($"File not found: {full}");
+        if (!DiInstallDriverW(IntPtr.Zero, full, 0, out bool reboot)) throw Win32("DiInstallDriver");
+        return reboot;
+    }
+
+    // ---------------------------------------------------------------- helpers
+    private static void CheckConfig(CableConfig c)
+    {
+        string? err = CableConfig.ValidateName(c.Name)
+                      ?? CableConfig.ValidateFormat(c.SampleRate, c.BitsPerSample, c.Channels)
+                      ?? CableConfig.ValidateSafetyFrames(c.SafetyFrames);
+        if (err != null) throw new CableException(err);
+    }
+
+    private static void EnsureNameIsFree(string name, string? exceptInstanceId)
+    {
+        var clash = List().FirstOrDefault(c => c.Config.Name.Equals(name, StringComparison.OrdinalIgnoreCase) &&
+                                               !c.InstanceId.Equals(exceptInstanceId, StringComparison.OrdinalIgnoreCase));
+        if (clash != null) throw new CableException($"A cable named '{clash.Config.Name}' already exists ({clash.InstanceId}).");
+    }
+
+    private delegate bool CableVisitor(Native.DevInfoSet set, SP_DEVINFO_DATA data, string instanceId);
+    private delegate void DeviceAction(Native.DevInfoSet set, SP_DEVINFO_DATA data);
+
+    private static void ForEachCable(CableVisitor visit)
+    {
+        using var set = SetupDiGetClassDevsW(IntPtr.Zero, "ROOT", IntPtr.Zero, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (set.IsInvalid) throw Win32("SetupDiGetClassDevs");
+        for (int i = 0; ; i++)
+        {
+            var data = SP_DEVINFO_DATA.Create();
+            if (!SetupDiEnumDeviceInfo(set, i, ref data))
+            {
+                if (Marshal.GetLastWin32Error() == ERROR_NO_MORE_ITEMS) return;
+                throw Win32("SetupDiEnumDeviceInfo");
+            }
+            if (!IsCable(set, ref data)) continue;
+            if (!visit(set, data, InstanceId(set, ref data))) return;
+        }
+    }
+
+    private static void WithDevice(string instanceId, DeviceAction action)
+    {
+        bool found = false;
+        ForEachCable((set, data, id) =>
+        {
+            if (!id.Equals(instanceId, StringComparison.OrdinalIgnoreCase)) return true;
+            action(set, data);
+            found = true;
+            return false;
+        });
+        if (!found) throw new CableException($"The cable {instanceId} is gone.");
+    }
+
+    private static bool IsCable(Native.DevInfoSet set, ref SP_DEVINFO_DATA data)
+    {
+        SetupDiGetDeviceRegistryPropertyW(set, ref data, SPDRP_HARDWAREID, out _, null, 0, out int size);
+        if (size <= 0) return false;
+        var buf = new byte[size];
+        if (!SetupDiGetDeviceRegistryPropertyW(set, ref data, SPDRP_HARDWAREID, out _, buf, size, out _)) return false;
+        return Encoding.Unicode.GetString(buf).Split('\0', StringSplitOptions.RemoveEmptyEntries)
+                       .Any(h => h.Equals(HardwareId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string InstanceId(Native.DevInfoSet set, ref SP_DEVINFO_DATA data)
+    {
+        var buf = new char[512];
+        if (!SetupDiGetDeviceInstanceIdW(set, ref data, buf, buf.Length, out int n)) throw Win32("SetupDiGetDeviceInstanceId");
+        return new string(buf, 0, Math.Max(0, n - 1));
+    }
+
+    private static CableInfo Read(Native.DevInfoSet set, ref SP_DEVINFO_DATA data, string id)
+    {
+        var cfg = CableConfig.Default(CableConfig.DefaultName);
+        using (var h = SetupDiOpenDevRegKey(set, ref data, DICS_FLAG_GLOBAL, 0, DIREG_DEV, KEY_READ))
+        {
+            if (!h.IsInvalid)
+            {
+                using var key = RegistryKey.FromHandle(h);
+                string name = key.GetValue(ValName) as string ?? "";
+                cfg = new CableConfig(
+                    CableConfig.ValidateName(name) == null ? name : CableConfig.DefaultName,
+                    key.GetValue(ValRate) as int? ?? CableConfig.DefaultSampleRate,
+                    key.GetValue(ValBits) as int? ?? CableConfig.DefaultBitsPerSample,
+                    key.GetValue(ValChannels) as int? ?? CableConfig.DefaultChannels,
+                    key.GetValue(ValSafety) as int? ?? CableConfig.MinSafetyFrames);
+            }
+        }
+        int cr = CM_Get_DevNode_Status(out int status, out int problem, data.DevInst, 0);
+        var state = cr != CR_SUCCESS ? CableState.NotStarted
+                  : (status & DN_HAS_PROBLEM) != 0 ? (problem == 22 /*CM_PROB_DISABLED*/ ? CableState.Disabled : CableState.Problem)
+                  : (status & DN_STARTED) != 0 ? CableState.Running : CableState.NotStarted;
+        return new CableInfo(id, cfg, state, state == CableState.Problem ? problem : 0);
+    }
+
+    private static void WriteConfig(Native.DevInfoSet set, ref SP_DEVINFO_DATA data, CableConfig c)
+    {
+        using var h = SetupDiCreateDevRegKeyW(set, ref data, DICS_FLAG_GLOBAL, 0, DIREG_DEV, IntPtr.Zero, IntPtr.Zero);
+        if (h.IsInvalid) throw Win32("SetupDiCreateDevRegKey");
+        using var key = RegistryKey.FromHandle(h);
+        key.SetValue(ValName, c.Name, RegistryValueKind.String);
+        key.SetValue(ValRate, c.SampleRate, RegistryValueKind.DWord);
+        key.SetValue(ValBits, c.BitsPerSample, RegistryValueKind.DWord);
+        key.SetValue(ValChannels, c.Channels, RegistryValueKind.DWord);
+        key.SetValue(ValSafety, c.SafetyFrames, RegistryValueKind.DWord);
+    }
+
+    /// <summary>DICS_PROPCHANGE: what Device Manager and devcon restart do. True if a reboot is needed.</summary>
+    private static bool RestartDevice(Native.DevInfoSet set, ref SP_DEVINFO_DATA data)
+    {
+        var p = new SP_PROPCHANGE_PARAMS
+        {
+            ClassInstallHeader = new SP_CLASSINSTALL_HEADER
+            {
+                cbSize = Marshal.SizeOf<SP_CLASSINSTALL_HEADER>(),
+                InstallFunction = DIF_PROPERTYCHANGE,
+            },
+            StateChange = DICS_PROPCHANGE,
+            Scope = DICS_FLAG_GLOBAL,
+            HwProfile = 0,
+        };
+        if (!SetupDiSetClassInstallParamsW(set, ref data, ref p, Marshal.SizeOf<SP_PROPCHANGE_PARAMS>()))
+            throw Win32("SetupDiSetClassInstallParams");
+        if (!SetupDiCallClassInstaller(DIF_PROPERTYCHANGE, set, ref data)) throw Win32("DIF_PROPERTYCHANGE");
+        var ip = new SP_DEVINSTALL_PARAMS { cbSize = Marshal.SizeOf<SP_DEVINSTALL_PARAMS>(), DriverPath = "" };
+        return SetupDiGetDeviceInstallParamsW(set, ref data, ref ip) && (ip.Flags & (DI_NEEDREBOOT | DI_NEEDRESTART)) != 0;
+    }
+
+    private static CableException Win32(string what, int? error = null)
+    {
+        int err = error ?? Marshal.GetLastWin32Error();
+        string msg = new Win32Exception(err).Message;
+        if (err == 5) msg += " Run vcable from an Administrator command prompt.";
+        return new CableException($"{what} failed: {msg} (0x{err:X8})");
+    }
+}
