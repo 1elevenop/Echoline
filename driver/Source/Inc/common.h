@@ -466,6 +466,13 @@ DECLARE_INTERFACE_(IAdapterCommon, IUnknown)
         THIS
     ) PURE;
 
+    // This cable's name from its devnode's "Device Parameters\CableName" ("CABLE" if unset).
+    // Endpoints are named "<name> Input" and "<name> Output".
+    STDMETHOD_(PCWSTR, GetCableName)
+    (
+        THIS
+    ) PURE;
+
 };
 
 typedef IAdapterCommon *PADAPTERCOMMON;

@@ -36,6 +36,7 @@
 #include <mmsystem.h>
 #include <winioctl.h>
 #include <setupapi.h>
+#include <cfgmgr32.h>
 #include "../../driver/Source/Inc/vcableprops.h"   // KSPROPSETID_VCable, VCABLE_COUNTERS
 #include <stdio.h>
 #include <stdint.h>
@@ -49,6 +50,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "winmm.lib")
 #pragma comment(lib, "setupapi.lib")
+#pragma comment(lib, "cfgmgr32.lib")
 
 static const UINT32 RATE = 48000;
 static const UINT16 CH = 2;
@@ -232,8 +234,23 @@ struct CableDelta
     }
 };
 
-// All active endpoints of one direction whose name contains `match`.
-static bool FindEndpoints(IMMDeviceEnumerator* en, EDataFlow flow, const std::wstring& match, std::vector<Endpoint>& out, bool list)
+// True if the devnode with this instance ID is a Virtual Audio Cable (hardware ID ROOT\VirtualAudioCable).
+// Endpoint names follow each cable's CableName, so the hardware ID is what identifies a cable.
+static bool IsCableDevice(const std::wstring& instanceId)
+{
+    if (instanceId.empty()) return false;
+    DEVINST dn = 0;
+    if (CM_Locate_DevNodeW(&dn, (DEVINSTID_W)instanceId.c_str(), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS) return false;
+    wchar_t buf[512] = {}; ULONG len = sizeof(buf) - 2 * sizeof(wchar_t);
+    if (CM_Get_DevNode_Registry_PropertyW(dn, CM_DRP_HARDWAREID, nullptr, buf, &len, 0) != CR_SUCCESS) return false;
+    for (const wchar_t* p = buf; *p; p += wcslen(p) + 1)
+        if (_wcsicmp(p, L"ROOT\\VirtualAudioCable") == 0) return true;
+    return false;
+}
+
+// All active endpoints of one direction whose name contains `match`; with cableOnly, only
+// endpoints that belong to a cable device.
+static bool FindEndpoints(IMMDeviceEnumerator* en, EDataFlow flow, const std::wstring& match, std::vector<Endpoint>& out, bool list, bool cableOnly = true)
 {
     IMMDeviceCollection* col = nullptr;
     CHECK_HR(en->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col), L"EnumAudioEndpoints");
@@ -245,7 +262,7 @@ static bool FindEndpoints(IMMDeviceEnumerator* en, EDataFlow flow, const std::ws
         std::wstring nm = DeviceName(d);
         std::wstring ad = AdapterId(d);
         if (list) wprintf(L"  %s: %s  [%s]\n", flow == eRender ? L"playback " : L"recording", nm.c_str(), ad.empty() ? L"?" : ad.c_str());
-        if (ContainsI(nm, match)) { Endpoint e; e.dev = d; e.name = nm; e.adapter = ad; out.push_back(e); }
+        if (ContainsI(nm, match) && (!cableOnly || IsCableDevice(ad))) { Endpoint e; e.dev = d; e.name = nm; e.adapter = ad; out.push_back(e); }
         else d->Release();
     }
     col->Release();
@@ -596,12 +613,12 @@ static int RunSwitchDefault(int cycles, const std::wstring& cableMatch)
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)))
     { fwprintf(stderr, L"ERROR: cannot create MMDeviceEnumerator\n"); return 2; }
     std::vector<Endpoint> all;
-    FindEndpoints(en, eRender, L"", all, false);       // "" matches every active playback endpoint
+    FindEndpoints(en, eRender, L"", all, false, false);   // every active playback endpoint
     std::wstring cableId, otherId, cableName, otherName, adapterId;
     for (auto& e : all)
     {
-        if (ContainsI(e.name, cableMatch)) { if (cableId.empty()) { cableId = DeviceId(e.dev); cableName = e.name; adapterId = e.adapter; } }
-        else if (otherId.empty()) { otherId = DeviceId(e.dev); otherName = e.name; }
+        if (IsCableDevice(e.adapter) && ContainsI(e.name, cableMatch) && (g_deviceMatch.empty() || ContainsI(e.adapter, g_deviceMatch))) { if (cableId.empty()) { cableId = DeviceId(e.dev); cableName = e.name; adapterId = e.adapter; } }
+        else if (!IsCableDevice(e.adapter) && otherId.empty()) { otherId = DeviceId(e.dev); otherName = e.name; }
     }
     ReleaseAll(all);
     if (cableId.empty()) { fwprintf(stderr, L"ERROR: cable playback endpoint not found. Try --list.\n"); en->Release(); return 2; }
@@ -955,7 +972,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
 int wmain(int argc, wchar_t** argv)
 {
     int seconds = 30;
-    std::wstring renderMatch = L"Virtual Audio Cable", captureMatch = L"Virtual Audio Cable";
+    std::wstring renderMatch, captureMatch;   // empty: any cable endpoint
     bool list = false;
     int switchCycles = 0;
     for (int a = 1; a < argc; a++)

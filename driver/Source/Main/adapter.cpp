@@ -22,6 +22,7 @@ Abstract:
 #include "definitions.h"
 #include "endpoints.h"
 #include "minipairs.h"
+#include "vcablenames.h"
 #include "trace.h"
 #include "adapter.tmh"
 
@@ -254,6 +255,46 @@ Returns:
     return STATUS_SUCCESS;
 }
 
+//=============================================================================
+// Writes MediaCategories\{guid}\Name for the two endpoint pin names (vcablenames.h), so
+// Windows shows "Input (<cable name>)" / "Output (<cable name>)". Failure only means the
+// generic "Speakers" / "Microphone Array" names, so it is traced and ignored.
+#pragma code_seg("INIT")
+__drv_requiresIRQL(PASSIVE_LEVEL)
+static VOID RegisterPinNames()
+{
+    static const struct { PCWSTR Key; PCWSTR Text; } names[] =
+    {
+        { VCABLE_PIN_NAME_INPUT_KEY,  VCABLE_PIN_NAME_INPUT_TEXT  },
+        { VCABLE_PIN_NAME_OUTPUT_KEY, VCABLE_PIN_NAME_OUTPUT_TEXT },
+    };
+    for (ULONG i = 0; i < ARRAYSIZE(names); i++)
+    {
+        WCHAR path[160];
+        NTSTATUS st = RtlStringCchPrintfW(path, ARRAYSIZE(path),
+                        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Control\\MediaCategories\\%ws", names[i].Key);
+        if (NT_SUCCESS(st))
+        {
+            UNICODE_STRING keyName;
+            RtlInitUnicodeString(&keyName, path);
+            OBJECT_ATTRIBUTES oa;
+            InitializeObjectAttributes(&oa, &keyName, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+            HANDLE key = NULL;
+            st = ZwCreateKey(&key, KEY_SET_VALUE, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+            if (NT_SUCCESS(st))
+            {
+                UNICODE_STRING valueName;
+                RtlInitUnicodeString(&valueName, L"Name");
+                st = ZwSetValueKey(key, &valueName, 0, REG_SZ, (PVOID)names[i].Text,
+                                   (ULONG)((wcslen(names[i].Text) + 1) * sizeof(WCHAR)));
+                ZwClose(key);
+            }
+        }
+        TraceEvents(NT_SUCCESS(st) ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_WARNING, TRACE_DRIVER,
+                    "Pin name '%ws' -> %!STATUS!", names[i].Text, st);
+    }
+}
+
 #pragma code_seg("INIT")
 extern "C" DRIVER_INITIALIZE DriverEntry;
 extern "C" NTSTATUS
@@ -294,6 +335,7 @@ Return Value:
     // below goes through 'Done', which calls WPP_CLEANUP; DriverUnload calls it too.
     WPP_INIT_TRACING(DriverObject, RegistryPathName);
     TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_DRIVER, "Driver loading");
+    RegisterPinNames();
 
     // Copy registry Path name in a global variable to be used by modules inside driver.
     // !! NOTE !! Inside this function we are initializing the registrypath, so we MUST NOT add any failing calls

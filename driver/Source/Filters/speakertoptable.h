@@ -14,6 +14,8 @@ Abstract:
 #ifndef _SIMPLEAUDIOSAMPLE_SPEAKERTOPTABLE_H_
 #define _SIMPLEAUDIOSAMPLE_SPEAKERTOPTABLE_H_
 
+#include "vcablenames.h"
+
 //=============================================================================
 static
 KSDATARANGE SpeakerTopoPinDataRangesBridge[] =
@@ -75,8 +77,8 @@ PCPIN_DESCRIPTOR SpeakerTopoMiniportPins[] =
       SpeakerTopoPinDataRangePointersBridge,            // DataRanges
       KSPIN_DATAFLOW_OUT,                               // DataFlow
       KSPIN_COMMUNICATION_NONE,                         // Communication
-      &KSNODETYPE_SPEAKER,                              // Category
-      NULL,                                             // Name
+      &KSNODETYPE_LINE_CONNECTOR,                       // Category (KSNODETYPE_SPEAKER would force the name "Speakers")
+      &VCABLE_PIN_NAME_INPUT,                           // Name: "Input" (vcablenames.h)
       0                                                 // Reserved
     }
   }

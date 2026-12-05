@@ -95,7 +95,8 @@ Blueprint names differ from the real tree. Use these:
 | INF (UTF-16 `.inx`, **no** `Package\*.inf` in source) | [driver/Source/Main/SimpleAudioSample.inx](driver/Source/Main/SimpleAudioSample.inx): HWID `ROOT\SimpleAudioSample`, `[Strings]` `SIMPLEAUDIOSAMPLE_SA.DeviceDesc` and `*.szPname` filter names, `TODO-Set-Provider`/`MfgName` |
 | Pool `new` operators | `Source/Inc/NewDelete.h`, `Source/Main/NewDelete.cpp` |
 | Diagnostic counters (KS property for tools) | [driver/Source/Inc/vcableprops.h](driver/Source/Inc/vcableprops.h), handler in `minwavert.cpp` |
-| WPP tracing | [driver/Source/Inc/trace.h](driver/Source/Inc/trace.h) (provider `{57e62192-4086-4873-b2ae-9b602c0f6db6}`). WPP is enabled per file in `Main.vcxproj` (`adapter.cpp`, `cable.cpp`, `minwavertstream.cpp`); a new traced file needs the same metadata plus `#include "<file>.tmh"` after `trace.h`. Capture with `tools\trace-in-vm.ps1` |
+| Per-cable config (Device Parameters) | `CAdapterCommon::ReadCableConfig` in [driver/Source/Main/common.cpp](driver/Source/Main/common.cpp), called from `Init` before the endpoints exist. Value rules in [cable.h](driver/Source/Inc/cable.h). It also sets the devnode FriendlyName to `CableName` |
+| WPP tracing | [driver/Source/Inc/trace.h](driver/Source/Inc/trace.h) (provider `{57e62192-4086-4873-b2ae-9b602c0f6db6}`). WPP is enabled per file in `Main.vcxproj` (`adapter.cpp`, `cable.cpp`, `common.cpp`, `minwavertstream.cpp`); a new traced file needs the same metadata plus `#include "<file>.tmh"` after `trace.h`. Capture with `tools\trace-in-vm.ps1` |
 
 ## Status
 - **M0 done.**
@@ -105,16 +106,18 @@ Blueprint names differ from the real tree. Use these:
     - `SetState(RUN)` registers the stream with the cable at the same QPC used for its DMA timestamp.
     - Leaving RUN, STOP and the destructor all unregister it.
     - `UpdatePosition` → `ReadBytes(qpc)` → `CCable::OnRenderAdvance` for render, and `WriteBytes(qpc, bytes)` → `CCable::OnCaptureAdvance` for capture.
-  - The tone generator and SaveData are no longer used by the streams. Their sources are still compiled.
 - **M2 (host part) in progress:**
-  - WDK Code Analysis is clean for the cable code. Run `MSBuild … /p:RunCodeAnalysis=true`. The remaining warnings are all upstream sample code: C26495 uninitialized members (pool memory is zeroed), `adapter.cpp` C6387 (intentional NULL test), `minwavert.cpp` C28182 (false positive), and `tonegenerator.cpp` (unused).
+  - WDK Code Analysis is clean for the cable code. Run `MSBuild … /p:RunCodeAnalysis=true`. The remaining warnings are all upstream sample code: C26495 uninitialized members (pool memory is zeroed), `adapter.cpp` C6387 (intentional NULL test), `minwavert.cpp` C28182 (false positive), and and `tonegenerator.cpp` (removed in M3).
   - **Simulation:** `tests/cable_sim_test.c` runs the real `CableCore.h` against a model of the sample's position, timer and notification math and of the audio engine. The model includes jitter, late DPCs, GetPosition polling and pause/resume. Build with `cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c`, then run `cable_sim_test.exe [minutes]`.
   - Result: 1.5 h simulated with 0 lost, repeated or stale frames, a constant 49-frame latency, and 0 underruns.
   - The informational scenarios show `L = 0` underrunning, and a 30 ms-starved engine glitching on any driver.
   - VM tools: `latency-in-vm.ps1` (exclusive: median 12.0 ms, 10.9–12.3 ms, 2026-12-05), `trace-in-vm.ps1` (WPP), stress row 6.3 via `vcable_test.exe --switch-default` (needs a second playback device: "Remote Audio" in a VMConnect enhanced session).
   - Shared-mode tests from the remote PowerShell session record silence while nobody is signed in to the VM; exclusive mode is unaffected. Run shared-mode tests while signed in.
-- **Known leftovers for M3:**
-  - `NewAdapterCommon` still allows only **one adapter instance** (`m_AdapterInstances`), because of `CSaveData` statics. Remove both before multi-cable work.
-  - The sys/INF file names are still `simpleaudiosample.*`.
+- **M3 in progress (2026-12-05):**
+  - Any number of cables: the one-instance limit, `CSaveData` and the tone generator are gone. Each cable reads `CableName` and `SafetyFrames` (clamped to 49..24000) from its Device Parameters; other formats are logged and ignored until M6.
+  - Endpoint names: Windows shows `<pin name> (<devnode FriendlyName>)`. The driver sets FriendlyName = `CableName`, and the topology bridge pins carry fixed Name GUIDs ([vcablenames.h](driver/Source/Inc/vcablenames.h)) whose `MediaCategories` entries the driver writes in DriverEntry. So a cable named Second shows as "Input (Second)" / "Output (Second)" (option A, chosen by the user 2026-12-05). The render bridge pin must not use category `KSNODETYPE_SPEAKER`: Windows then always says "Speakers" and ignores the Name GUID, so it uses `KSNODETYPE_LINE_CONNECTOR`. A device restart (disable/enable) is enough to pick up a new name.
+  - `tools\multicable-in-vm.ps1 -Count N`: N cables at once, staggered exclusive loopbacks (cross-talk check), then back to one cable. 3 and 5 cables pass.
+  - The tester finds cables by hardware ID, not by name; with several cables pass `--device <instance id>`. `test-in-vm.ps1` and `stress-in-vm.ps1` expect exactly one cable.
+- **Known leftovers:** the sys/INF file names are still `simpleaudiosample.*`; `g_DoNotCreateDataFiles`/`g_DisableToneGenerator` in `adapter.cpp` are now unused.
 
-Open M1 item: the name Windows shows for an endpoint ("Speakers", "Microphone array", …) comes from the topology pin category/name GUID plus the device description, not only from the `szPname` filter names. Check which one sets "CABLE Input" / "CABLE Output" in `mmsys.cpl`, then make that string per-cable in M3.
+Endpoint naming (checked in the VM, 2026-12-05): the INF `szPname` strings are not what `mmsys.cpl` shows. The part in parentheses is the devnode FriendlyName (now set per cable by the driver); the part before it comes from the topology bridge pin: its Name GUID with a `MediaCategories` entry, except that category `KSNODETYPE_SPEAKER` always shows "Speakers".

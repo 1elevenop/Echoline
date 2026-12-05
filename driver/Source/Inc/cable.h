@@ -53,6 +53,23 @@ Abstract:
 //
 #define VCABLE_DEFAULT_SAFETY_FRAMES    (VCABLE_SAMPLE_RATE / 1000 + 1)
 
+// Largest SafetyFrames accepted from the registry: 500 ms. Above that the cable is useless
+// as a cable, and the ring (~1.37 s) must hold the margin plus the engine's buffering.
+#define VCABLE_MAX_SAFETY_FRAMES        (VCABLE_SAMPLE_RATE / 2)
+
+//
+// Per-cable configuration, from the devnode's "Device Parameters" key (one root devnode
+// per cable). Missing or invalid values fall back to the defaults. The format values are
+// checked against the v1 locked format; other formats arrive in M6.
+//   CableName      REG_SZ     1..63 chars       default "CABLE"
+//   SampleRate     REG_DWORD  48000 only (v1)
+//   BitsPerSample  REG_DWORD  16 only (v1)
+//   Channels       REG_DWORD  2 only (v1)
+//   SafetyFrames   REG_DWORD  49 .. 24000       default 49 (1 ms + 1 frame)
+//
+#define VCABLE_MAX_NAME_CHARS           63
+#define VCABLE_DEFAULT_NAME             L"CABLE"
+
 #define VCABLE_POOLTAG                  'lbaC'
 
 class CCable

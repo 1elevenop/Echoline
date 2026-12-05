@@ -15,9 +15,12 @@ Abstract:
 
 #include <initguid.h>
 #include "definitions.h"
+#include <devpkey.h>
 #include "hw.h"
 #include "endpoints.h"
 #include "cable.h"
+#include "trace.h"
+#include "common.tmh"
 
 //=============================================================================
 // Classes
@@ -43,6 +46,9 @@ class CAdapterCommon :
 
         DWORD                   m_dwIdleRequests;
         CCable*                 m_pCable;               // Virtual cable (non-paged).
+        WCHAR                   m_CableName[VCABLE_MAX_NAME_CHARS + 1];
+
+        NTSTATUS ReadCableConfig(_Out_ PULONG SafetyFrames);
 
     public:
         //=====================================================================
@@ -224,6 +230,7 @@ class CAdapterCommon :
         STDMETHODIMP_(VOID) Cleanup();
 
         STDMETHODIMP_(CCable*) GetCable() { return m_pCable; }
+        STDMETHODIMP_(PCWSTR)  GetCableName() { return m_CableName; }
 
         //=====================================================================
         // friends
@@ -553,6 +560,7 @@ Return Value:
     m_PowerState            = PowerDeviceD0;
     m_pHW                   = NULL;
     m_pPortClsEtwHelper     = NULL;
+    RtlStringCchCopyW(m_CableName, ARRAYSIZE(m_CableName), VCABLE_DEFAULT_NAME);
 
     InitializeListHead(&m_SubdeviceCache);
 
@@ -605,7 +613,10 @@ Return Value:
     }
     IF_FAILED_JUMP(ntStatus, Done);
 
-    ntStatus = m_pCable->Initialize(VCABLE_SAMPLE_RATE, VCABLE_BLOCK_ALIGN, VCABLE_DEFAULT_SAFETY_FRAMES);
+    ULONG safetyFrames = VCABLE_DEFAULT_SAFETY_FRAMES;
+    (void)ReadCableConfig(&safetyFrames);    // a missing or bad value only means defaults
+
+    ntStatus = m_pCable->Initialize(VCABLE_SAMPLE_RATE, VCABLE_BLOCK_ALIGN, safetyFrames);
     IF_FAILED_ACTION_JUMP(
         ntStatus,
         DPF(D_ERROR, ("CCable::Initialize failed, 0x%x", ntStatus)),
@@ -615,6 +626,113 @@ Done:
 
     return ntStatus;
 } // Init
+
+//=============================================================================
+// Reads one REG_DWORD; returns FALSE if missing or of another type.
+#pragma code_seg("PAGE")
+static BOOLEAN QueryRegDword(_In_ HANDLE Key, _In_ PCWSTR Name, _Out_ PULONG Value)
+{
+    PAGED_CODE();
+    *Value = 0;
+    UNICODE_STRING name;
+    RtlInitUnicodeString(&name, Name);
+    UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+    PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+    ULONG got = 0;
+    NTSTATUS st = ZwQueryValueKey(Key, &name, KeyValuePartialInformation, info, sizeof(buf), &got);
+    if (!NT_SUCCESS(st) || info->Type != REG_DWORD || info->DataLength != sizeof(ULONG))
+    {
+        return FALSE;
+    }
+    *Value = *(PULONG)info->Data;
+    return TRUE;
+}
+
+//=============================================================================
+// Per-cable configuration from this devnode's "Device Parameters" key (see cable.h).
+// Fills m_CableName and *SafetyFrames; anything missing or invalid keeps its default.
+#pragma code_seg("PAGE")
+NTSTATUS
+CAdapterCommon::ReadCableConfig
+(
+    _Out_ PULONG SafetyFrames
+)
+{
+    PAGED_CODE();
+    *SafetyFrames = VCABLE_DEFAULT_SAFETY_FRAMES;
+
+    HANDLE key = NULL;
+    NTSTATUS ntStatus = IoOpenDeviceRegistryKey(m_pPhysicalDeviceObject, PLUGPLAY_REGKEY_DEVICE, KEY_READ, &key);
+    if (!NT_SUCCESS(ntStatus))
+    {
+        TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE, "No Device Parameters key (%!STATUS!); using defaults", ntStatus);
+        return ntStatus;
+    }
+
+    // CableName (REG_SZ). The buffer holds the longest allowed name plus its terminator.
+    {
+        UNICODE_STRING name;
+        RtlInitUnicodeString(&name, L"CableName");
+        UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + (VCABLE_MAX_NAME_CHARS + 1) * sizeof(WCHAR)];
+        PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
+        ULONG got = 0;
+        NTSTATUS st = ZwQueryValueKey(key, &name, KeyValuePartialInformation, info, sizeof(buf), &got);
+        if (NT_SUCCESS(st) && info->Type == REG_SZ && info->DataLength >= sizeof(WCHAR))
+        {
+            // Copy at most the data length; the stored string may or may not be terminated.
+            WCHAR tmp[VCABLE_MAX_NAME_CHARS + 1] = {};
+            size_t chars = min((size_t)info->DataLength / sizeof(WCHAR), (size_t)VCABLE_MAX_NAME_CHARS);
+            RtlCopyMemory(tmp, info->Data, chars * sizeof(WCHAR));
+            tmp[chars] = L'\0';
+            size_t len = 0;
+            if (NT_SUCCESS(RtlStringCchLengthW(tmp, ARRAYSIZE(tmp), &len)) && len > 0)
+            {
+                RtlStringCchCopyW(m_CableName, ARRAYSIZE(m_CableName), tmp);
+            }
+        }
+        else if (st != STATUS_OBJECT_NAME_NOT_FOUND)
+        {
+            // Wrong type, empty, or longer than VCABLE_MAX_NAME_CHARS (STATUS_BUFFER_OVERFLOW).
+            TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE, "CableName invalid or too long (%!STATUS!); using default", st);
+        }
+    }
+
+    // Format: only the v1 locked format exists until M6. Anything else is reported and ignored.
+    ULONG rate = 0, bits = 0, ch = 0;
+    BOOLEAN hasRate = QueryRegDword(key, L"SampleRate", &rate);
+    BOOLEAN hasBits = QueryRegDword(key, L"BitsPerSample", &bits);
+    BOOLEAN hasCh   = QueryRegDword(key, L"Channels", &ch);
+    if ((hasRate && rate != VCABLE_SAMPLE_RATE) || (hasBits && bits != VCABLE_BITS_PER_SAMPLE) || (hasCh && ch != VCABLE_CHANNELS))
+    {
+        TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE,
+                    "Configured format %lu Hz %lu-bit %lu ch is not supported yet; using 48000 Hz 16-bit 2 ch",
+                    rate, bits, ch);
+    }
+
+    // SafetyFrames: never below 1 ms + 1 frame (see cable.h), never above 500 ms.
+    ULONG safety = 0;
+    if (QueryRegDword(key, L"SafetyFrames", &safety))
+    {
+        ULONG clamped = max((ULONG)VCABLE_DEFAULT_SAFETY_FRAMES, min(safety, (ULONG)VCABLE_MAX_SAFETY_FRAMES));
+        if (clamped != safety)
+        {
+            TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE, "SafetyFrames %lu out of range; using %lu", safety, clamped);
+        }
+        *SafetyFrames = clamped;
+    }
+
+    ZwClose(key);
+
+    // The device's friendly name is the part Windows shows in parentheses after each
+    // endpoint name ("Speakers (<CableName>)"). Set it before the endpoints are registered;
+    // a device restart picks up a new name.
+    NTSTATUS st = IoSetDevicePropertyData(m_pPhysicalDeviceObject, &DEVPKEY_Device_FriendlyName, LOCALE_NEUTRAL,
+                                          PLUGPLAY_PROPERTY_PERSISTENT, DEVPROP_TYPE_STRING,
+                                          (ULONG)((wcslen(m_CableName) + 1) * sizeof(WCHAR)), m_CableName);
+    TraceEvents(NT_SUCCESS(st) ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_WARNING, TRACE_CABLE,
+                "Cable '%ws': safety %lu frames, friendly name set %!STATUS!", m_CableName, *SafetyFrames, st);
+    return STATUS_SUCCESS;
+}
 
 //=============================================================================
 #pragma code_seg("PAGE")

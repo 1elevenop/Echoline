@@ -59,10 +59,14 @@ $devStateSb = {
     $code = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_ProblemCode' -ErrorAction SilentlyContinue).Data
     "$($d.Status)/$code"
 }
-# Cable endpoints that are present inside the VM.
+# Cable endpoints that are present inside the VM. Endpoint names end in "(<cable name>)",
+# and the cable name is the device's friendly name (set by the driver from CableName).
 $endpointsSb = {
+    $d = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'ROOT\VirtualAudioCable' })
+    if (-not $d) { return 0 }
+    $suffix = "($($d[0].FriendlyName))"
     @(Get-PnpDevice -Class AudioEndpoint -PresentOnly -ErrorAction SilentlyContinue |
-        Where-Object { $_.FriendlyName -match 'Virtual Audio Cable' }).Count
+        Where-Object { $_.FriendlyName.EndsWith($suffix) }).Count
 }
 function DevState { VM $devStateSb }
 
@@ -215,11 +219,11 @@ try {
     Row '6.3' 'Switch default device while playing' {
         # Needs a second playback device. In this VM that is 'Remote Audio', which exists only
         # while someone is connected through VMConnect in an enhanced session.
-        $r = VM { $t = & C:\vcable\vcable_test.exe --switch-default 5 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE } }
+        $r = VM { $t = & C:\vcable\vcable_test.exe --switch-default 5 --exclusive 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE } }
         Log "---- 6.3 output (rc=$($r.Rc)):`n$($r.Text)"
         switch ($r.Rc) {
             0 { Add-Result '6.3' 'Switch default device' 'PASS' '5 switches cable <-> other device while playing; loopback bit-exact after' }
-            3 { Add-Result '6.3' 'Switch default device' 'SKIP' 'no second playback device; connect to the VM in an enhanced session and rerun (or run C:\vcable\vcable_test.exe --switch-default 5 in the VM window)' }
+            3 { Add-Result '6.3' 'Switch default device' 'SKIP' 'no second playback device; connect to the VM in an enhanced session and rerun (or run C:\vcable\vcable_test.exe --switch-default 5 --exclusive in the VM window)' }
             default { Add-Result '6.3' 'Switch default device' 'FAIL' "exit $($r.Rc), see log" }
         }
     }
