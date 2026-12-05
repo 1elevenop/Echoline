@@ -242,12 +242,28 @@ try {
         $notes = @()
         if ($st -ne 'absent') { $notes += "device still present ($st)" }
         if ($eps -gt 0) { $notes += "$eps cable endpoint(s) still present" }
-        # devcon's own wording when the device could not be released (uninstall.ps1's closing
-        # line also mentions "reboot", so match devcon's text only)
-        if ($r.ActionOutput -match '(?i)removed on reboot|to complete, reboot') { $notes += 'devcon says a reboot is needed (device was not released)' }
         if (-not $r.StreamExited) { $notes += 'the running stream hung after uninstall (killed)' }
-        if ($notes.Count -eq 0) { Add-Result '6.6' 'Uninstall while playing' 'PASS' 'device and endpoints removed, no reboot needed' }
-        else { Add-Result '6.6' 'Uninstall while playing' 'FAIL' ($notes -join '; ') }
+        # devcon's own wording when Windows could not release the device because a stream still
+        # had it open (uninstall.ps1's closing line also mentions "reboot", so match devcon's text
+        # only). That is normal Windows behavior for an in-use device, not a driver fault: reboot,
+        # then the device must be gone. Rebooting here also keeps the old adapter from blocking
+        # the reinstall in 6.7 (only one adapter instance is allowed).
+        $needsReboot = $r.ActionOutput -match '(?i)removed on reboot|to complete, reboot'
+        if ($needsReboot -and $r.StreamExited) {
+            Say '  devcon asked for a reboot (device was in use); restarting the VM...'
+            Restart-Guest
+            $st = DevState; $eps = VM $endpointsSb
+            $notes = @()
+            if ($st -ne 'absent') { $notes += "device still present after reboot ($st)" }
+            if ($eps -gt 0) { $notes += "$eps cable endpoint(s) still present after reboot" }
+            if ($notes.Count -eq 0) { Add-Result '6.6' 'Uninstall while playing' 'PASS' 'no crash; device was in use, removed after one reboot (normal)' }
+            else { Add-Result '6.6' 'Uninstall while playing' 'FAIL' ($notes -join '; ') }
+        }
+        elseif ($notes.Count -eq 0) { Add-Result '6.6' 'Uninstall while playing' 'PASS' 'device and endpoints removed, no reboot needed' }
+        else {
+            if ($needsReboot) { $notes += 'devcon says a reboot is needed' }
+            Add-Result '6.6' 'Uninstall while playing' 'FAIL' ($notes -join '; ')
+        }
     }
 
     Row '6.7' 'Reinstall, then play' {

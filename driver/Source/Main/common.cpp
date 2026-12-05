@@ -386,7 +386,10 @@ Return Value:
     if (InterlockedCompareExchange(&CAdapterCommon::m_AdapterInstances, 1, 0) != 0)
     {
         ntStatus = STATUS_DEVICE_BUSY;
-        DPF(D_ERROR, ("NewAdapterCommon failed, only one instance is allowed"));
+        // D_TERSE, not D_ERROR: in Debug builds D_ERROR calls DbgBreakPoint, which blue-screens
+        // a machine with no debugger. A second adapter (old one not yet released) is an
+        // expected, recoverable case: just fail with STATUS_DEVICE_BUSY.
+        DPF(D_TERSE, ("NewAdapterCommon failed, only one instance is allowed"));
         goto Done;
     }
     

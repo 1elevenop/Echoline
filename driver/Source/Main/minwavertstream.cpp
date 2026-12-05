@@ -325,7 +325,20 @@ Return Value:
         }
         else
         {
-            DPF(D_ERROR, ("Stream format does not match the cable; stream is detached"));
+            // D_TERSE, not D_ERROR: D_ERROR breaks into the debugger in Debug builds, which
+            // blue-screens a machine with no debugger attached.
+            DPF(D_TERSE, ("Stream format does not match the cable; stream is detached (%u Hz, block %u)",
+                          m_pWfExt->Format.nSamplesPerSec, m_pWfExt->Format.nBlockAlign));
+            if (pCable != NULL)
+            {
+                pCable->NoteDetachedStream();
+            }
+            if (pAdapterComm != NULL)
+            {
+                // Major glitch code 100: stream detached from the cable (format mismatch).
+                pAdapterComm->WriteEtwEvent(eMINIPORT_GLITCH_REPORT,
+                    m_pWfExt->Format.nSamplesPerSec, m_pWfExt->Format.nBlockAlign, 100, m_bCapture ? 1 : 0);
+            }
         }
     }
 
@@ -1216,7 +1229,18 @@ NTSTATUS CMiniportWaveRTStream::SetState
                 }
                 if (!NT_SUCCESS(cableStatus))
                 {
-                    DPF(D_ERROR, ("Cable registration failed, 0x%x", cableStatus));
+                    // Not D_ERROR (that breaks into the debugger / blue-screens without one).
+                    // Typical cause: a second render or capture stream while one already owns
+                    // that side of the cable (counted in CCable::GetBusyRejects). This stream
+                    // then plays/records nothing, so report it as a glitch.
+                    DPF(D_TERSE, ("Cable registration failed, 0x%x (%s)", cableStatus, m_bCapture ? "capture" : "render"));
+                    PADAPTERCOMMON pAdapterComm = m_pMiniport->GetAdapterCommObj();
+                    if (pAdapterComm != NULL)
+                    {
+                        // Major glitch code 101: stream could not join the cable.
+                        pAdapterComm->WriteEtwEvent(eMINIPORT_GLITCH_REPORT,
+                            m_ullLinearPosition, (ULONG)cableStatus, 101, m_bCapture ? 1 : 0);
+                    }
                 }
             }
 

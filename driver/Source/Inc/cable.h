@@ -124,6 +124,12 @@ public:
     // Diagnostics (read without the lock; values are monotonic counters).
     ULONGLONG GetUnderrunFrames() const      { return m_Core.UnderrunFrames; }
     ULONGLONG GetRenderSkippedFrames() const { return m_Core.RenderSkippedFrames; }
+    ULONGLONG GetBusyRejects() const         { return m_Core.BusyRejects; }       // 2nd stream refused
+    LONG      GetDetachedStreams() const     { return m_DetachedStreams; }         // format mismatch
+
+    // A stream whose format does not match the cable stays detached (records silence or
+    // discards what it plays). Counted so it is never silent without a trace.
+    VOID NoteDetachedStream()                { InterlockedIncrement(&m_DetachedStreams); }
 
 private:
     KSPIN_LOCK      m_Lock;
@@ -131,6 +137,7 @@ private:
     PVOID           m_RingMemory;
     ULONG           m_SampleRate;
     ULONG           m_BlockAlign;
+    volatile LONG   m_DetachedStreams = 0;
 };
 
 typedef CCable* PCCABLE;

@@ -23,6 +23,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <endpointvolume.h>
+#include <devicetopology.h>
 #include <audiopolicy.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmsystem.h>
@@ -91,6 +92,7 @@ struct Endpoint
 {
     IMMDevice* dev = nullptr;
     std::wstring name;
+    std::wstring adapter;            // PnP instance ID of the cable device that owns this endpoint
 };
 
 static std::wstring DeviceName(IMMDevice* dev)
@@ -116,7 +118,38 @@ static bool ContainsI(const std::wstring& hay, const std::wstring& needle)
     return a.find(b) != std::wstring::npos;
 }
 
-static bool FindEndpoint(IMMDeviceEnumerator* en, EDataFlow flow, const std::wstring& match, Endpoint& out, bool list)
+// PnP instance ID of the device (adapter) behind an endpoint, e.g. ROOT\MEDIA\0000.
+// Endpoint -> its connector -> the KS filter it is wired to; that filter's device ID is an
+// interface path like "\\?\root#media#0000#{guid}\wave". Empty if it cannot be read.
+static std::wstring AdapterId(IMMDevice* dev)
+{
+    std::wstring id;
+    IDeviceTopology* topo = nullptr; IConnector* conn = nullptr; IConnector* other = nullptr;
+    IPart* part = nullptr; IDeviceTopology* filter = nullptr; LPWSTR raw = nullptr;
+    if (SUCCEEDED(dev->Activate(__uuidof(IDeviceTopology), CLSCTX_ALL, nullptr, (void**)&topo)) &&
+        SUCCEEDED(topo->GetConnector(0, &conn)) &&
+        SUCCEEDED(conn->GetConnectedTo(&other)) &&
+        SUCCEEDED(other->QueryInterface(__uuidof(IPart), (void**)&part)) &&
+        SUCCEEDED(part->GetTopologyObject(&filter)) &&
+        SUCCEEDED(filter->GetDeviceId(&raw)) && raw)
+    {
+        std::wstring s = raw;
+        size_t a = s.find(L"\\\\?\\");
+        if (a != std::wstring::npos)
+        {
+            a += 4;
+            size_t b = s.find(L"#{", a);
+            id = s.substr(a, b == std::wstring::npos ? std::wstring::npos : b - a);
+            for (auto& c : id) c = (c == L'#') ? L'\\' : towupper(c);
+        }
+        CoTaskMemFree(raw);
+    }
+    SafeRelease(filter); SafeRelease(part); SafeRelease(other); SafeRelease(conn); SafeRelease(topo);
+    return id;
+}
+
+// All active endpoints of one direction whose name contains `match`.
+static bool FindEndpoints(IMMDeviceEnumerator* en, EDataFlow flow, const std::wstring& match, std::vector<Endpoint>& out, bool list)
 {
     IMMDeviceCollection* col = nullptr;
     CHECK_HR(en->EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE, &col), L"EnumAudioEndpoints");
@@ -126,13 +159,15 @@ static bool FindEndpoint(IMMDeviceEnumerator* en, EDataFlow flow, const std::wst
         IMMDevice* d = nullptr;
         if (FAILED(col->Item(i, &d))) continue;
         std::wstring nm = DeviceName(d);
-        if (list) wprintf(L"  %s: %s\n", flow == eRender ? L"playback " : L"recording", nm.c_str());
-        if (!out.dev && ContainsI(nm, match)) { out.dev = d; out.name = nm; }
+        std::wstring ad = AdapterId(d);
+        if (list) wprintf(L"  %s: %s  [%s]\n", flow == eRender ? L"playback " : L"recording", nm.c_str(), ad.empty() ? L"?" : ad.c_str());
+        if (ContainsI(nm, match)) { Endpoint e; e.dev = d; e.name = nm; e.adapter = ad; out.push_back(e); }
         else d->Release();
     }
     col->Release();
-    return out.dev != nullptr;
+    return !out.empty();
 }
+static void ReleaseAll(std::vector<Endpoint>& v) { for (auto& e : v) SafeRelease(e.dev); v.clear(); }
 
 // ---------------------------------------------------------------- volume (100 %, unmuted; restore later)
 struct VolumeGuard
@@ -407,18 +442,38 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en)))
     { fwprintf(stderr, L"ERROR: cannot create MMDeviceEnumerator\n"); return 2; }
 
-    Endpoint rEp, cEp;
-    if (listOnly) wprintf(L"Active audio endpoints:\n");
-    bool rOk = FindEndpoint(en, eRender, renderMatch, rEp, listOnly);
-    bool cOk = FindEndpoint(en, eCapture, captureMatch, cEp, listOnly);
+    std::vector<Endpoint> rAll, cAll;
+    if (listOnly) wprintf(L"Active audio endpoints [owning device]:\n");
+    bool rOk = FindEndpoints(en, eRender, renderMatch, rAll, listOnly);
+    bool cOk = FindEndpoints(en, eCapture, captureMatch, cAll, listOnly);
     en->Release();
-    if (listOnly) { if (rEp.dev) rEp.dev->Release(); if (cEp.dev) cEp.dev->Release(); return 0; }
+    if (listOnly) { ReleaseAll(rAll); ReleaseAll(cAll); return 0; }
     if (!rOk || !cOk)
     {
         fwprintf(stderr, L"ERROR: cable endpoints not found (render match '%s': %s, capture match '%s': %s). Try --list.\n",
                  renderMatch.c_str(), rOk ? L"ok" : L"missing", captureMatch.c_str(), cOk ? L"ok" : L"missing");
+        ReleaseAll(rAll); ReleaseAll(cAll);
         return 2;
     }
+    // Play and record must hit the SAME cable device: two cable devices have two separate
+    // rings, so a mixed pair records pure silence. With more than one cable present the
+    // result would be ambiguous, so refuse to run.
+    std::vector<std::wstring> adapters;
+    for (auto* v : { &rAll, &cAll })
+        for (auto& e : *v)
+            if (std::find(adapters.begin(), adapters.end(), e.adapter) == adapters.end()) adapters.push_back(e.adapter);
+    if (rAll.size() > 1 || cAll.size() > 1 || adapters.size() > 1)
+    {
+        fwprintf(stderr, L"ERROR: more than one cable device is present (%u playback, %u recording endpoint(s) on %u device(s)).\n"
+                         L"       Remove the extra one or reboot (an uninstalled cable can stay until reboot). Try --list.\n",
+                 (unsigned)rAll.size(), (unsigned)cAll.size(), (unsigned)adapters.size());
+        ReleaseAll(rAll); ReleaseAll(cAll);
+        return 2;
+    }
+    if (adapters[0].empty()) wprintf(L"warning: could not read the cable's device ID; assuming one cable.\n");
+    Endpoint rEp = rAll[0], cEp = cAll[0];
+    rAll.clear(); cAll.clear();      // ownership moves to rEp / cEp (released at the end)
+    wprintf(L"Cable device: %s\n", adapters[0].empty() ? L"?" : adapters[0].c_str());
     wprintf(L"Playback  (Input):  %s\nRecording (Output): %s\n", rEp.name.c_str(), cEp.name.c_str());
     wprintf(L"Mode: %s\n", g_exclusive ? L"EXCLUSIVE (48 kHz 16-bit straight to the driver, Windows mixer bypassed)"
                                        : L"shared (through the Windows audio engine, like normal apps)");

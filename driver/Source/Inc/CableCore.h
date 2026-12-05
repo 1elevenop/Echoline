@@ -61,6 +61,7 @@ typedef struct _CABLE_CORE
 
     unsigned long long  UnderrunFrames;      // capture read frames render had not provided yet
     unsigned long long  RenderSkippedFrames; // render frames dropped: cable not advanced in time
+    unsigned long long  BusyRejects;         // 2nd render/capture stream refused (it plays/records nothing)
 } CABLE_CORE;
 
 static __inline long long CableCore_FrameAt(const CABLE_CORE* C, long long Qpc)
@@ -127,6 +128,7 @@ static __inline int CableCore_RegisterRender(
     }
     if (C->RenderOwner != 0 && C->RenderOwner != Owner)
     {
+        C->BusyRejects++;
         return CABLE_CORE_EBUSY;
     }
 
@@ -155,6 +157,7 @@ static __inline int CableCore_RegisterCapture(
     }
     if (C->CaptureOwner != 0 && C->CaptureOwner != Owner)
     {
+        C->BusyRejects++;
         return CABLE_CORE_EBUSY;
     }
 

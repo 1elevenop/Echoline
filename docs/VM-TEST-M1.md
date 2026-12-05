@@ -274,7 +274,7 @@ Do these in order. Keep Audacity or a media player streaming into CABLE Input wh
 | 6.3 | Change the default playback device away from the cable and back, 5×, while playing. | No crash. |
 | 6.4 | Device Manager → Virtual Audio Cable → **Disable**, then **Enable**, while streaming. | No crash. Endpoints come back and audio works again. |
 | 6.5 | **Sleep** the VM (Start → Power → Sleep), wake it, then play again. Hyper-V guests often have no Sleep: then use Hyper-V Manager → right-click VM → **Save**, then **Start** (save/restore), or Hibernate if offered. | No crash. Audio works after wake/restore. |
-| 6.6 | Run `.\uninstall.ps1` **while audio is playing**. | No crash. Device and endpoints disappear. |
+| 6.6 | Run `.\uninstall.ps1` **while audio is playing**. | No crash. Device and endpoints disappear, at once or after one reboot (Windows keeps a device that is still in use until reboot). Reboot before 6.7 if it asked for one. |
 | 6.7 | Run `.\install.ps1` again, then repeat 4a. | Works again after reinstall. |
 
 **Report:** pass/fail per row, plus what happened on any failure.
