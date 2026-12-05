@@ -17,10 +17,22 @@ public partial class App : Application
     private Forms.NotifyIcon? _tray;
     private MainWindow? _window;
 
+    // One copy per user session. A second launch signals the first one to show its window, then exits.
+    private const string InstanceName = @"Local\Echoline.Manager";
+    private Mutex? _instance;
+    private EventWaitHandle? _showSignal;
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        bool screenshots = e.Args.Contains("--shot", StringComparer.OrdinalIgnoreCase);
+        if (!screenshots && !ClaimSingleInstance())
+        {
+            Shutdown();
+            return;
+        }
         var settings = AppSettings.Load();
         ThemeManager.Apply(settings.Theme);
         ThemeManager.WatchSystem();
@@ -52,12 +64,46 @@ public partial class App : Application
         if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)) ShowWindow();
     }
 
+    /// <summary>
+    /// True when this is the only copy. Otherwise wakes the running copy (it shows its window) and returns false.
+    /// </summary>
+    private bool ClaimSingleInstance()
+    {
+        _instance = new Mutex(true, InstanceName, out bool first);
+        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");
+        if (!first)
+        {
+            _showSignal.Set();
+            _showSignal.Dispose();
+            _instance.Dispose();
+            _instance = null;
+            return false;
+        }
+
+        var listener = new Thread(() =>
+        {
+            try
+            {
+                while (_showSignal.WaitOne())
+                    Dispatcher.BeginInvoke(ShowWindow);
+            }
+            catch (ObjectDisposedException) { }
+        })
+        { IsBackground = true, Name = "Echoline single instance" };
+        listener.Start();
+        return true;
+    }
+
     private void ShowWindow()
     {
         if (_window == null) return;
         _window.Show();
         if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal;
         _window.Activate();
+        // Activate alone can leave the window behind others when another app has focus.
+        _window.Topmost = true;
+        _window.Topmost = false;
+        _window.Focus();
     }
 
     public void ExitApp()
@@ -79,6 +125,9 @@ public partial class App : Application
             _tray.Dispose();
             _tray = null;
         }
+        _instance?.ReleaseMutex();
+        _instance?.Dispose();
+        _instance = null;
         Shutdown();
     }
 
