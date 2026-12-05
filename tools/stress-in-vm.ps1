@@ -170,6 +170,7 @@ try {
             # Recovery point: if Verifier makes the VM blue-screen on every boot, restore this.
             Say "  checkpoint 'pre-stress-verifier' (recovery point)..."
             Checkpoint-VM -Name $VMName -SnapshotName 'pre-stress-verifier'
+            Open-Session      # the checkpoint breaks the PowerShell Direct session; reconnect
             $o = VM { verifier.exe /standard /driver SimpleAudioSample.sys 2>&1 | Out-String }
             Log $o
             $script:verifierOn = $true      # set before the reboot, so 'finally' always resets it
