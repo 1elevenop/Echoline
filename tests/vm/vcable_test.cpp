@@ -14,7 +14,8 @@
 //      A stream the driver refused (2nd stream on one side) or detached (format
 //      mismatch) plays/records only silence, so either counter going up = FAIL.
 //
-// Usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list]
+// Usage: vcable_test.exe [--seconds N] [--exclusive] [--device <instance id part>]
+//                        [--render <name part>] [--capture <name part>] [--list]
 //                        [--switch-default N]   (stress row 6.3: flip the default playback device
 //                                                 between the cable and another device N times while
 //                                                 playing, then run a 10 s loopback)
@@ -289,6 +290,9 @@ struct Stream
 // (48 kHz 16-bit stereo). The Windows mixer, its effects, limiter and float conversion are
 // all bypassed, so whatever differs between played and recorded frames is the driver's.
 static bool g_exclusive = false;
+// --device <instance id part>: test only the cable whose device instance ID contains this
+// (e.g. ROOT\MEDIA\0001), for machines with several cables.
+static std::wstring g_deviceMatch;
 
 static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
 {
@@ -660,6 +664,16 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     bool rOk = FindEndpoints(en, eRender, renderMatch, rAll, listOnly);
     bool cOk = FindEndpoints(en, eCapture, captureMatch, cAll, listOnly);
     en->Release();
+    if (!g_deviceMatch.empty())      // --device: keep only endpoints of that cable devnode
+    {
+        for (auto* v : { &rAll, &cAll })
+        {
+            std::vector<Endpoint> keep;
+            for (auto& e : *v) { if (ContainsI(e.adapter, g_deviceMatch)) keep.push_back(e); else SafeRelease(e.dev); }
+            *v = keep;
+        }
+        rOk = !rAll.empty(); cOk = !cAll.empty();
+    }
     if (listOnly) { ReleaseAll(rAll); ReleaseAll(cAll); return 0; }
     if (!rOk || !cOk)
     {
@@ -953,7 +967,8 @@ int wmain(int argc, wchar_t** argv)
         else if (s == L"--list") list = true;
         else if (s == L"--exclusive") g_exclusive = true;
         else if (s == L"--switch-default" && a + 1 < argc) switchCycles = _wtoi(argv[++a]);
-        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list] [--switch-default N]\n"); return 2; }
+        else if (s == L"--device" && a + 1 < argc) g_deviceMatch = argv[++a];
+        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--device <instance id part>] [--render <name part>] [--capture <name part>] [--list] [--switch-default N]\n"); return 2; }
     }
     if (seconds < 3) seconds = 3;
     if (seconds > 1200) seconds = 1200;

@@ -16,16 +16,9 @@ Abstract:
 #include <initguid.h>
 #include "definitions.h"
 #include "hw.h"
-#include "savedata.h"
 #include "endpoints.h"
 #include "cable.h"
 
-//-----------------------------------------------------------------------------
-// CSaveData statics
-//-----------------------------------------------------------------------------
-
-PSAVEWORKER_PARAM       CSaveData::m_pWorkItems = NULL;
-PDEVICE_OBJECT          CSaveData::m_pDeviceObject = NULL;
 //=============================================================================
 // Classes
 //=============================================================================
@@ -47,8 +40,6 @@ class CAdapterCommon :
 
         PCSimpleAudioSampleHW   m_pHW;                  // Virtual Simple Audio Sample HW object
         PPORTCLSETWHELPER       m_pPortClsEtwHelper;
-
-        static LONG             m_AdapterInstances;     // # of adapter objects.
 
         DWORD                   m_dwIdleRequests;
         CCable*                 m_pCable;               // Virtual cable (non-paged).
@@ -296,10 +287,6 @@ typedef struct _MINIPAIR_UNKNOWN
 
 #define MAX_DEVICE_REG_KEY_LENGTH 0x100
 
-//
-// Used to implement the singleton pattern.
-//
-LONG  CAdapterCommon::m_AdapterInstances = 0;
 
 
 
@@ -379,20 +366,8 @@ Return Value:
 
     NTSTATUS ntStatus;
 
-    //
-    // This sample supports only one instance of this object.
-    // (b/c of CSaveData's static members and Bluetooth HFP logic). 
-    //
-    if (InterlockedCompareExchange(&CAdapterCommon::m_AdapterInstances, 1, 0) != 0)
-    {
-        ntStatus = STATUS_DEVICE_BUSY;
-        // D_TERSE, not D_ERROR: in Debug builds D_ERROR calls DbgBreakPoint, which blue-screens
-        // a machine with no debugger. A second adapter (old one not yet released) is an
-        // expected, recoverable case: just fail with STATUS_DEVICE_BUSY.
-        DPF(D_TERSE, ("NewAdapterCommon failed, only one instance is allowed"));
-        goto Done;
-    }
-    
+    // One adapter object per cable devnode: any number of cables can exist at once.
+
     //
     // Allocate an adapter object.
     //
@@ -450,7 +425,6 @@ Return Value:
         m_pCable = NULL;
     }
     
-    CSaveData::DestroyWorkItems();
     SAFE_RELEASE(m_pPortClsEtwHelper);
     SAFE_RELEASE(m_pServiceGroupWave);
  
@@ -460,8 +434,6 @@ Return Value:
         m_WdfDevice = NULL;
     }
 
-    InterlockedDecrement(&CAdapterCommon::m_AdapterInstances);
-    ASSERT(CAdapterCommon::m_AdapterInstances == 0);
 } // ~CAdapterCommon  
 
 //=============================================================================
@@ -639,12 +611,6 @@ Return Value:
         DPF(D_ERROR, ("CCable::Initialize failed, 0x%x", ntStatus)),
         Done);
 
-    //
-    // Initialize SaveData class.
-    //
-    CSaveData::SetDeviceObject(DeviceObject);   //device object is needed by CSaveData
-    ntStatus = CSaveData::InitializeWorkItems(DeviceObject);
-    IF_FAILED_JUMP(ntStatus, Done);
 Done:
 
     return ntStatus;
