@@ -1,18 +1,64 @@
-# Echoline
+<p align="center">
+  <img src="docs/brand/social-preview.png" alt="Echoline: virtual audio cables for Windows 11" width="860">
+</p>
 
-Free, open-source virtual audio cables for Windows 11.
+<p align="center">
+  <a href="https://github.com/1elevenop/Echoline/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/1elevenop/Echoline?color=8b5cf6"></a>
+  <a href="https://github.com/1elevenop/Echoline/actions/workflows/build.yml"><img alt="Build" src="https://github.com/1elevenop/Echoline/actions/workflows/build.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/github/license/1elevenop/Echoline?color=8b5cf6"></a>
+  <img alt="Windows 11 x64" src="https://img.shields.io/badge/Windows%2011-x64-0078D4">
+</p>
 
-Each cable adds two audio devices: whatever you play into **Input (*name*)** comes out of
-**Output (*name*)**, unchanged and with almost no delay (about 3 ms in low-latency mode).
-Make as many cables as you like, each with its own format (44.1 to 192 kHz, 16/24-bit or
-32-bit float, mono to 7.1), and watch their levels in the Echoline app.
+<p align="center">
+  <b>Free, open-source virtual audio cables for Windows 11.</b><br>
+  Play into <b>Input (<i>name</i>)</b>, record from <b>Output (<i>name</i>)</b>: same sound, bit for bit, about 3 ms later.
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cables-midnight.png">
-  <img alt="The Echoline app showing one cable with its Input and Output devices and level meters" src="docs/screenshots/cables-light.png">
-</picture>
+<p align="center">
+  <a href="https://github.com/1elevenop/Echoline/releases/latest"><b>Download</b></a> ·
+  <a href="docs/INSTALL.md"><b>Install guide</b></a> ·
+  <a href="#before-you-install-read-the-limitations"><b>Limitations</b></a> ·
+  <a href="#build-from-source"><b>Build</b></a>
+</p>
 
-Step-by-step guide: [docs/INSTALL.md](docs/INSTALL.md).
+<p align="center">
+  <img src="docs/screenshots/live-meters.gif" alt="The Echoline app with a cable streaming Spotify: the level meters move with the music" width="860">
+  <br><sub>Real recording: Spotify plays into a cable, another app records from it.</sub>
+</p>
+
+## Why Echoline
+
+| | |
+|---|---|
+| 🎚️ **As many cables as you want** | Each cable is its own pair of devices, with its own name. |
+| ⚡ **About 3 ms latency** | Low-latency mode for apps that use small audio periods. |
+| 🎯 **Bit-exact** | What goes in comes out unchanged, with silence when nothing plays. |
+| 🎛️ **Any format per cable** | 44.1 to 192 kHz; 16-bit, 24-bit or 32-bit float; mono to 7.1. |
+| 📊 **Live meters and glitch counters** | See which app plays into each cable and which app records from it. |
+| 🌗 **Light and Midnight themes** | Follows Windows, or pick one. Lives in the tray. |
+| ⌨️ **Command line too** | `echoline add`, `set`, `rename`, `status` for scripts. |
+| 🆓 **Free forever** | GPL-3.0. Nobody can sell a closed copy. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["🎵 App that plays<br/>Spotify, game, browser"] -->|plays into| I["Input (Game)"]
+    I --> C(["Echoline cable<br/>one clock, ring buffer"])
+    C --> O["Output (Game)"]
+    O -->|records from| B["🎙️ App that records<br/>OBS, Discord, Audacity"]
+```
+
+Both ends of a cable run on one shared clock, so they never drift apart and nothing is dropped
+or repeated. The driver never converts the audio: both ends always use the cable's own format.
+
+## Screenshots
+
+| Light | Midnight |
+|---|---|
+| <img src="docs/screenshots/cables-light.png" alt="Cables page, Light theme"> | <img src="docs/screenshots/streaming-midnight.png" alt="Cables page, Midnight theme, a cable streaming"> |
+| **Add a cable** | **Settings** |
+| <img src="docs/screenshots/add-cable-light.png" alt="Add a cable dialog" width="380"> | <img src="docs/screenshots/settings.png" alt="Settings page"> |
 
 ## Before you install: read the limitations
 
@@ -50,9 +96,21 @@ Install.cmd again repairs or updates the install and keeps your cables.
 
 ## Use
 
-- **Start menu > Echoline**: your cables with live level meters; add, change, restart or remove them.
-- **Command line** (`echoline help`): `echoline list`, `echoline add Game --rate 96000 --bits 24`,
-  `echoline status Game`, `echoline remove Game`. Changing cables needs an Administrator prompt.
+**Start menu > Echoline** shows your cables with live level meters. Add, change, restart or
+remove them there. Then pick **Input (*name*)** as the speaker in the app that plays, and
+**Output (*name*)** as the microphone in the app that records.
+
+The same from the command line (changing cables needs an Administrator prompt):
+
+```powershell
+echoline list                                  # all cables
+echoline add Game --rate 96000 --bits 24       # new cable: Input (Game) / Output (Game)
+echoline set Game --ch 6                       # change it to 5.1
+echoline status Game                           # live levels and glitch counters
+echoline remove Game
+```
+
+More in the [install guide](docs/INSTALL.md#6-everyday-use).
 
 ## Uninstall
 
