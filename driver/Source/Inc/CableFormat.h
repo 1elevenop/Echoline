@@ -87,13 +87,14 @@ static __inline int VCableFormat_Make(unsigned int Rate, unsigned int Bits, unsi
 }
 
 //
-// Safety margin between render and capture, in frames: at least 1 ms (rounded up to whole
-// frames) + 1 frame. The stream position math (ms-truncated, with a carry that survives
-// pause/run) can report a position up to that far ahead of the cable clock; with less, the
-// capture side reads frames render has not produced yet. tests/cable_sim_test.c proves this
-// margin at 44.1, 48, 96 and 192 kHz. 49 frames at 48 kHz, 46 at 44.1 kHz.
+// Safety margin between render and capture, in frames. M7: 2 frames at every rate.
+// The stream position is floor(elapsed time x rate) at 100 ns resolution (UpdatePosition), so it
+// is at most one frame ahead of the cable clock; with less margin the capture side would read
+// frames render has not produced yet. tests/cable_sim_test.c (100 ns mode) passes with 1 frame at
+// 44.1, 48, 96 and 192 kHz and packets down to 96 frames; 2 keeps one spare.
+// (Before M7 the sample's ms-truncated math needed 1 ms + 1 frame: 49 frames at 48 kHz.)
 //
-static __inline unsigned int VCableFormat_MinSafetyFrames(unsigned int Rate) { return (Rate + 999u) / 1000u + 1u; }
+static __inline unsigned int VCableFormat_MinSafetyFrames(unsigned int Rate) { (void)Rate; return 2u; }
 
 // Largest margin accepted: 500 ms. The ring (~1.37 s at every rate) must hold the margin plus
 // the audio engine's own buffering.

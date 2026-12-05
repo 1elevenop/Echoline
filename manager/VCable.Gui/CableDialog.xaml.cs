@@ -50,7 +50,7 @@ public partial class CableDialog : Window
     private void UpdateHint()
     {
         int rate = Value(RateBox);
-        SafetyHint.Text = $"{CableConfig.MinSafetyFrames(rate)} (about 1 ms, the lowest) to {CableConfig.MaxSafetyFrames(rate)} (500 ms) at {rate} Hz.";
+        SafetyHint.Text = $"{CableConfig.MinSafetyFrames(rate)} (the lowest) to {CableConfig.MaxSafetyFrames(rate)} (500 ms) at {rate} Hz.";
     }
 
     private void Ok_Click(object sender, RoutedEventArgs e)

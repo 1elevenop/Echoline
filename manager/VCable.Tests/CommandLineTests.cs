@@ -76,16 +76,16 @@ public class CableConfigTests
 
     [Fact] public void SafetyRangeMatchesTheDriver()
     {
-        // driver/Source/Inc/CableFormat.h: VCableFormat_MinSafetyFrames = ceil(rate/1000)+1, Max = rate/2
-        Assert.Equal(49, CableConfig.MinSafetyFrames(48000));
-        Assert.Equal(46, CableConfig.MinSafetyFrames(44100));
-        Assert.Equal(193, CableConfig.MinSafetyFrames(192000));
+        // driver/Source/Inc/CableFormat.h: VCableFormat_MinSafetyFrames = 2 (M7), Max = rate/2
+        Assert.Equal(2, CableConfig.MinSafetyFrames(48000));
+        Assert.Equal(2, CableConfig.MinSafetyFrames(44100));
+        Assert.Equal(2, CableConfig.MinSafetyFrames(192000));
         Assert.Equal(24000, CableConfig.MaxSafetyFrames(48000));
-        Assert.NotNull(CableConfig.ValidateSafetyFrames(48, 48000));
-        Assert.Null(CableConfig.ValidateSafetyFrames(49, 48000));
+        Assert.NotNull(CableConfig.ValidateSafetyFrames(1, 48000));
+        Assert.Null(CableConfig.ValidateSafetyFrames(2, 48000));
         Assert.Null(CableConfig.ValidateSafetyFrames(24000, 48000));
         Assert.NotNull(CableConfig.ValidateSafetyFrames(24001, 48000));
-        Assert.NotNull(CableConfig.ValidateSafetyFrames(100, 192000));
+        Assert.NotNull(CableConfig.ValidateSafetyFrames(96001, 192000));
     }
 
     [Fact] public void BlockAlignUsesA32BitContainerFor24Bit()

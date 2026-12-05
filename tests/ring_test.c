@@ -129,8 +129,8 @@ int main(void)
         CHECK(VCableFormat_Make(22050, 16, 2, &fm) != 0 && fm.SampleRate == 48000 && fm.BlockAlign == 4);  /* falls back as a whole */
         CHECK(VCableFormat_Make(48000, 32, 2, &fm) != 0);   /* float: not yet */
         CHECK(VCableFormat_Make(48000, 16, 3, &fm) != 0);
-        CHECK(VCableFormat_MinSafetyFrames(48000) == 49 && VCableFormat_MinSafetyFrames(44100) == 46);
-        CHECK(VCableFormat_MinSafetyFrames(192000) == 193 && VCableFormat_MaxSafetyFrames(48000) == 24000);
+        CHECK(VCableFormat_MinSafetyFrames(48000) == 2 && VCableFormat_MinSafetyFrames(44100) == 2);   /* M7 */
+        CHECK(VCableFormat_MinSafetyFrames(192000) == 2 && VCableFormat_MaxSafetyFrames(48000) == 24000);
         CHECK(VCableFormat_ChunkCount(44100) == 1024 && VCableFormat_ChunkCount(96000) == 2048 && VCableFormat_ChunkCount(192000) == 4096);
         /* the ring holds at least 1.3 s, more than the 500 ms maximum margin, at every rate */
         CHECK((long long)VCableFormat_ChunkCount(192000) * VCABLE_CHUNK_FRAMES >= 192000LL * 13 / 10);

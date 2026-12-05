@@ -30,10 +30,17 @@ static unsigned RATE = 48000u, FB = 4u;
 #define MAX_RATE        192000u
 #define MAX_FB          32u             /* 8 ch x 32-bit */
 #define PERIOD_MS       10u
-#define PACKET_FRAMES   (RATE * PERIOD_MS / 1000u)  /* whole frames: 441 at 44.1 kHz */
+/* Engine packet (period) in frames. Default 10 ms; M7 runs small ones (e.g. 128 or 144).     */
+static unsigned g_packetFrames = 0;   /* 0 = RATE * PERIOD_MS / 1000 */
+#define PACKET_FRAMES   (g_packetFrames ? g_packetFrames : RATE * PERIOD_MS / 1000u)
+/* Position math: 0 = the sample's (ms-truncated, notifications every whole ms interval);       */
+/* 1 = M7 (100 ns resolution with carry; a notification when the position crosses a packet end). */
+static int g_hnsMath = 0;
+/* Timer DPC period in QPC ticks (100 ns). The sample uses 1 ms. */
+static long long g_dpcPeriod = 10000;
 #define PACKETS         2u
 #define DMA_BYTES       (PACKET_FRAMES * PACKETS * FB)
-#define MAX_DMA_BYTES   (MAX_RATE * PERIOD_MS / 1000u * PACKETS * MAX_FB)
+#define MAX_DMA_BYTES   (MAX_RATE * PERIOD_MS / 1000u * PACKETS * MAX_FB * 2u)
 #define CHUNK_FRAMES    64u
 #define CHUNK_COUNT     (1024u * ((RATE + 47999u) / 48000u > 2u ? 4u : (RATE + 47999u) / 48000u))
 #define MAX_CHUNK_COUNT 4096u
@@ -55,7 +62,7 @@ typedef struct
     unsigned long long linear;              /* m_ullLinearPosition (bytes) */
     long long          dmaTsHns;            /* m_ullDmaTimeStamp */
     long long          carryHns;            /* m_hnsElapsedTimeCarryForward */
-    unsigned long long frameCarry;          /* m_frameDisplacementCarryForward */
+    unsigned long long frameCarry;          /* m_frameDisplacementCarryForward (ms math: rate*ms % 1000; hns math: rate*hns % 1e7) */
     long long          lastDpcHns;          /* m_ullLastDPCTimeStamp */
     long long          dpcCarryHns;         /* m_hnsDPCTimeCarryForward */
     long long          nextDpc;             /* qpc of next timer DPC */
@@ -153,6 +160,19 @@ static void update_position(STREAM* s, long long qpc)
     unsigned long long ms = (unsigned long long)((hnsNow - s->dmaTsHns + s->carryHns) / 10000);
     unsigned long long bytes;
 
+    if (g_hnsMath)
+    {
+        /* M7: whole frames from the exact elapsed time, the sub-frame remainder carried. */
+        unsigned long long u = (unsigned long long)RATE * (unsigned long long)(hnsNow - s->dmaTsHns) + s->frameCarry;
+        bytes = u / 10000000ULL * FB;
+        s->frameCarry = u % 10000000ULL;
+        if (s->capture) CableCore_OnCaptureAdvance(&g_core, s, qpc, s->dma, DMA_BYTES, s->linear, (unsigned)bytes);
+        else            CableCore_OnRenderAdvance(&g_core, s, qpc);
+        s->linear += bytes;
+        s->dmaTsHns = hnsNow;
+        return;
+    }
+
     s->carryHns = (hnsNow - s->dmaTsHns + s->carryHns) % 10000;
     /* M6: the driver advances in whole frames (rate * ms / 1000, remainder carried), so the */
     /* position stays frame-aligned at rates like 44.1 kHz where 1 ms is not whole frames.   */
@@ -200,7 +220,7 @@ static void engine_schedule(STREAM* s, long long qpc, const SCENARIO* sc)
 
 static long long next_dpc_after(long long qpc, const SCENARIO* sc)
 {
-    long long t = qpc + MS + rnd_range(0, sc->dpcJitterMaxQpc);
+    long long t = qpc + g_dpcPeriod + rnd_range(0, sc->dpcJitterMaxQpc);
     if (chance(sc->lateDpcPerMillion)) t += rnd_range(0, sc->lateDpcMaxQpc);
     return t;
 }
@@ -239,6 +259,15 @@ static void stream_pause(STREAM* s, long long qpc)
 /* TimerNotifyRT */
 static void stream_dpc(STREAM* s, long long qpc, const SCENARIO* sc)
 {
+    if (g_hnsMath)
+    {
+        /* M7: every tick updates the position; each packet end it crossed is one notification. */
+        update_position(s, qpc);
+        while (s->linear / FB >= s->gridBaseFrames + (s->notifyCount + 1) * PACKET_FRAMES)
+            engine_schedule(s, qpc, sc);
+        s->nextDpc = next_dpc_after(qpc, sc);
+        return;
+    }
     long long hnsNow = hns_of(qpc);
     long long elapsedMs = (hnsNow - s->lastDpcHns + s->dpcCarryHns) / 10000;
 
@@ -342,13 +371,22 @@ int main(int argc, char** argv)
 {
     int fail = 0;
     long long minutes = (argc > 1) ? atoll(argv[1]) : 60;
+    int safeOverride = -1;
     if (argc > 2) RATE = (unsigned)atoi(argv[2]);
     if (argc > 3) FB = (unsigned)atoi(argv[3]);
+    /* M7: [hnsMath 0|1] [packetFrames] [dpcPeriodUs] [safetyFrames] */
+    if (argc > 4) g_hnsMath = atoi(argv[4]);
+    if (argc > 5) g_packetFrames = (unsigned)atoi(argv[5]);
+    if (argc > 6) g_dpcPeriod = atoll(argv[6]) * 10;
+    if (argc > 7) safeOverride = atoi(argv[7]);
     if (RATE < 8000 || RATE > MAX_RATE || FB < 4 || FB > MAX_FB) { printf("usage: cable_sim_test [minutes] [rate <= %u] [frameBytes 4..%u]\n", MAX_RATE, MAX_FB); return 2; }
-    printf("rate %u Hz, %u bytes/frame, ring %u chunks of %u frames\n", RATE, FB, CHUNK_COUNT, CHUNK_FRAMES);
+    if (g_packetFrames > MAX_RATE * PERIOD_MS / 1000u) { printf("packet too large\n"); return 2; }
+    printf("rate %u Hz, %u bytes/frame, ring %u chunks of %u frames; %s math, packet %u frames (%.2f ms), DPC every %lld us\n",
+           RATE, FB, CHUNK_COUNT, CHUNK_FRAMES, g_hnsMath ? "100 ns" : "ms", PACKET_FRAMES, PACKET_FRAMES * 1000.0 / RATE, g_dpcPeriod / 10);
 
     /* Driver default safety margin: 1 ms (rounded up) + 1 frame (VCABLE_MIN_SAFETY_FRAMES(rate)). */
-    const unsigned SAFE = (RATE + 999) / 1000 + 1;
+    /* ms mode: the sample's math needs 1 ms + 1 frame. 100 ns mode (the driver since M7): 2 frames. */
+    const unsigned SAFE = safeOverride >= 0 ? (unsigned)safeOverride : (g_hnsMath ? 2u : (RATE + 999) / 1000 + 1);
     /* Strict scenarios keep (late DPC + engine delay) below one period: a healthy engine. */
     SCENARIO normal = { "normal jitter",  minutes * 60 * SEC,     5 * MS / 10, 200,  3 * MS, 50000,  2 * MS, SAFE, 1 };
     SCENARIO heavy  = { "heavy jitter",   minutes * 60 * SEC / 2, 2 * MS,      2000, 5 * MS, 200000, 3 * MS, SAFE, 1 };
@@ -356,6 +394,26 @@ int main(int argc, char** argv)
     /* Informational: why the margin exists, and what an overloaded engine looks like. */
     SCENARIO zero   = { "safety 0 (unsafe)", 10 * 60 * SEC,       5 * MS / 10, 200,  3 * MS, 50000,  2 * MS, 0,    0 };
     SCENARIO starve = { "engine starved (DPC stalls 30 ms)", 10 * 60 * SEC, 1 * MS, 300, 30 * MS, 50000, 3 * MS, SAFE, 0 };
+
+    /* The strict scenarios assume a healthy engine: late DPC + engine delay well below one period
+       (5 ms of 10). With smaller packets (M7) the same proportion is kept: timing jitter scales
+       with the period. An engine slower than its own period glitches on any driver (see the
+       "engine starved" scenario). */
+    {
+        double scale = PACKET_FRAMES * 1000.0 / RATE / 10.0;
+        if (scale < 1.0)
+        {
+            SCENARIO* strict[] = { &normal, &heavy, &bigsaf };
+            int k;
+            for (k = 0; k < 3; k++)
+            {
+                strict[k]->dpcJitterMaxQpc   = (long long)(strict[k]->dpcJitterMaxQpc * scale);
+                strict[k]->lateDpcMaxQpc     = (long long)(strict[k]->lateDpcMaxQpc * scale);
+                strict[k]->engineDelayMaxQpc = (long long)(strict[k]->engineDelayMaxQpc * scale);
+            }
+            printf("timing jitter scaled to the %.2f ms period (x%.2f)\n", PACKET_FRAMES * 1000.0 / RATE, scale);
+        }
+    }
 
     fail |= run(&normal);
     fail |= run(&heavy);

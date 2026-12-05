@@ -51,6 +51,7 @@ protected:
     LIST_ENTRY                  m_NotificationList;
     PEX_TIMER                   m_pNotificationTimer;
     ULONG                       m_ulNotificationIntervalMs;
+    LONGLONG                    m_hnsTimerPeriod;       // timer DPC period (100 ns), a fraction of a packet
     ULONG                       m_ulCurrentWritePosition;
     LONG                        m_IsCurrentWritePositionUpdated;
     

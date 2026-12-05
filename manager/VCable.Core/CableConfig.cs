@@ -18,8 +18,8 @@ public sealed record CableConfig(string Name, int SampleRate, int BitsPerSample,
     public static readonly int[] BitDepths = [16, 24];
     public static readonly int[] ChannelCounts = [1, 2, 4, 6, 8];
 
-    /// <summary>1 ms (rounded up) + 1 frame at this rate: the driver never goes lower (49 at 48 kHz).</summary>
-    public static int MinSafetyFrames(int sampleRate) => (sampleRate + 999) / 1000 + 1;
+    /// <summary>2 frames at every rate (M7: the driver's 100 ns position math is within one frame of its clock).</summary>
+    public static int MinSafetyFrames(int sampleRate) => 2;
     /// <summary>500 ms: the driver clamps anything larger.</summary>
     public static int MaxSafetyFrames(int sampleRate) => sampleRate / 2;
 

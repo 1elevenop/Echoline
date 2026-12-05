@@ -3,6 +3,7 @@
 #
 #   .\tools\latency-in-vm.ps1              # 5 runs per mode, 5 s each
 #   .\tools\latency-in-vm.ps1 -Runs 10
+#   .\tools\latency-in-vm.ps1 -PeriodMs 3   # exclusive at a 3 ms device period (M7)
 #
 # Method: vcable_test.exe plays a signal in which every frame is unique and timestamps it
 # twice: when frame 0 left the playback stream (IAudioClock position + QPC) and when the
@@ -36,7 +37,7 @@ try {
     foreach ($mode in 'shared', 'exclusive') {
         for ($i = 1; $i -le $Runs; $i++) {
             $testArgs = @('--seconds', "$Seconds")
-            if ($mode -eq 'exclusive') { $testArgs += '--exclusive' }
+            if ($mode -eq 'exclusive') { $testArgs += '--exclusive'; if ($PeriodMs -gt 0) { $testArgs += '--period-ms', "$PeriodMs" } }
             $r = Invoke-Command -Session $session -ArgumentList (,$testArgs) -ScriptBlock {
                 param($a) $t = & C:\vcable\vcable_test.exe @a 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE }
             }

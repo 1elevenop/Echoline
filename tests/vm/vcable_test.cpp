@@ -316,7 +316,8 @@ struct Stream
     IAudioClock* clock = nullptr;
     UINT32 bufferFrames = 0;
     bool raw = false;                // exclusive mode: frames in the device format, no engine in between
-    ~Stream() { SafeRelease(render); SafeRelease(capture); SafeRelease(clock); SafeRelease(client); }
+    HANDLE event = nullptr;          // --period-ms: event-driven, one period per event
+    ~Stream() { SafeRelease(render); SafeRelease(capture); SafeRelease(clock); SafeRelease(client); if (event) CloseHandle(event); }
 };
 
 // --exclusive: open both endpoints in WASAPI exclusive mode with the cable's own format
@@ -327,6 +328,9 @@ static bool g_exclusive = false;
 // (e.g. ROOT\MEDIA\0001), for machines with several cables.
 static std::wstring g_deviceMatch;
 static bool g_syncFormat = false;     // --sync-format (see SyncDeviceFormat)
+// --period-ms X (with --exclusive): event-driven streams with an X ms device period, like a
+// low-latency app. Without it the streams use 100/200 ms buffers and the default 10 ms period.
+static double g_periodMs = 0;
 
 static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
 {
@@ -342,8 +346,15 @@ static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
     wfx.dwChannelMask = g_fmt.ChannelMask;
     wfx.SubFormat = g_fmt.IsFloat ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : KSDATAFORMAT_SUBTYPE_PCM;
     WAVEFORMATEX& wf = wfx.Format;
-    REFERENCE_TIME dur = isRender ? 1000000 : 2000000;
-    HRESULT hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, 0, &wf, nullptr);
+    const bool ev = g_periodMs > 0;
+    REFERENCE_TIME dur = ev ? (REFERENCE_TIME)(g_periodMs * 10000.0 + 0.5) : (isRender ? 1000000 : 2000000);
+    if (ev)
+    {
+        REFERENCE_TIME def = 0, minimum = 0;
+        if (SUCCEEDED(s.client->GetDevicePeriod(&def, &minimum)) && dur < minimum) dur = minimum;
+    }
+    const DWORD flags = ev ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0;
+    HRESULT hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, dur, ev ? dur : 0, &wf, nullptr);
     if (hr == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED)
     {
         UINT32 n = 0;
@@ -351,7 +362,12 @@ static bool OpenExclusive(IMMDevice* dev, bool isRender, Stream& s)
         dur = (REFERENCE_TIME)(10000000.0 * n / RATE + 0.5);
         SafeRelease(s.client);
         CHECK_HR(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&s.client), L"Activate IAudioClient (align)");
-        hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, dur, 0, &wf, nullptr);
+        hr = s.client->Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, flags, dur, ev ? dur : 0, &wf, nullptr);
+    }
+    if (SUCCEEDED(hr) && ev)
+    {
+        s.event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        CHECK_HR(s.event ? s.client->SetEventHandle(s.event) : E_OUTOFMEMORY, L"SetEventHandle");
     }
     if (hr == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED)
         fwprintf(stderr, L"ERROR: exclusive mode is turned off for this device (mmsys.cpl > Properties > Advanced > "
@@ -701,7 +717,8 @@ static int RunSwitchDefault(int cycles, const std::wstring& cableMatch)
     for (auto& e : all)
     {
         if (IsCableDevice(e.adapter) && ContainsI(e.name, cableMatch) && (g_deviceMatch.empty() || ContainsI(e.adapter, g_deviceMatch))) { if (cableId.empty()) { cableId = DeviceId(e.dev); cableName = e.name; adapterId = e.adapter; } }
-        else if (!IsCableDevice(e.adapter) && otherId.empty()) { otherId = DeviceId(e.dev); otherName = e.name; }
+        else if (otherId.empty() && (g_deviceMatch.empty() ? !IsCableDevice(e.adapter) : !ContainsI(e.adapter, g_deviceMatch)))
+        { otherId = DeviceId(e.dev); otherName = e.name; }   // any other device; with --device, another cable counts too
     }
     ReleaseAll(all);
     if (cableId.empty()) { fwprintf(stderr, L"ERROR: cable playback endpoint not found. Try --list.\n"); en->Release(); return 2; }
@@ -765,6 +782,44 @@ static void ReadCableFormat(const std::wstring& instanceId)
     if (!instanceId.empty()) { Get(L"SampleRate", rate); Get(L"BitsPerSample", bits); Get(L"Channels", ch); }
     if (VCableFormat_Make(rate, bits, ch, &g_fmt) != 0)
         wprintf(L"warning: the cable's configured format (%lu Hz %lu-bit %lu ch) is not supported; the driver uses 48000 Hz 16-bit 2 ch\n", rate, bits, ch);
+}
+
+// --engine-periods: the shared-mode engine periods Windows offers for the cable's endpoints
+// (IAudioClient3::GetSharedModeEnginePeriod). With the driver's packet size constraints
+// (DEVPKEY_KsAudio_PacketSize_Constraints2) the minimum drops below the default 10 ms.
+// A query only, so it works from a remote session.
+static int EnginePeriods()
+{
+    IMMDeviceEnumerator* en = nullptr;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en))) return 2;
+    int rc = 0;
+    for (EDataFlow flow : { eRender, eCapture })
+    {
+        std::vector<Endpoint> eps;
+        FindEndpoints(en, flow, L"", eps, false);
+        for (auto& e : eps)
+        {
+            if (!g_deviceMatch.empty() && !ContainsI(e.adapter, g_deviceMatch)) continue;
+            IAudioClient3* c3 = nullptr;
+            WAVEFORMATEX* mix = nullptr;
+            UINT32 def = 0, fund = 0, mn = 0, mx = 0;
+            HRESULT hr = e.dev->Activate(__uuidof(IAudioClient3), CLSCTX_ALL, nullptr, (void**)&c3);
+            if (SUCCEEDED(hr)) hr = c3->GetMixFormat(&mix);
+            if (SUCCEEDED(hr)) hr = c3->GetSharedModeEnginePeriod(mix, &def, &fund, &mn, &mx);
+            if (SUCCEEDED(hr))
+            {
+                double r = mix->nSamplesPerSec / 1000.0;
+                wprintf(L"%-24s engine periods (frames @ %lu Hz): default %u (%.2f ms), fundamental %u, min %u (%.2f ms), max %u\n",
+                        e.name.c_str(), mix->nSamplesPerSec, def, def / r, fund, mn, mn / r, mx);
+            }
+            else { wprintf(L"%-24s GetSharedModeEnginePeriod failed (0x%08lX)\n", e.name.c_str(), (unsigned long)hr); rc = 1; }
+            if (mix) CoTaskMemFree(mix);
+            SafeRelease(c3);
+        }
+        ReleaseAll(eps);
+    }
+    en->Release();
+    return rc;
 }
 
 // ---------------------------------------------------------------- main test
@@ -857,7 +912,9 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     wprintf(L"\n[1/3] Recording 2 s of idle cable (must be silence)...\n");
     if (FAILED(cs.client->Start())) { fwprintf(stderr, L"ERROR: capture Start failed\n"); return 2; }
     double t0 = nowMs();
-    while (nowMs() - t0 < 2000) { if (!cap.Drain(cs)) return 2; Sleep(2); }
+    // Between drains: wait for the next capture packet (event mode) or 2 ms.
+    auto Idle = [&]() { if (cs.event) WaitForSingleObject(cs.event, 50); else Sleep(2); };
+    while (nowMs() - t0 < 2000) { if (!cap.Drain(cs)) return 2; Idle(); }
     if (!cap.Drain(cs)) return 2;
     size_t idleEnd = cap.frames.size();
 
@@ -873,10 +930,20 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     // buffer), like a real player ending a track. Otherwise the stream runs dry between the
     // last frame and Stop() and the device replays stale buffer content for a moment.
     const uint64_t feedTotal = total + RATE / 5;
+    // Event mode (--period-ms): each render event asks for exactly one buffer (one period).
+    bool renderDue = true;
     auto Feed = [&]() -> bool {
         UINT32 pad = 0;
-        CHECK_HR(rs.client->GetCurrentPadding(&pad), L"GetCurrentPadding");
-        if (pad == 0 && written > 0 && written < total) starved++;
+        if (rs.event)
+        {
+            if (!renderDue) return true;
+            renderDue = false;
+        }
+        else
+        {
+            CHECK_HR(rs.client->GetCurrentPadding(&pad), L"GetCurrentPadding");
+            if (pad == 0 && written > 0 && written < total) starved++;
+        }
         UINT32 room = rs.bufferFrames - pad;
         if (room == 0 || written >= feedTotal) return true;
         UINT32 n = (UINT32)std::min<uint64_t>(room, feedTotal - written);
@@ -912,6 +979,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         }
         if (written >= feedTotal)
         {
+            if (rs.event) { Sleep((DWORD)(g_periodMs * 3) + 1); break; }   // the last buffers have played
             UINT32 pad = 0; rs.client->GetCurrentPadding(&pad);
             if (pad == 0) break;                            // everything played
         }
@@ -920,7 +988,14 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
             lastPrint = nowMs();
             wprintf(L"      %llu / %llu s played\n", (unsigned long long)(written / RATE), (unsigned long long)seconds);
         }
-        Sleep(2);
+        if (rs.event)
+        {
+            HANDLE hs[2] = { rs.event, cs.event };
+            DWORD w = WaitForMultipleObjects(cs.event ? 2 : 1, hs, FALSE, 50);
+            if (w == WAIT_OBJECT_0) renderDue = true;
+            else if (w == WAIT_TIMEOUT && written < total) starved++;   // no render event for 50 ms
+        }
+        else Sleep(2);
     }
 
     // ---- phase 3: silence after stop
@@ -930,7 +1005,7 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     rs.client->Stop();
     wprintf(L"[3/3] Playback finished and stopped; recording 1.5 s more (must be silence)...\n");
     t0 = nowMs();
-    while (nowMs() - t0 < 1500) { if (!cap.Drain(cs)) return 2; Sleep(2); }
+    while (nowMs() - t0 < 1500) { if (!cap.Drain(cs)) return 2; Idle(); }
     cap.Drain(cs);
     cs.client->Stop();
     rEp.dev->Release(); cEp.dev->Release();
@@ -1081,6 +1156,7 @@ int wmain(int argc, wchar_t** argv)
     std::wstring renderMatch, captureMatch;   // empty: any cable endpoint
     bool list = false;
     int switchCycles = 0;
+    bool enginePeriods = false;
     for (int a = 1; a < argc; a++)
     {
         std::wstring s = argv[a];
@@ -1092,7 +1168,9 @@ int wmain(int argc, wchar_t** argv)
         else if (s == L"--switch-default" && a + 1 < argc) switchCycles = _wtoi(argv[++a]);
         else if (s == L"--device" && a + 1 < argc) g_deviceMatch = argv[++a];
         else if (s == L"--sync-format") g_syncFormat = true;
-        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--device <instance id part>] [--render <name part>] [--capture <name part>] [--list] [--switch-default N] [--sync-format]\n"); return 2; }
+        else if (s == L"--period-ms" && a + 1 < argc) g_periodMs = _wtof(argv[++a]);
+        else if (s == L"--engine-periods") enginePeriods = true;
+        else { wprintf(L"usage: vcable_test.exe [--seconds N] [--exclusive] [--device <instance id part>] [--render <name part>] [--capture <name part>] [--list] [--switch-default N] [--sync-format] [--period-ms X] [--engine-periods]\n"); return 2; }
     }
     if (seconds < 3) seconds = 3;
     if (seconds > 1200) seconds = 1200;
@@ -1100,7 +1178,8 @@ int wmain(int argc, wchar_t** argv)
     timeBeginPeriod(1);
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) { fwprintf(stderr, L"ERROR: CoInitializeEx\n"); return 2; }
     int rc;
-    if (switchCycles > 0)
+    if (enginePeriods) rc = EnginePeriods();
+    else if (switchCycles > 0)
     {
         // Stress row 6.3. The switching runs in shared mode (like a normal player), then a
         // short loopback proves the cable still works after its stream was yanked away.

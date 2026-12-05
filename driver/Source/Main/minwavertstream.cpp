@@ -246,6 +246,7 @@ Return Value:
     m_pPortStream = PortStream_;
     InitializeListHead(&m_NotificationList);
     m_ulNotificationIntervalMs = 0;
+    m_hnsTimerPeriod = HNSTIME_PER_MILLISECOND;
 
     // Initialize the spinlock to synchronize position updates
     KeInitializeSpinLock(&m_PositionSpinLock);
@@ -488,7 +489,14 @@ NTSTATUS CMiniportWaveRTStream::AllocateBufferWithNotification
     m_ulNotificationsPerBuffer = NotificationCount_;
     m_ulDmaBufferSize = RequestedSize_;
     ulBufferDurationMs = (RequestedSize_ * 1000) / m_ulDmaMovementRate;
-    m_ulNotificationIntervalMs = ulBufferDurationMs / NotificationCount_;
+    // M7: only "timer on" now (TimerNotifyRT completes packets from the position), so a packet
+    // shorter than a whole ms must not turn it off.
+    m_ulNotificationIntervalMs = max(1UL, ulBufferDurationMs / NotificationCount_);
+    // Timer period: a quarter packet, between 0.5 and 1 ms (one timer per stream).
+    {
+        const ULONGLONG packetHns = (ULONGLONG)(RequestedSize_ / NotificationCount_) * 10000000ULL / m_ulDmaMovementRate;
+        m_hnsTimerPeriod = (LONGLONG)min(max(packetHns / 4, 5000ULL), (ULONGLONG)HNSTIME_PER_MILLISECOND);
+    }
 
     *AudioBufferMdl_ = pBufferMdl;
     *ActualSize_ = RequestedSize_;
@@ -1256,11 +1264,13 @@ NTSTATUS CMiniportWaveRTStream::SetState
                 // notification events only after notification interval. This timer is used by Simple Audio Sample to 
                 // emulate hardware and send out notification event. Real hardware should not use this
                 // timer to fire notification event as it will drain power if the timer is running at 1 msec.
+                // M7: a fraction of a packet (0.5 to 1 ms, see AllocateBufferWithNotification)
+                // instead of a fixed 1 ms, so small packets complete on time.
                 ExSetTimer
                 (
                     m_pNotificationTimer,
-                    (-1) * HNSTIME_PER_MILLISECOND,
-                    HNSTIME_PER_MILLISECOND, // 1 ms 
+                    (-1) * m_hnsTimerPeriod,
+                    m_hnsTimerPeriod,
                     NULL
                  );
 
@@ -1305,32 +1315,21 @@ VOID CMiniportWaveRTStream::UpdatePosition
     // Convert ticks to 100ns units.
     LONGLONG  hnsCurrentTime = KSCONVERT_PERFORMANCE_TIME(m_ullPerformanceCounterFrequency.QuadPart, ilQPC);
     
-    // Calculate the time elapsed since the last call to GetPosition() or since the
-    // DMA engine started.  Note that the division by 10000 to convert to milliseconds
-    // may cause us to lose some of the time, so we will carry the remainder forward 
-    // to the next GetPosition() call.
     //
-    ULONG TimeElapsedInMS = (ULONG)(hnsCurrentTime - m_ullDmaTimeStamp + m_hnsElapsedTimeCarryForward)/10000;
-    
-    // Carry forward the remainder of this division so we don't fall behind with our position too much.
+    // Virtual cable (M7): advance in WHOLE FRAMES from the exact elapsed time (100 ns), with the
+    // sub-frame remainder carried in m_byteDisplacementCarryForward (rate * hns % 10^7, < 10^7).
+    // The sample truncated to whole milliseconds (so a position could lag up to 1 ms behind the
+    // clock, which is why the cable needed a 1 ms safety gap) and moved in bytes (mid-frame at
+    // 44.1 kHz). Now the position equals floor(elapsed * rate), within one frame of the cable
+    // clock, and tests/cable_sim_test.c (100 ns mode) shows a 1-frame gap is enough.
+    // 64-bit: 192000 * 10^7 per second elapsed, no overflow for years.
     //
-    m_hnsElapsedTimeCarryForward = (hnsCurrentTime - m_ullDmaTimeStamp + m_hnsElapsedTimeCarryForward) % 10000;
-    
-    // Calculate how many bytes in the DMA buffer would have been processed in the elapsed
-    // time.  Note that the division by 1000 to convert to milliseconds may cause us to 
-    // lose some bytes, so we will carry the remainder forward to the next GetPosition() call.
-    //
-    // need to divide by 1000 because m_ulDmaMovementRate is average bytes per sec.
-
-    //
-    // Virtual cable (M6): advance in WHOLE FRAMES. The sample advanced in bytes, which at rates
-    // where 1 ms is not a whole number of frames (44.1 kHz) leaves the position mid-frame. So
-    // m_byteDisplacementCarryForward now carries the frame remainder (rate * ms % 1000), and the
-    // 64-bit math cannot overflow at 192 kHz, 8 channels (tests/cable_sim_test.c models this).
-    //
-    const ULONGLONG frameUnits = (ULONGLONG)m_pWfExt->Format.nSamplesPerSec * TimeElapsedInMS + m_byteDisplacementCarryForward;
-    m_byteDisplacementCarryForward = (ULONG)(frameUnits % 1000);
-    ULONG ByteDisplacement = (ULONG)((frameUnits / 1000) * m_pWfExt->Format.nBlockAlign);
+    const LONGLONG  hnsElapsed = hnsCurrentTime - (LONGLONG)m_ullDmaTimeStamp;
+    const ULONGLONG frameUnits = (ULONGLONG)m_pWfExt->Format.nSamplesPerSec * (ULONGLONG)(hnsElapsed > 0 ? hnsElapsed : 0)
+                               + m_byteDisplacementCarryForward;
+    m_byteDisplacementCarryForward = (ULONG)(frameUnits % 10000000ULL);
+    m_hnsElapsedTimeCarryForward = 0;       // the sample's ms carry; kept 0 (GetReadPacket reads it)
+    ULONG ByteDisplacement = (ULONG)((frameUnits / 10000000ULL) * m_pWfExt->Format.nBlockAlign);
 
     // Increment presentation position even after last buffer is rendered.
     m_ullPresentationPosition += ByteDisplacement;
@@ -1572,27 +1571,30 @@ TimerNotifyRT
     // Calculate the time elapsed since the last we ran DPC that matched Notification interval. Note that the division by 10000 
     // to convert to milliseconds may cause us to lose some of the time, so we will carry the remainder forward.
 
-    ULONG TimeElapsedInMS = (ULONG)(hnsCurrentTime - _this->m_ullLastDPCTimeStamp + _this->m_hnsDPCTimeCarryForward)/10000;
+    //
+    // Virtual cable (M7): every tick moves the position (and the cable), and a packet is complete
+    // exactly when the position passes its end: packet n done <=> position >= (n+1) * packet size.
+    // The sample counted whole-ms intervals instead, which drifts for packets that are not a
+    // whole number of ms (e.g. 128 frames = 2.67 ms at 48 kHz). The timer period is a fraction
+    // of a packet (SetState), so a notification is at most that late.
+    //
+    _this->m_ullLastDPCTimeStamp = hnsCurrentTime;
+    _this->UpdatePosition(qpc);
 
-    if (TimeElapsedInMS >= _this->m_ulNotificationIntervalMs)
+    if (_this->m_ulNotificationsPerBuffer > 0 && !_this->m_bEoSReceived)
     {
-        // Carry forward the time greater than notification interval to adjust time to signal next buffer completion event accordingly.
-        _this->m_hnsDPCTimeCarryForward = hnsCurrentTime - _this->m_ullLastDPCTimeStamp + _this->m_hnsDPCTimeCarryForward - (_this->m_ulNotificationIntervalMs * 10000);
-        // Save the last time DPC ran at notification interval
-        _this->m_ullLastDPCTimeStamp = hnsCurrentTime;
-        bufferCompleted = TRUE;
+        const ULONG packetBytes = _this->m_ulDmaBufferSize / _this->m_ulNotificationsPerBuffer;
+        const LONGLONG completed = packetBytes ? (LONGLONG)(_this->m_ullLinearPosition / packetBytes) : 0;
+        if (completed > _this->m_llPacketCounter)
+        {
+            _this->m_llPacketCounter = completed;
+            bufferCompleted = TRUE;
+        }
     }
 
     if (!bufferCompleted && !_this->m_bEoSReceived)
     {
         goto End;
-    }
-
-    _this->UpdatePosition(qpc);
-
-    if (!_this->m_bEoSReceived)
-    {
-        _this->m_llPacketCounter++;
     }
 
     if (_this->m_KsState != KSSTATE_RUN)

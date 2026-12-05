@@ -71,6 +71,53 @@ PHYSICALCONNECTIONTABLE SpeakerTopologyPhysicalConnections[] =
     }
 };
 
+//
+// M7: packet size constraints, published on each wave filter's device interface as
+// DEVPKEY_KsAudio_PacketSize_Constraints2. Windows uses them for IAudioClient3 low-latency shared
+// mode: the engine may run this endpoint with periods down to MinPacketPeriodInHns. 2 ms is what
+// tests/cable_sim_test.c (100 ns math, 0.5 ms timer) shows the cable keeps exact at every rate.
+// Each pin lists exactly the processing modes it exposes (render: DEFAULT, capture: RAW).
+//
+#define VCABLE_MIN_PACKET_PERIOD_HNS    20000       // 2 ms
+
+static
+KSAUDIO_PACKETSIZE_CONSTRAINTS2 SpeakerWavePacketSizeConstraints =
+{
+    VCABLE_MIN_PACKET_PERIOD_HNS,                   // MinPacketPeriodInHns
+    0,                                              // PacketSizeFileAlignment
+    0,                                              // MaxPacketSizeInBytes (no limit)
+    1,                                              // NumProcessingModeConstraints
+    {
+        { STATIC_AUDIO_SIGNALPROCESSINGMODE_DEFAULT, 0, 0 },   // any packet size, any duration
+    }
+};
+
+static
+KSAUDIO_PACKETSIZE_CONSTRAINTS2 MicArrayWavePacketSizeConstraints =
+{
+    VCABLE_MIN_PACKET_PERIOD_HNS,
+    0,
+    0,
+    1,
+    {
+        { STATIC_AUDIO_SIGNALPROCESSINGMODE_RAW, 0, 0 },
+    }
+};
+
+static
+const SIMPLEAUDIOSAMPLE_DEVPROPERTY SpeakerWaveInterfaceProperties[] =
+{
+    { &DEVPKEY_KsAudio_PacketSize_Constraints2, DEVPROP_TYPE_BINARY,
+      sizeof(SpeakerWavePacketSizeConstraints), &SpeakerWavePacketSizeConstraints },
+};
+
+static
+const SIMPLEAUDIOSAMPLE_DEVPROPERTY MicArrayWaveInterfaceProperties[] =
+{
+    { &DEVPKEY_KsAudio_PacketSize_Constraints2, DEVPROP_TYPE_BINARY,
+      sizeof(MicArrayWavePacketSizeConstraints), &MicArrayWavePacketSizeConstraints },
+};
+
 static
 ENDPOINT_MINIPAIR SpeakerMiniports =
 {
@@ -84,8 +131,8 @@ ENDPOINT_MINIPAIR SpeakerMiniports =
     NULL,                                                   // optional template name
     CreateMiniportWaveRTSimpleAudioSample,
     &SpeakerWaveMiniportFilterDescriptor,
-    0,                                                      // Interface properties
-    NULL,
+    SIZEOF_ARRAY(SpeakerWaveInterfaceProperties),           // Interface properties (M7)
+    SpeakerWaveInterfaceProperties,
     SPEAKER_DEVICE_MAX_CHANNELS,
     SpeakerPinDeviceFormatsAndModes,
     SIZEOF_ARRAY(SpeakerPinDeviceFormatsAndModes),
@@ -131,8 +178,8 @@ ENDPOINT_MINIPAIR MicArray1Miniports =
     NULL,                                   // optional template name
     CreateMiniportWaveRTSimpleAudioSample,
     &MicArrayWaveMiniportFilterDescriptor,
-    0,                                      // Interface properties
-    NULL,
+    SIZEOF_ARRAY(MicArrayWaveInterfaceProperties),  // Interface properties (M7)
+    MicArrayWaveInterfaceProperties,
     MICARRAY_DEVICE_MAX_CHANNELS,
     MicArrayPinDeviceFormatsAndModes,
     SIZEOF_ARRAY(MicArrayPinDeviceFormatsAndModes),

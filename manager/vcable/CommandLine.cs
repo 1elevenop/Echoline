@@ -23,7 +23,7 @@ public static class CommandLine
 Each cable shows in Windows as ""Input (<name>)"" (play into it) and ""Output (<name>)"" (record from it).
 Formats (both endpoints of a cable always share one): --rate 44100, 48000 (default), 96000, 192000;
 --bits 16 (default) or 24 (24-bit in a 32-bit container); --ch 1, 2 (default), 4, 6 (5.1), 8 (7.1).
---safety is the gap kept between Input and Output: 1 ms + 1 frame (the default, 49 at 48 kHz) to 500 ms.
+--safety is the gap kept between Input and Output: 2 frames (the default, ~0.04 ms) to 500 ms.
 Everything except 'list' and 'status' needs an Administrator command prompt.
 
 Exit codes: 0 done, 1 failed, 2 bad command line, 3 done but Windows needs a reboot.";
