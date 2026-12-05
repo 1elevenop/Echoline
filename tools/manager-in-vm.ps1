@@ -85,6 +85,17 @@ try {
     $lb = Loopback $id
     Check 'restart, then loopback' ($r.Rc -in 0, 3 -and $lb -match 'PASS') $lb
 
+    # An open level-meter handle (GUI, vcable status) must not block a restart (no reboot).
+    $r = Invoke-Command -Session $session {
+        $p = Start-Process C:\vcable\vcable.exe -ArgumentList 'status', 'Music', '--seconds', '8' -PassThru -WindowStyle Hidden -RedirectStandardOutput C:\vcable\st.txt
+        Start-Sleep 3
+        $t = & C:\vcable\vcable.exe restart Music 2>&1 | Out-String
+        $rc = $LASTEXITCODE
+        $p.WaitForExit()
+        [pscustomobject]@{ Rc = $rc; Text = $t }
+    }
+    Check 'restart while the meters are read (no reboot needed)' ($r.Rc -eq 0) $r.Text.Trim()
+
     $r = V 'remove', 'Music'
     $ep = Endpoints
     Check 'remove Music' ($r.Rc -in 0, 3 -and $ep -notcontains 'Input (Music)') "endpoints: $($ep -join ', ')"

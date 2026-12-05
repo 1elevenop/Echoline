@@ -66,7 +66,7 @@ try {
     }
 }
 finally {
-    try { Invoke-Command -Session $session -ScriptBlock $setFormat -ArgumentList 48000, 16, 2 | Out-Null } catch { Write-Host "  could not reset the format: $($_.Exception.Message)" -ForegroundColor Red }
+    try { Invoke-Command -Session $session -ScriptBlock $setFormat -ArgumentList 48000, 16, 2 | Out-Null; Invoke-Command -Session $session { & C:\vcable\vcable_test.exe --seconds 3 --exclusive --sync-format 2>&1 | Out-Null }   # Windows' cached device format back to 48000/16/2 too } catch { Write-Host "  could not reset the format: $($_.Exception.Message)" -ForegroundColor Red }
     Remove-PSSession $session -ErrorAction SilentlyContinue
 }
 $table = $rows | Format-Table -AutoSize | Out-String

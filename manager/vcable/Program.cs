@@ -132,12 +132,13 @@ static bool PrintStatus(CableInfo cable, int seconds)
     var c = mon.ReadCounters()!;
     Console.WriteLine($"{cable.Config.Name} ({cable.InstanceId}), {cable.Config.FormatText}, {cable.State}");
     Console.WriteLine($"  underrun frames {c.UnderrunFrames}, render frames skipped {c.RenderSkippedFrames}, streams refused {c.BusyRejects}, streams detached {c.DetachedStreams}");
+    if (mon.RegisterResult != 0) Console.WriteLine($"  warning: device-event registration failed (CONFIGRET {mon.RegisterResult}); restarting the cable now needs a reboot");
     mon.ReadLevels();   // drop the peak that built up before now
     for (int i = 0; i < Math.Max(1, seconds) * 4; i++)
     {
         Thread.Sleep(250);
         var lv = mon.ReadLevels();
-        if (lv == null) { Console.WriteLine("  levels: not available"); break; }
+        if (lv == null) { Console.WriteLine("  levels: not available (cable restarting or stopped)"); continue; }
         Console.WriteLine("  peak dBFS: " + string.Join("  ", lv.Peaks.Select(p => p > 0 ? $"{CableLevels.ToDb(p),6:0.0}" : "  -inf")));
     }
     return true;

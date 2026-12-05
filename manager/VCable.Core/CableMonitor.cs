@@ -17,7 +17,8 @@ public sealed record CableLevels(float[] Peaks)
 /// <summary>
 /// Reads a cable's level meters and glitch counters through the driver's custom KS property set
 /// (driver/Source/Inc/vcableprops.h) on one of the cable's wave filters. Keep one open and poll it;
-/// reading the levels resets the driver's peaks, so only one reader should poll a cable.
+/// reading the levels resets the driver's peaks, so only one reader should poll a cable. The handle
+/// never blocks a restart or removal of the cable (see TryOpenFilter).
 /// No administrator rights needed.
 /// </summary>
 public sealed class CableMonitor : IDisposable
@@ -30,28 +31,108 @@ public sealed class CableMonitor : IDisposable
     // KSCATEGORY_AUDIO {6994AD04-93EF-11D0-A3CC-00A0C9223196}
     private static readonly Guid KsCategoryAudio = new("6994AD04-93EF-11D0-A3CC-00A0C9223196");
 
-    private readonly SafeFileHandle _filter;
+    private readonly string _instanceId;
+    private readonly object _lock = new();
+    private SafeFileHandle? _filter;
+    private IntPtr _notify;                 // CM_Register_Notification on _filter
+    private readonly CmNotifyCallback _callback;   // kept alive while registered
+    private long _reopenAfterTicks;
+    private bool _disposed;
 
-    private CableMonitor(SafeFileHandle filter) => _filter = filter;
+    /// <summary>CONFIGRET of the last device-event registration (0 = the handle is released on restart/remove).</summary>
+    public int RegisterResult { get; private set; } = -1;
+
+    private CableMonitor(string instanceId)
+    {
+        _instanceId = instanceId;
+        _callback = OnDeviceEvent;
+    }
 
     /// <summary>Opens the first wave filter of the cable that answers; null if none does (old driver, cable stopped).</summary>
     public static CableMonitor? Open(string instanceId)
     {
-        foreach (string path in AudioInterfaces(instanceId))
+        var m = new CableMonitor(instanceId);
+        lock (m._lock)
         {
-            var h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
-            if (h.IsInvalid) { h.Dispose(); continue; }
-            var m = new CableMonitor(h);
-            if (m.ReadCounters() != null) return m;
-            m.Dispose();
+            if (m.TryOpenFilter()) return m;
         }
+        m.Dispose();
         return null;
     }
 
+    // An open handle blocks the device from being disabled, restarted or removed (Windows then
+    // asks for a reboot) unless its owner closes it when asked. So the handle is registered for
+    // device events: on a query-remove it is closed at once, and reopened on a later read.
+    private bool TryOpenFilter()
+    {
+        foreach (string path in AudioInterfaces(_instanceId))
+        {
+            var h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+            if (h.IsInvalid) { h.Dispose(); continue; }
+            _filter = h;
+            if (Get(PropCounters, 40) == null) { CloseFilter(); continue; }
+            var filter = new CM_NOTIFY_FILTER_HANDLE
+            {
+                cbSize = Marshal.SizeOf<CM_NOTIFY_FILTER_HANDLE>(),
+                FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE,
+                hTarget = h.DangerousGetHandle(),
+            };
+            RegisterResult = CM_Register_Notification(ref filter, IntPtr.Zero, _callback, out _notify);
+            if (RegisterResult != CR_SUCCESS) _notify = IntPtr.Zero;
+            return true;
+        }
+        _reopenAfterTicks = Environment.TickCount64 + 1000;
+        return false;
+    }
+
+    private int OnDeviceEvent(IntPtr notify, IntPtr context, int action, IntPtr eventData, int eventDataSize)
+    {
+        if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE || action == CM_NOTIFY_ACTION_DEVICEREMOVEPENDING ||
+            action == CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE)
+        {
+            lock (_lock)
+            {
+                CloseFilter();
+                _reopenAfterTicks = Environment.TickCount64 + 1000;
+            }
+            // Unregistering inside the callback would deadlock: do it on another thread.
+            ThreadPool.QueueUserWorkItem(_ => CM_Unregister_Notification(notify));
+        }
+        return 0;   // ERROR_SUCCESS: agree to the removal
+    }
+
+    private void CloseFilter()
+    {
+        _filter?.Dispose();
+        _filter = null;
+        _notify = IntPtr.Zero;      // unregistered by the caller (callback or Dispose)
+    }
+
+    public void Dispose()
+    {
+        IntPtr notify;
+        lock (_lock)
+        {
+            _disposed = true;
+            notify = _notify;
+            CloseFilter();
+        }
+        if (notify != IntPtr.Zero) CM_Unregister_Notification(notify);
+    }
+
+    /// <summary>Makes sure a filter handle is open (reopens at most once a second). Call under _lock.</summary>
+    private bool EnsureOpen()
+    {
+        if (_disposed) return false;
+        if (_filter != null) return true;
+        if (Environment.TickCount64 < _reopenAfterTicks) return false;
+        return TryOpenFilter();
+    }
     public CableCounters? ReadCounters()
     {
+        byte[]? b;
+        lock (_lock) { b = EnsureOpen() ? Get(PropCounters, 40) : null; }
         // VCABLE_COUNTERS: Size, Version (ULONG), Underrun, Skipped, Busy (ULONGLONG), Detached, Reserved (ULONG) = 40 bytes
-        var b = Get(PropCounters, 40);
         if (b == null || BitConverter.ToUInt32(b, 4) < 1) return null;
         return new CableCounters(BitConverter.ToUInt64(b, 8), BitConverter.ToUInt64(b, 16), BitConverter.ToUInt64(b, 24), BitConverter.ToUInt32(b, 32));
     }
@@ -59,7 +140,8 @@ public sealed class CableMonitor : IDisposable
     public CableLevels? ReadLevels()
     {
         // VCABLE_LEVELS: Size, Version, Channels, Peak[8] (ULONG) = 44 bytes
-        var b = Get(PropLevels, 44);
+        byte[]? b;
+        lock (_lock) { b = EnsureOpen() ? Get(PropLevels, 44) : null; }
         if (b == null || BitConverter.ToUInt32(b, 4) < 1) return null;
         int ch = (int)Math.Min(8u, BitConverter.ToUInt32(b, 8));
         var peaks = new float[ch];
@@ -67,10 +149,9 @@ public sealed class CableMonitor : IDisposable
         return new CableLevels(peaks);
     }
 
-    public void Dispose() => _filter.Dispose();
-
     private byte[]? Get(int id, int size)
     {
+        if (_filter == null) return null;
         var prop = new byte[24];                       // KSPROPERTY: GUID Set, ULONG Id, ULONG Flags
         PropSet.ToByteArray().CopyTo(prop, 0);
         BitConverter.GetBytes(id).CopyTo(prop, 16);

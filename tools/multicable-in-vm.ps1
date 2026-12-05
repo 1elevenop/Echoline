@@ -101,7 +101,7 @@ try {
 finally {
     if (-not $KeepCables) {
         Write-Host "Back to one cable..." -ForegroundColor Cyan
-        try { Invoke-Command -Session $session -ScriptBlock $setCables -ArgumentList 1, $false, @() | Out-Null } catch { Write-Host "  cleanup failed: $($_.Exception.Message)" -ForegroundColor Red }
+        try { Invoke-Command -Session $session -ScriptBlock $setCables -ArgumentList 1, $false, @() | Out-Null; Invoke-Command -Session $session { & C:\vcable\vcable_test.exe --seconds 3 --exclusive --sync-format 2>&1 | Out-Null }   # Windows' cached device format back to 48000/16/2 too } catch { Write-Host "  cleanup failed: $($_.Exception.Message)" -ForegroundColor Red }
     }
     Remove-PSSession $session -ErrorAction SilentlyContinue
 }

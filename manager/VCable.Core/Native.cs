@@ -169,4 +169,32 @@ internal static class Native
     // ---------------------------------------------------------------- cfgmgr32
     [DllImport("cfgmgr32.dll")]
     public static extern int CM_Get_DevNode_Status(out int status, out int problem, int devInst, int flags);
+
+    // Device events for an open handle (CM_Register_Notification, cfgmgr32.h).
+    public const int CM_NOTIFY_FILTER_TYPE_DEVICEHANDLE = 1;
+    public const int CM_NOTIFY_ACTION_DEVICEQUERYREMOVE = 2;
+    public const int CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED = 3;
+    public const int CM_NOTIFY_ACTION_DEVICEREMOVEPENDING = 4;
+    public const int CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE = 5;
+
+    /// <summary>CM_NOTIFY_FILTER for a device handle; the native struct is 416 bytes (its union holds a 200-char ID).</summary>
+    [StructLayout(LayoutKind.Explicit, Size = 416)]
+    public struct CM_NOTIFY_FILTER_HANDLE
+    {
+        [FieldOffset(0)] public int cbSize;
+        [FieldOffset(4)] public int Flags;
+        [FieldOffset(8)] public int FilterType;
+        [FieldOffset(12)] public int Reserved;
+        [FieldOffset(16)] public IntPtr hTarget;
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.Winapi)]
+    public delegate int CmNotifyCallback(IntPtr notify, IntPtr context, int action, IntPtr eventData, int eventDataSize);
+
+    [DllImport("cfgmgr32.dll")]
+    public static extern int CM_Register_Notification(ref CM_NOTIFY_FILTER_HANDLE filter, IntPtr context, CmNotifyCallback callback,
+        out IntPtr notifyContext);
+
+    [DllImport("cfgmgr32.dll")]
+    public static extern int CM_Unregister_Notification(IntPtr notifyContext);
 }
