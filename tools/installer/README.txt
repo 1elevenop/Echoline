@@ -13,6 +13,15 @@ Install
   It installs to C:\Program Files\Echoline and adds a cable named "Echoline".
   Running Install.cmd again repairs or updates the install and keeps your cables.
 
+Limitations (read before installing)
+  - Secure Boot must be off and test mode on (see below).
+  - Riot Vanguard (Valorant, League of Legends) will not start; other anti-cheat
+    (Easy Anti-Cheat, BattlEye, FACEIT) and some banking/DRM apps may refuse test mode.
+  - Windows 11 on Intel/AMD only (not Windows 10, not ARM/Snapdragon PCs).
+  - Work or school PCs often block test mode.
+  To undo: uninstall Echoline (it offers to turn test mode off) and turn Secure Boot
+  back on in the UEFI/BIOS setup.
+
 Why test mode?
   This driver is not signed by Microsoft yet (that needs a paid certificate), so Windows
   only loads it in test mode. Test mode shows a "Test Mode" watermark, lets Windows load

@@ -26,9 +26,39 @@ function TestModeNextBoot { (bcdedit /enum '{current}' | Out-String) -match 'tes
 
 if ($Resume) { Unregister-ScheduledTask -TaskName $resumeTask -Confirm:$false -ErrorAction SilentlyContinue }
 
+# 0. Can this PC run Echoline at all? (The driver is built for 64-bit Intel/AMD Windows 11.)
+Step 'Checking this PC'
+$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber
+if ($arch -ne 'AMD64') {
+    Write-Host "This PC has an $arch processor. Echoline currently runs only on 64-bit Intel or AMD PCs." -ForegroundColor Yellow
+    exit 1
+}
+if ($build -lt 22000) {
+    Write-Host "This PC runs Windows build $build. Echoline needs Windows 11 (build 22000 or newer)." -ForegroundColor Yellow
+    exit 1
+}
+Write-Host "Windows build $build, ${arch}: OK."
+
+# Anti-cheat drivers that refuse to run with Secure Boot off or test mode on.
+$antiCheat = [ordered]@{
+    vgk = 'Riot Vanguard (Valorant, League of Legends)'; EasyAntiCheat = 'Easy Anti-Cheat'; EasyAntiCheat_EOS = 'Easy Anti-Cheat'
+    BEService = 'BattlEye'; FACEIT = 'FACEIT'; ESEADriver2 = 'ESEA'
+}
+$found = @($antiCheat.Keys | Where-Object { Get-Service $_ -ErrorAction SilentlyContinue } | ForEach-Object { $antiCheat[$_] } | Select-Object -Unique)
+
 # 1. The driver is test-signed: Windows loads it only in test mode.
 Step 'Checking test mode'
 if (-not (TestModeOn)) {
+    if ($found) {
+        Write-Host @"
+This PC has game anti-cheat software: $($found -join ', ').
+Some of it refuses to run while test mode is on or Secure Boot is off (Riot Vanguard needs
+Secure Boot on Windows 11). Those games will not start until you uninstall Echoline, turn test
+mode off and turn Secure Boot back on. A Microsoft-signed Echoline would not have this problem.
+"@ -ForegroundColor Yellow
+        if (-not (Ask 'Continue anyway?')) { Write-Host 'Nothing was changed.'; exit 1 }
+    }
     $secureBoot = $false
     try { $secureBoot = Confirm-SecureBootUEFI } catch { }
     if ($secureBoot) {
