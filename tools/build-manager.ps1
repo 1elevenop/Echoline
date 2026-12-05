@@ -14,8 +14,8 @@ if (-not $NoTest) {
     if ($LASTEXITCODE -ne 0) { throw "manager tests failed ($LASTEXITCODE)" }
 }
 $out = Join-Path $root 'out\tools'
-dotnet publish (Join-Path $root 'manager\echoline-cli\echoline.csproj') -c Release -o $out --nologo -v quiet
+dotnet publish (Join-Path $root 'manager\echoline-cli\echoline.csproj') -c Release -o $out -p:ContinuousIntegrationBuild=true --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { throw "publishing echoline.exe failed ($LASTEXITCODE)" }
-dotnet publish (Join-Path $root 'manager\Echoline.Gui\Echoline.Gui.csproj') -c Release -o $out --nologo -v quiet
+dotnet publish (Join-Path $root 'manager\Echoline.Gui\Echoline.Gui.csproj') -c Release -o $out -p:ContinuousIntegrationBuild=true --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { throw "publishing EcholineManager.exe failed ($LASTEXITCODE)" }
 Write-Host "Built $out\echoline.exe and $out\EcholineManager.exe"

@@ -93,7 +93,9 @@ You can turn it off again at any time (the uninstaller offers to).
     if ($LASTEXITCODE -ne 0) { throw "Could not turn test mode on: $o" }
 
     # Finish the install by itself at the next sign-in, from a copy that survives the restart.
-    $stage = Join-Path $env:ProgramData 'Echoline\setup'
+    # Stage under Program Files: standard users can create folders in ProgramData, so a copy
+    # there could be swapped before the elevated logon task runs it.
+    $stage = Join-Path $env:ProgramFiles 'Echoline\setup'
     if ($src -ne $stage) {
         if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
         New-Item -ItemType Directory -Force $stage | Out-Null
@@ -185,7 +187,7 @@ if ($reboot) { Write-Warning 'Windows needs a restart to finish (a cable was in 
 if ($Resume) {
     Read-Host "`nPress Enter to close" | Out-Null
     # The copy staged for the restart is no longer needed; delete it once this window has closed.
-    $stage = Join-Path $env:ProgramData 'Echoline'
+    $stage = Join-Path $env:ProgramFiles 'Echoline\setup'
     if (Test-Path $stage) { Start-Process cmd -ArgumentList "/c timeout /t 3 >nul & rmdir /s /q `"$stage`"" -WindowStyle Hidden }
 }
 if ($reboot) { exit 3 }

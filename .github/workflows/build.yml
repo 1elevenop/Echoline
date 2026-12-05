@@ -1,0 +1,83 @@
+# Builds the driver (Release, then Code Analysis), runs the host C tests and the manager tests,
+# and uploads the test-signed package plus the apps. Nothing here installs a driver.
+name: build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Pinned: build.ps1 needs Visual Studio 2022 (17.x); windows-latest may move to a newer VS.
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Make sure the WDK build tools and Spectre libraries are installed
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -products * -latest -version '[17.0,18.0)' -property installationPath
+          $need = @()
+          foreach ($c in 'Component.Microsoft.Windows.DriverKit.BuildTools',
+                         'Microsoft.VisualStudio.Component.VC.Runtimes.x86.x64.Spectre') {
+            $has = & $vswhere -products * -latest -version '[17.0,18.0)' -requires $c -property installationPath
+            if (-not $has) { $need += '--add', $c }
+          }
+          if ($need) {
+            Write-Host "Adding: $need"
+            $p = Start-Process "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe" `
+                 -ArgumentList (@('modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--nocache') + $need) `
+                 -Wait -PassThru
+            if ($p.ExitCode -notin 0, 3010) { throw "vs_installer failed ($($p.ExitCode))" }
+          }
+
+      - name: Build driver (Release)
+        shell: pwsh
+        run: .\build.ps1 -Configuration Release
+
+      - name: Code Analysis build
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -products * -latest -version '[17.0,18.0)' -property installationPath
+          & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" driver\SimpleAudioSample.sln `
+            /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true /m /nr:false /nologo /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw "code analysis build failed ($LASTEXITCODE)" }
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Host tests (ring buffer, clock simulation)
+        shell: cmd
+        working-directory: tests
+        run: |
+          cl /nologo /W4 /WX /I..\driver\Source\Inc ring_test.c || exit /b 1
+          ring_test.exe || exit /b 1
+          cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c || exit /b 1
+          cable_sim_test.exe 10 || exit /b 1
+
+      - name: Manager build and tests
+        shell: pwsh
+        run: .\tools\build-manager.ps1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: echoline-test-signed
+          path: |
+            driver/x64/Release/package/
+            driver/x64/Release/package.cer
+            out/tools/echoline.exe
+            out/tools/EcholineManager.exe
+          if-no-files-found: error

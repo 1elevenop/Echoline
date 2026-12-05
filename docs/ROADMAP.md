@@ -1,7 +1,7 @@
 # Plan & Roadmap: Virtual Audio Cable (WaveRT, multi-cable, with manager app)
 
 ## Context
-`C:\src\Echoline` holds only a one-line `CLAUDE.md`. The blueprint (`docs\blueprint-v0.md`) describes forking Microsoft's `audio/simpleaudiosample` into a loopback cable: CABLE Input (render) carries audio to CABLE Output (capture), with silence when idle.
+The project folder held only a one-line `CLAUDE.md`. The original blueprint ([blueprint-v0.md](blueprint-v0.md)) describes forking Microsoft's `audio/simpleaudiosample` into a loopback cable: CABLE Input (render) carries audio to CABLE Output (capture), with silence when idle.
 
 The user asked for:
 - A better design with **near-zero delay and no audio loss**.

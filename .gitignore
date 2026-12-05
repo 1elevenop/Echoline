@@ -11,3 +11,13 @@ Release/
 *.log
 bin/
 obj/
+
+# Never commit these
+*.dmp
+*.etl
+*.pfx
+*.p12
+*.pvk
+*.snk
+*.tar
+*.zip
