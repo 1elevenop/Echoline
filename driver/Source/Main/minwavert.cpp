@@ -1582,6 +1582,64 @@ Return Value:
 } // UpdateDrmRights
 
 #pragma code_seg("PAGE")
+//=============================================================================
+// KSPROPSETID_VCable / KSPROPERTY_VCABLE_COUNTERS (GET): the cable's diagnostic
+// counters, so tools can tell "silent because of a refused or detached stream"
+// apart from real silence. Read-only, no lock: the counters are monotonic and a
+// 64-bit read is atomic on x64; a value may be one update behind, never torn.
+static
+NTSTATUS
+PropertyHandler_CableCounters
+(
+    _In_ PPCPROPERTY_REQUEST    PropertyRequest,
+    _In_ CMiniportWaveRT*       pWave
+)
+{
+    PAGED_CODE();
+
+    if (PropertyRequest->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
+    {
+        return PropertyHandler_BasicSupport(PropertyRequest,
+                                            KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
+                                            VT_ILLEGAL);
+    }
+    if (!(PropertyRequest->Verb & KSPROPERTY_TYPE_GET))
+    {
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
+    const ULONG cbSize = sizeof(VCABLE_COUNTERS);
+    if (PropertyRequest->ValueSize == 0)
+    {
+        PropertyRequest->ValueSize = cbSize;
+        return STATUS_BUFFER_OVERFLOW;
+    }
+    if (PropertyRequest->ValueSize < cbSize || PropertyRequest->Value == NULL)
+    {
+        return STATUS_BUFFER_TOO_SMALL;
+    }
+
+    PADAPTERCOMMON  pAdapterComm = pWave->GetAdapterCommObj();
+    CCable*         pCable = (pAdapterComm != NULL) ? pAdapterComm->GetCable() : NULL;
+    if (pCable == NULL)
+    {
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    PVCABLE_COUNTERS pOut = (PVCABLE_COUNTERS)PropertyRequest->Value;
+    RtlZeroMemory(pOut, cbSize);
+    pOut->Size                = cbSize;
+    pOut->Version             = VCABLE_COUNTERS_VERSION;
+    pOut->UnderrunFrames      = pCable->GetUnderrunFrames();
+    pOut->RenderSkippedFrames = pCable->GetRenderSkippedFrames();
+    pOut->BusyRejects         = pCable->GetBusyRejects();
+    pOut->DetachedStreams     = (ULONG)pCable->GetDetachedStreams();
+
+    PropertyRequest->ValueSize = cbSize;
+    return STATUS_SUCCESS;
+}
+
+//=============================================================================
 NTSTATUS
 PropertyHandler_WaveFilter
 ( 
@@ -1631,6 +1689,11 @@ Return Value:
             default:
                 DPF(D_TERSE, ("[PropertyHandler_WaveFilter: Invalid Device Request]"));
         }
+    }
+    else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_VCable) &&
+             PropertyRequest->PropertyItem->Id == KSPROPERTY_VCABLE_COUNTERS)
+    {
+        ntStatus = PropertyHandler_CableCounters(PropertyRequest, pWaveHelper);
     }
 
     pWaveHelper->Release();

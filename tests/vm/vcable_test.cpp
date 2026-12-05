@@ -10,11 +10,14 @@
 //      silence gaps are counted precisely.
 //   5. Records 1.5 s after playback stops       -> must be exact silence again.
 //   6. Measures latency (play time of frame 0 -> capture time of frame 0).
+//   7. Reads the driver's cable counters (custom KS property) before and after.
+//      A stream the driver refused (2nd stream on one side) or detached (format
+//      mismatch) plays/records only silence, so either counter going up = FAIL.
 //
 // Usage: vcable_test.exe [--seconds N] [--exclusive] [--render <name part>] [--capture <name part>] [--list]
 // Exit code: 0 = PASS, 1 = FAIL, 2 = could not run.
 //
-// Build (VS x64 tools prompt): cl /nologo /W4 /EHsc /O2 vcable_test.cpp ole32.lib
+// Build (VS x64 tools prompt): cl /nologo /W4 /EHsc /O2 vcable_test.cpp ole32.lib setupapi.lib
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -27,6 +30,9 @@
 #include <audiopolicy.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmsystem.h>
+#include <winioctl.h>
+#include <setupapi.h>
+#include "../../driver/Source/Inc/vcableprops.h"   // KSPROPSETID_VCable, VCABLE_COUNTERS
 #include <stdio.h>
 #include <stdint.h>
 #include <wchar.h>
@@ -38,6 +44,7 @@
 
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "winmm.lib")
+#pragma comment(lib, "setupapi.lib")
 
 static const UINT32 RATE = 48000;
 static const UINT16 CH = 2;
@@ -147,6 +154,79 @@ static std::wstring AdapterId(IMMDevice* dev)
     SafeRelease(filter); SafeRelease(part); SafeRelease(other); SafeRelease(conn); SafeRelease(topo);
     return id;
 }
+
+// ---------------------------------------------------------------- driver counters
+// KSCATEGORY_AUDIO (ksmedia.h), defined here so <ks.h> is not needed.
+DEFINE_GUID(VCT_KSCATEGORY_AUDIO, 0x6994AD04L, 0x93EF, 0x11D0, 0xA3, 0xCC, 0x00, 0xA0, 0xC9, 0x22, 0x31, 0x96);
+#ifndef IOCTL_KS_PROPERTY
+#define IOCTL_KS_PROPERTY CTL_CODE(0x0000002f /*FILE_DEVICE_KS*/, 0x000, METHOD_NEITHER, FILE_ANY_ACCESS)
+#endif
+
+// One KSPROPERTY GET on an open KS filter handle.
+static bool KsGetCounters(HANDLE h, VCABLE_COUNTERS& out)
+{
+    struct { GUID Set; ULONG Id; ULONG Flags; } prop = { KSPROPSETID_VCable, KSPROPERTY_VCABLE_COUNTERS, 1 /*KSPROPERTY_TYPE_GET*/ };
+    OVERLAPPED ov = {};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return false;
+    DWORD got = 0;
+    BOOL ok = DeviceIoControl(h, IOCTL_KS_PROPERTY, &prop, sizeof(prop), &out, sizeof(out), &got, &ov);
+    if (!ok && GetLastError() == ERROR_IO_PENDING) ok = GetOverlappedResult(h, &ov, &got, TRUE);
+    CloseHandle(ov.hEvent);
+    return ok && got >= sizeof(out) && out.Version >= VCABLE_COUNTERS_VERSION;
+}
+
+// Counters of the cable device `adapter` (PnP instance ID from AdapterId). Tries each audio
+// filter of that device; only its wave filters answer. False = driver too old or no access.
+static bool ReadCableCounters(const std::wstring& adapter, VCABLE_COUNTERS& out)
+{
+    if (adapter.empty()) return false;
+    HDEVINFO set = SetupDiGetClassDevsW(&VCT_KSCATEGORY_AUDIO, adapter.c_str(), nullptr, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+    if (set == INVALID_HANDLE_VALUE) return false;
+    bool done = false;
+    SP_DEVICE_INTERFACE_DATA ifd = {};
+    ifd.cbSize = sizeof(ifd);
+    for (DWORD i = 0; !done && SetupDiEnumDeviceInterfaces(set, nullptr, &VCT_KSCATEGORY_AUDIO, i, &ifd); i++)
+    {
+        DWORD need = 0;
+        SetupDiGetDeviceInterfaceDetailW(set, &ifd, nullptr, 0, &need, nullptr);
+        if (need < sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W)) continue;
+        std::vector<BYTE> buf(need);
+        auto* det = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W*>(buf.data());
+        det->cbSize = sizeof(*det);
+        if (!SetupDiGetDeviceInterfaceDetailW(set, &ifd, det, need, nullptr, nullptr)) continue;
+        HANDLE h = CreateFileW(det->DevicePath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, nullptr);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        VCABLE_COUNTERS c = {};
+        if (KsGetCounters(h, c)) { out = c; done = true; }
+        CloseHandle(h);
+    }
+    SetupDiDestroyDeviceInfoList(set);
+    return done;
+}
+
+// Counter changes during the test. fault = a stream played or recorded only silence.
+struct CableDelta
+{
+    bool known = false;
+    unsigned long long busy = 0, detached = 0, underrun = 0, skipped = 0;
+    bool Fault() const { return busy != 0 || detached != 0; }
+    void Print() const
+    {
+        if (!known)
+        {
+            wprintf(L"Driver cable counters         : not read (old driver or no access) - refused/detached streams NOT checked\n");
+            return;
+        }
+        wprintf(L"Driver: streams refused (busy): %llu%s\n", busy,
+                busy ? L"  FAIL - another stream already owned that side of the cable; this one got only silence" : L"");
+        wprintf(L"Driver: streams detached      : %llu%s\n", detached,
+                detached ? L"  FAIL - a stream's format did not match the cable (48 kHz 16-bit stereo); it got only silence" : L"");
+        wprintf(L"Driver: capture underrun      : %llu frames (info)\n", underrun);
+        wprintf(L"Driver: render frames skipped : %llu frames (info)\n", skipped);
+    }
+};
 
 // All active endpoints of one direction whose name contains `match`.
 static bool FindEndpoints(IMMDeviceEnumerator* en, EDataFlow flow, const std::wstring& match, std::vector<Endpoint>& out, bool list)
@@ -471,6 +551,10 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
         return 2;
     }
     if (adapters[0].empty()) wprintf(L"warning: could not read the cable's device ID; assuming one cable.\n");
+    const std::wstring adapterId = adapters[0];
+    VCABLE_COUNTERS cBefore = {};
+    const bool haveCounters = ReadCableCounters(adapterId, cBefore);
+    if (!haveCounters) wprintf(L"warning: cannot read the driver's cable counters (old driver?); refused/detached streams will not be detected.\n");
     Endpoint rEp = rAll[0], cEp = cAll[0];
     rAll.clear(); cAll.clear();      // ownership moves to rEp / cEp (released at the end)
     wprintf(L"Cable device: %s\n", adapters[0].empty() ? L"?" : adapters[0].c_str());
@@ -581,6 +665,17 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     cs.client->Stop();
     rEp.dev->Release(); cEp.dev->Release();
 
+    CableDelta cable;
+    VCABLE_COUNTERS cAfter = {};
+    if (haveCounters && ReadCableCounters(adapterId, cAfter))
+    {
+        cable.known    = true;
+        cable.busy     = cAfter.BusyRejects - cBefore.BusyRejects;
+        cable.detached = (unsigned long long)(cAfter.DetachedStreams - cBefore.DetachedStreams);
+        cable.underrun = cAfter.UnderrunFrames - cBefore.UnderrunFrames;
+        cable.skipped  = cAfter.RenderSkippedFrames - cBefore.RenderSkippedFrames;
+    }
+
     // ---------------------------------------------------------------- analysis
     const std::vector<uint32_t>& c = cap.frames;
     size_t idleNonZero = 0;
@@ -591,7 +686,9 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     while (i0 < c.size() && c[i0] == 0) i0++;
     if (i0 >= c.size())
     {
-        wprintf(L"\nRESULT: FAIL - nothing from the playback side arrived at the recording side.\n");
+        cable.Print();
+        wprintf(L"\nRESULT: FAIL - nothing from the playback side arrived at the recording side%s.\n",
+                cable.Fault() ? L" (the driver refused or detached a stream, see above)" : L"");
         return 1;
     }
     // Precompute the whole signal once and index it (frame value -> first index), so the
@@ -700,9 +797,10 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     wprintf(L"Test app render starvation    : %u%s\n", starved, starved ? L"  (test itself was too slow - rerun)" : L"");
     if (latencyMs >= 0) wprintf(L"Latency (Input -> Output)     : %.1f ms  (Windows audio engine + driver)\n", latencyMs);
     else                wprintf(L"Latency (Input -> Output)     : not measured\n");
+    cable.Print();
 
     bool pass = idleNonZero == 0 && k0 == 0 && dropped == 0 && repeated == 0 && corrupt == 0 &&
-                silentInside == 0 && missingAtEnd == 0 && tailNonZero == 0 && starved == 0;
+                silentInside == 0 && missingAtEnd == 0 && tailNonZero == 0 && starved == 0 && !cable.Fault();
     wprintf(L"\nRESULT: %s\n", pass ? L"PASS - audio arrived bit-exact, no dropouts, silence when idle" : L"FAIL - see the counts above");
     return pass ? 0 : 1;
 }

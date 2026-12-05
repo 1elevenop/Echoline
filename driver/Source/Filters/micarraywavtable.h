@@ -15,6 +15,8 @@ Abstract:-
 #ifndef _SIMPLEAUDIOSAMPLE_MICARRAYWAVTABLE_H_
 #define _SIMPLEAUDIOSAMPLE_MICARRAYWAVTABLE_H_
 
+#include "vcableprops.h"    // KSPROPSETID_VCable (cable counters)
+
 //
 // Mic array range.
 //
@@ -256,6 +258,21 @@ SIMPLEAUDIOSAMPLE_PROPERTY_ITEM PropertiesMicArrayWaveFilter[] =
         {
             &KSPROPSETID_Pin,
             KSPROPERTY_PIN_PROPOSEDATAFORMAT2,
+            KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
+            PropertyHandler_WaveFilter,
+        },
+        0,
+        0,
+        NULL,
+        NULL,
+        NULL,
+        NULL,
+        0
+    },
+    {
+        {
+            &KSPROPSETID_VCable,
+            KSPROPERTY_VCABLE_COUNTERS,
             KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
             PropertyHandler_WaveFilter,
         },

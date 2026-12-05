@@ -46,7 +46,24 @@ DEFINE_GUIDSTRUCT("836BA6D1-3FF7-4411-8BCD-469553452DCE", PID_SIMPLEAUDIOSAMPLE)
 #define D_VERBOSE                   DEBUGLVL_VERBOSE        
 #define D_TERSE                     DEBUGLVL_TERSE          
 #define D_ERROR                     DEBUGLVL_ERROR          
-#define DPF                         _DbgPrintF
+// D_ERROR in ksdebug.h's _DbgPrintF calls DbgBreakPoint in Debug builds; with no kernel
+// debugger attached that is an unhandled breakpoint and blue-screens the machine.
+// So D_ERROR only breaks when a debugger is attached; otherwise it prints at D_TERSE.
+#if DBG
+#define DPF(lvl, strings)                                                   \
+    {                                                                       \
+        if ((lvl) == DEBUGLVL_ERROR && KdRefreshDebuggerNotPresent())       \
+        {                                                                   \
+            _DbgPrintF(DEBUGLVL_TERSE, strings);                            \
+        }                                                                   \
+        else                                                                \
+        {                                                                   \
+            _DbgPrintF(lvl, strings);                                       \
+        }                                                                   \
+    }
+#else
+#define DPF(lvl, strings)
+#endif
 #define DPF_ENTER(x)                DPF(D_FUNC, x)
 
 // Channel orientation

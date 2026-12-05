@@ -79,7 +79,11 @@ function Wait-CableReady([int]$timeoutSec = 60) {
 }
 
 # One exclusive-mode loopback run. Returns $true on PASS; the full report goes to the log.
-function Test-Loopback([int]$seconds, [string]$label) {
+# If a run fails ONLY because the tester itself stalled (it reports 'render starvation' and
+# the driver refused/detached nothing), it is retried once: that is the test app being too
+# slow (common with Driver Verifier on), not a driver fault. Retries are counted for the report.
+$script:stallRetries = 0
+function Test-Loopback([int]$seconds, [string]$label, [switch]$IsRetry) {
     $r = VM {
         param($s)
         $t = & C:\vcable\vcable_test.exe --seconds $s --exclusive 2>&1 | Out-String
@@ -88,7 +92,15 @@ function Test-Loopback([int]$seconds, [string]$label) {
     Log "---- loopback: $label (exit $($r.Rc))"
     Log $r.Text
     $script:lastLoopback = $r.Text
-    return ($r.Rc -eq 0)
+    if ($r.Rc -eq 0) { return $true }
+    $stalled  = $r.Text -match 'render starvation\s*:\s*[1-9]'
+    $driverOk = ($r.Text -match 'refused \(busy\)\s*:\s*0\b') -and ($r.Text -match 'streams detached\s*:\s*0\b')
+    if ($stalled -and $driverOk -and -not $IsRetry) {
+        $script:stallRetries++
+        Say "    $label`: test app stalled (render starvation), driver clean - retrying once" Yellow
+        return (Test-Loopback $seconds "$label (retry after app stall)" -IsRetry)
+    }
+    return $false
 }
 # The 'RESULT:' line plus any failing counter, for the table.
 function LoopbackSummary {
@@ -322,6 +334,7 @@ $failed = @($results | Where-Object { $_.Result -eq 'FAIL' }).Count
 $passedCount = @($results | Where-Object { $_.Result -eq 'PASS' }).Count
 if ($failed -eq 0) { $verdict = "STRESS RESULT: PASS ($passedCount checks passed)" }
 else { $verdict = "STRESS RESULT: FAIL ($failed check(s) failed) - paste this table to Claude; details in out\vm\stress-log.txt" }
+if ($script:stallRetries) { $verdict += "`nNote: $($script:stallRetries) loopback run(s) were retried once after the test app stalled (driver was clean). See stress-log.txt." }
 $report = "Virtual Cable stress test  $(Get-Date -Format s)  Verifier=$Verifier`n$table`n$verdict"
 Set-Content $reportFile $report
 Log $report
