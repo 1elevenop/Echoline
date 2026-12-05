@@ -46,8 +46,8 @@ class CAdapterCommon :
 
         DWORD                   m_dwIdleRequests;
         CCable*                 m_pCable;               // Virtual cable (non-paged).
-        WCHAR                   m_CableName[VCABLE_MAX_NAME_CHARS + 1];
-        VCABLE_FORMAT           m_Format;               // this cable's one format (both endpoints)
+        WCHAR                   m_CableName[ECHOLINE_MAX_NAME_CHARS + 1];
+        ECHOLINE_FORMAT           m_Format;               // this cable's one format (both endpoints)
 
         NTSTATUS ReadCableConfig(_Out_ PULONG SafetyFrames);
 
@@ -232,7 +232,7 @@ class CAdapterCommon :
 
         STDMETHODIMP_(CCable*) GetCable() { return m_pCable; }
         STDMETHODIMP_(PCWSTR)  GetCableName() { return m_CableName; }
-        STDMETHODIMP_(const VCABLE_FORMAT*) GetCableFormat() { return &m_Format; }
+        STDMETHODIMP_(const ECHOLINE_FORMAT*) GetCableFormat() { return &m_Format; }
 
         //=====================================================================
         // friends
@@ -562,8 +562,8 @@ Return Value:
     m_PowerState            = PowerDeviceD0;
     m_pHW                   = NULL;
     m_pPortClsEtwHelper     = NULL;
-    RtlStringCchCopyW(m_CableName, ARRAYSIZE(m_CableName), VCABLE_DEFAULT_NAME);
-    (void)VCableFormat_Make(VCABLE_DEFAULT_RATE, VCABLE_DEFAULT_BITS, VCABLE_DEFAULT_CHANNELS, &m_Format);
+    RtlStringCchCopyW(m_CableName, ARRAYSIZE(m_CableName), ECHOLINE_DEFAULT_NAME);
+    (void)EcholineFormat_Make(ECHOLINE_DEFAULT_RATE, ECHOLINE_DEFAULT_BITS, ECHOLINE_DEFAULT_CHANNELS, &m_Format);
 
     InitializeListHead(&m_SubdeviceCache);
 
@@ -608,7 +608,7 @@ Return Value:
     //
     // Create the virtual cable (ring + clock) shared by both endpoints.
     //
-    m_pCable = new (POOL_FLAG_NON_PAGED, VCABLE_POOLTAG) CCable;
+    m_pCable = new (POOL_FLAG_NON_PAGED, ECHOLINE_POOLTAG) CCable;
     if (!m_pCable)
     {
         DPF(D_TERSE, ("Insufficient memory for virtual cable"));
@@ -620,7 +620,7 @@ Return Value:
     (void)ReadCableConfig(&safetyFrames);    // a missing or bad value only means defaults
 
     ntStatus = m_pCable->Initialize(m_Format.SampleRate, m_Format.BlockAlign, safetyFrames,
-                                    VCableFormat_ChunkCount(m_Format.SampleRate));
+                                    EcholineFormat_ChunkCount(m_Format.SampleRate));
     IF_FAILED_ACTION_JUMP(
         ntStatus,
         DPF(D_ERROR, ("CCable::Initialize failed, 0x%x", ntStatus)),
@@ -665,8 +665,8 @@ CAdapterCommon::ReadCableConfig
 )
 {
     PAGED_CODE();
-    (void)VCableFormat_Make(VCABLE_DEFAULT_RATE, VCABLE_DEFAULT_BITS, VCABLE_DEFAULT_CHANNELS, &m_Format);
-    *SafetyFrames = VCableFormat_MinSafetyFrames(m_Format.SampleRate);
+    (void)EcholineFormat_Make(ECHOLINE_DEFAULT_RATE, ECHOLINE_DEFAULT_BITS, ECHOLINE_DEFAULT_CHANNELS, &m_Format);
+    *SafetyFrames = EcholineFormat_MinSafetyFrames(m_Format.SampleRate);
 
     HANDLE key = NULL;
     NTSTATUS ntStatus = IoOpenDeviceRegistryKey(m_pPhysicalDeviceObject, PLUGPLAY_REGKEY_DEVICE, KEY_READ, &key);
@@ -680,15 +680,15 @@ CAdapterCommon::ReadCableConfig
     {
         UNICODE_STRING name;
         RtlInitUnicodeString(&name, L"CableName");
-        UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + (VCABLE_MAX_NAME_CHARS + 1) * sizeof(WCHAR)];
+        UCHAR buf[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + (ECHOLINE_MAX_NAME_CHARS + 1) * sizeof(WCHAR)];
         PKEY_VALUE_PARTIAL_INFORMATION info = (PKEY_VALUE_PARTIAL_INFORMATION)buf;
         ULONG got = 0;
         NTSTATUS st = ZwQueryValueKey(key, &name, KeyValuePartialInformation, info, sizeof(buf), &got);
         if (NT_SUCCESS(st) && info->Type == REG_SZ && info->DataLength >= sizeof(WCHAR))
         {
             // Copy at most the data length; the stored string may or may not be terminated.
-            WCHAR tmp[VCABLE_MAX_NAME_CHARS + 1] = {};
-            size_t chars = min((size_t)info->DataLength / sizeof(WCHAR), (size_t)VCABLE_MAX_NAME_CHARS);
+            WCHAR tmp[ECHOLINE_MAX_NAME_CHARS + 1] = {};
+            size_t chars = min((size_t)info->DataLength / sizeof(WCHAR), (size_t)ECHOLINE_MAX_NAME_CHARS);
             RtlCopyMemory(tmp, info->Data, chars * sizeof(WCHAR));
             tmp[chars] = L'\0';
             size_t len = 0;
@@ -699,31 +699,31 @@ CAdapterCommon::ReadCableConfig
         }
         else if (st != STATUS_OBJECT_NAME_NOT_FOUND)
         {
-            // Wrong type, empty, or longer than VCABLE_MAX_NAME_CHARS (STATUS_BUFFER_OVERFLOW).
+            // Wrong type, empty, or longer than ECHOLINE_MAX_NAME_CHARS (STATUS_BUFFER_OVERFLOW).
             TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE, "CableName invalid or too long (%!STATUS!); using default", st);
         }
     }
 
     // Format (CableFormat.h). Each value missing falls back to its default; an unsupported
     // combination falls back to the default format as a whole.
-    ULONG rate = VCABLE_DEFAULT_RATE, bits = VCABLE_DEFAULT_BITS, ch = VCABLE_DEFAULT_CHANNELS, v = 0;
+    ULONG rate = ECHOLINE_DEFAULT_RATE, bits = ECHOLINE_DEFAULT_BITS, ch = ECHOLINE_DEFAULT_CHANNELS, v = 0;
     if (QueryRegDword(key, L"SampleRate", &v))    rate = v;
     if (QueryRegDword(key, L"BitsPerSample", &v)) bits = v;
     if (QueryRegDword(key, L"Channels", &v))      ch = v;
-    if (VCableFormat_Make(rate, bits, ch, &m_Format) != 0)
+    if (EcholineFormat_Make(rate, bits, ch, &m_Format) != 0)
     {
         TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE,
                     "Configured format %lu Hz %lu-bit %lu ch is not supported; using 48000 Hz 16-bit 2 ch",
                     rate, bits, ch);
     }
-    *SafetyFrames = VCableFormat_MinSafetyFrames(m_Format.SampleRate);
+    *SafetyFrames = EcholineFormat_MinSafetyFrames(m_Format.SampleRate);
 
     // SafetyFrames: never below 1 ms + 1 frame, never above 500 ms, at this cable's rate.
     ULONG safety = 0;
     if (QueryRegDword(key, L"SafetyFrames", &safety))
     {
-        ULONG clamped = max((ULONG)VCableFormat_MinSafetyFrames(m_Format.SampleRate),
-                            min(safety, (ULONG)VCableFormat_MaxSafetyFrames(m_Format.SampleRate)));
+        ULONG clamped = max((ULONG)EcholineFormat_MinSafetyFrames(m_Format.SampleRate),
+                            min(safety, (ULONG)EcholineFormat_MaxSafetyFrames(m_Format.SampleRate)));
         if (clamped != safety)
         {
             TraceEvents(TRACE_LEVEL_WARNING, TRACE_CABLE, "SafetyFrames %lu out of range; using %lu", safety, clamped);

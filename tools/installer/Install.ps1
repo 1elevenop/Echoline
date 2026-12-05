@@ -1,0 +1,161 @@
+# Echoline installer (test-signed build). Double-click Install.cmd, or from an elevated PowerShell:
+#   powershell -ExecutionPolicy Bypass -File .\Install.ps1 [-CableName Echoline] [-Yes]
+# 1. If test mode is off, it explains it and, only after you agree, turns it on and finishes the
+#    install by itself after the restart. If Secure Boot is on, it says how to turn it off first.
+# 2. Installs the driver and the Echoline app to "C:\Program Files\Echoline", adds one cable if
+#    none exists, and registers an uninstaller in Settings > Apps. Safe to run again (repair/update).
+# -Yes answers yes to "turn test mode on?" (for scripted installs); it never restarts the PC itself.
+#Requires -RunAsAdministrator
+param([string]$CableName = 'Echoline', [switch]$Yes, [switch]$Resume)
+$ErrorActionPreference = 'Stop'
+$src = $PSScriptRoot
+$dest = Join-Path $env:ProgramFiles 'Echoline'
+$arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Echoline'
+$resumeTask = 'Echoline - finish install'
+$version = (Get-Content (Join-Path $src 'VERSION.txt') -TotalCount 1).Trim()
+
+function Step([string]$t) { Write-Host "`n== $t" -ForegroundColor Cyan }
+function Ask([string]$q) {
+    if ($Yes) { Write-Host "$q yes (-Yes)"; return $true }
+    do { $a = (Read-Host "$q [Y/N]").Trim().ToUpperInvariant() } while ($a -notin 'Y', 'N', 'YES', 'NO')
+    return $a.StartsWith('Y')
+}
+# Test mode in the running Windows (the boot options it started with), and as set for the next start.
+function TestModeOn { (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control').SystemStartOptions -match '\bTESTSIGNING\b' }
+function TestModeNextBoot { (bcdedit /enum '{current}' | Out-String) -match 'testsigning\s+Yes' }
+
+if ($Resume) { Unregister-ScheduledTask -TaskName $resumeTask -Confirm:$false -ErrorAction SilentlyContinue }
+
+# 1. The driver is test-signed: Windows loads it only in test mode.
+Step 'Checking test mode'
+if (-not (TestModeOn)) {
+    $secureBoot = $false
+    try { $secureBoot = Confirm-SecureBootUEFI } catch { }
+    if ($secureBoot) {
+        Write-Host @"
+Secure Boot is ON. Windows does not allow test mode while it is on, so it has to be turned
+off first in your PC's firmware (UEFI/BIOS) setup:
+  1. Restart into the firmware setup (this installer can do it for you, below).
+  2. Find "Secure Boot" (often under Boot or Security), set it to Disabled, save and exit.
+  3. When Windows is back, run Install.cmd again.
+"@
+        if (-not $Yes -and (Ask 'Restart into the firmware setup now?')) { shutdown /r /fw /t 5 }
+        exit 1
+    }
+    Write-Host @"
+Echoline's driver is not yet signed by Microsoft, so Windows only loads it in "test mode".
+Test mode:
+  - shows a small "Test Mode" watermark on the desktop,
+  - lets Windows load drivers that Microsoft has not signed, which is less protection,
+  - can make some anti-cheat games or banking apps refuse to run.
+You can turn it off again at any time (the uninstaller offers to).
+"@
+    if (TestModeNextBoot) { Write-Host 'Test mode is already set to turn on at the next restart.' }
+    elseif (-not (Ask 'Turn test mode on?')) { Write-Host 'Nothing was changed.'; exit 1 }
+
+    # BitLocker measures boot settings: pause it for one restart so it does not ask for the recovery key.
+    $bl = $null; try { $bl = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop } catch { }   # no BitLocker module/CIM: nothing to pause
+    if ($bl -and $bl.ProtectionStatus -eq 'On') {
+        Suspend-BitLocker -MountPoint $env:SystemDrive -RebootCount 1 | Out-Null
+        Write-Host 'BitLocker is paused for the next restart only (so it does not ask for the recovery key).'
+    }
+    $o = bcdedit /set testsigning on 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not turn test mode on: $o" }
+
+    # Finish the install by itself at the next sign-in, from a copy that survives the restart.
+    $stage = Join-Path $env:ProgramData 'Echoline\setup'
+    if ($src -ne $stage) {
+        if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+        New-Item -ItemType Directory -Force $stage | Out-Null
+        Copy-Item "$src\*" $stage -Recurse -Force
+    }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$stage\Install.ps1`" -Resume -CableName `"$CableName`""
+    $trg = New-ScheduledTaskTrigger -AtLogOn -User $me
+    $prn = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Highest
+    Register-ScheduledTask -TaskName $resumeTask -Action $act -Trigger $trg -Principal $prn -Force | Out-Null
+
+    Write-Host "`nTest mode is on. Windows must restart; the install finishes by itself after you sign in." -ForegroundColor Green
+    if (-not $Yes -and (Ask 'Restart now?')) { Restart-Computer -Force }
+    exit 2
+}
+Write-Host 'Test mode is on.'
+
+# 2. Trust the test certificate that signed the driver (Root + TrustedPublisher).
+Step 'Trusting the Echoline test certificate'
+$cer = Join-Path $src 'echoline-test.cer'
+$thumb = (New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 $cer).Thumbprint
+$addedStores = @()
+if (Test-Path $arpKey) { $addedStores = @((Get-ItemProperty $arpKey).CertStoresAdded -split ',' | Where-Object { $_ }) }
+foreach ($store in 'Root', 'TrustedPublisher') {
+    if (-not (Test-Path "Cert:\LocalMachine\$store\$thumb")) {
+        # certutil: Import-Certificate can fail with E_ACCESSDENIED on the machine Root store.
+        $out = certutil -addstore -f $store $cer 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "certutil -addstore $store failed (exit $LASTEXITCODE):`n$out" }
+        if ($addedStores -notcontains $store) { $addedStores += $store }
+    }
+}
+Write-Host "Certificate $thumb trusted."
+
+# 3. Copy the app.
+Step "Copying files to $dest"
+Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
+New-Item -ItemType Directory -Force $dest, "$dest\driver" | Out-Null
+Copy-Item "$src\driver\*" "$dest\driver\" -Force
+foreach ($f in 'echoline.exe', 'EcholineManager.exe', 'Uninstall.ps1', 'echoline-test.cer', 'README.txt', 'VERSION.txt', 'LICENSE.txt', 'NOTICE.txt') {
+    if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $dest -Force }
+}
+$cli = Join-Path $dest 'echoline.exe'
+
+# 4. Driver into the driver store (existing cables move to this version).
+Step 'Installing the driver'
+& $cli install-driver "$dest\driver\echoline.inf"
+if ($LASTEXITCODE -notin 0, 3) { throw "echoline install-driver failed ($LASTEXITCODE)" }
+$reboot = $LASTEXITCODE -eq 3
+
+# 5. One cable to start with.
+$list = & $cli list | Out-String
+if ($list -match 'No cables') {
+    Step "Adding the cable '$CableName'"
+    & $cli add $CableName
+    if ($LASTEXITCODE -notin 0, 3) { throw "echoline add failed ($LASTEXITCODE)" }
+    $reboot = $reboot -or $LASTEXITCODE -eq 3
+} else {
+    Step 'Keeping your existing cables'
+}
+
+# 6. Start menu shortcut, PATH (so "echoline" works in any prompt), Settings > Apps entry.
+Step 'Registering the app'
+$lnk = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Echoline.lnk'
+$ws = New-Object -ComObject WScript.Shell
+$s = $ws.CreateShortcut($lnk); $s.TargetPath = "$dest\EcholineManager.exe"; $s.WorkingDirectory = $dest; $s.Description = 'Echoline virtual cables'; $s.Save()
+
+$path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+if (($path -split ';') -notcontains $dest) { [Environment]::SetEnvironmentVariable('Path', ($path.TrimEnd(';') + ";$dest"), 'Machine') }
+
+New-Item -Force $arpKey | Out-Null
+$uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dest\Uninstall.ps1`""
+@{
+    DisplayName = 'Echoline'; DisplayVersion = $version; Publisher = 'Echoline'
+    InstallLocation = $dest; DisplayIcon = "$dest\EcholineManager.exe"
+    UninstallString = $uninstallCmd; NoModify = 1; NoRepair = 1
+    EstimatedSize = [int]((Get-ChildItem $dest -Recurse | Measure-Object Length -Sum).Sum / 1KB)
+    CertStoresAdded = ($addedStores -join ',')    # Uninstall.ps1 removes the certificate only from these
+}.GetEnumerator() | ForEach-Object {
+    $type = if ($_.Value -is [int]) { 'DWord' } else { 'String' }
+    New-ItemProperty -Path $arpKey -Name $_.Key -Value $_.Value -PropertyType $type -Force | Out-Null
+}
+
+
+Step 'Done'
+& $cli list
+Write-Host "`nOpen 'Echoline' from the Start menu to see the cables and their meters."
+Write-Host "Play into 'Input (<cable>)' and record from 'Output (<cable>)'. 'echoline' works in any new command prompt."
+if ($reboot) { Write-Warning 'Windows needs a restart to finish (a cable was in use).' }
+if ($Resume) {
+    Read-Host "`nPress Enter to close" | Out-Null
+    # The copy staged for the restart is no longer needed; delete it once this window has closed.
+    $stage = Join-Path $env:ProgramData 'Echoline'
+    if (Test-Path $stage) { Start-Process cmd -ArgumentList "/c timeout /t 3 >nul & rmdir /s /q `"$stage`"" -WindowStyle Hidden }
+}
+if ($reboot) { exit 3 }

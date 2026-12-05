@@ -79,12 +79,12 @@ PHYSICALCONNECTIONTABLE SpeakerTopologyPhysicalConnections[] =
 // under the heavy-jitter scenario; 2 ms passes at 48/96/192 kHz but not at 44.1 kHz.
 // Each pin lists exactly the processing modes it exposes (render: DEFAULT, capture: RAW).
 //
-#define VCABLE_MIN_PACKET_PERIOD_HNS    30000       // 3 ms
+#define ECHOLINE_MIN_PACKET_PERIOD_HNS    30000       // 3 ms
 
 static
 KSAUDIO_PACKETSIZE_CONSTRAINTS2 SpeakerWavePacketSizeConstraints =
 {
-    VCABLE_MIN_PACKET_PERIOD_HNS,                   // MinPacketPeriodInHns
+    ECHOLINE_MIN_PACKET_PERIOD_HNS,                   // MinPacketPeriodInHns
     0,                                              // PacketSizeFileAlignment
     0,                                              // MaxPacketSizeInBytes (no limit)
     1,                                              // NumProcessingModeConstraints
@@ -96,7 +96,7 @@ KSAUDIO_PACKETSIZE_CONSTRAINTS2 SpeakerWavePacketSizeConstraints =
 static
 KSAUDIO_PACKETSIZE_CONSTRAINTS2 MicArrayWavePacketSizeConstraints =
 {
-    VCABLE_MIN_PACKET_PERIOD_HNS,
+    ECHOLINE_MIN_PACKET_PERIOD_HNS,
     0,
     0,
     1,

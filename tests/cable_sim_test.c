@@ -25,7 +25,7 @@
 
 #define QPC_FREQ        10000000LL      /* 10 MHz, 1 tick = 100 ns */
 /* Format under test (command line: minutes rate frameBytes). frameBytes >= 4: each frame's first   */
-/* 4 bytes carry its index. The ring is scaled like the driver's (VCABLE_CHUNK_COUNT_FOR_RATE).     */
+/* 4 bytes carry its index. The ring is scaled like the driver's (ECHOLINE_CHUNK_COUNT_FOR_RATE).     */
 static unsigned RATE = 48000u, FB = 4u;
 #define MAX_RATE        192000u
 #define MAX_FB          32u             /* 8 ch x 32-bit */
@@ -384,7 +384,7 @@ int main(int argc, char** argv)
     printf("rate %u Hz, %u bytes/frame, ring %u chunks of %u frames; %s math, packet %u frames (%.2f ms), DPC every %lld us\n",
            RATE, FB, CHUNK_COUNT, CHUNK_FRAMES, g_hnsMath ? "100 ns" : "ms", PACKET_FRAMES, PACKET_FRAMES * 1000.0 / RATE, g_dpcPeriod / 10);
 
-    /* Driver default safety margin: 1 ms (rounded up) + 1 frame (VCABLE_MIN_SAFETY_FRAMES(rate)). */
+    /* Driver default safety margin: 1 ms (rounded up) + 1 frame (ECHOLINE_MIN_SAFETY_FRAMES(rate)). */
     /* ms mode: the sample's math needs 1 ms + 1 frame. 100 ns mode (the driver since M7): 2 frames. */
     const unsigned SAFE = safeOverride >= 0 ? (unsigned)safeOverride : (g_hnsMath ? 2u : (RATE + 999) / 1000 + 1);
     /* Strict scenarios keep (late DPC + engine delay) below one period: a healthy engine. */

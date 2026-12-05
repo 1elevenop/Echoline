@@ -66,7 +66,7 @@ $cache = Join-Path $root 'out\symcache'
 $sympath = "$symDir;srv*$cache*https://msdl.microsoft.com/download/symbols"
 $analysis = Join-Path $dumpDir 'analysis.txt'
 Write-Host "Analyzing with $cdb (first run downloads Windows symbols, a minute or two)..."
-& $cdb -z $local -y $sympath -i $symDir -lines -c ".symfix+ $cache; .sympath+ $symDir; .reload; !analyze -v; .ecxr; kn 30; lmvm SimpleAudioSample; q" 2>&1 |
+& $cdb -z $local -y $sympath -i $symDir -lines -c ".symfix+ $cache; .sympath+ $symDir; .reload; !analyze -v; .ecxr; kn 30; lmvm echoline; q" 2>&1 |
     Set-Content $analysis
 Write-Host "Analysis saved to $analysis" -ForegroundColor Green
 Select-String -Path $analysis -Pattern 'BUGCHECK_CODE|EXCEPTION_CODE|FAULTING_SOURCE|SYMBOL_NAME|MODULE_NAME|FAILURE_BUCKET_ID|STACK_TEXT' |

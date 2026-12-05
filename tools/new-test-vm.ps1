@@ -107,13 +107,13 @@ $null = [xml]$xml   # fail early if the result is not well-formed XML
 Set-Content -Path (Join-Path $stage 'autounattend.xml') -Value $xml -Encoding UTF8
 Copy-Item (Join-Path $PSScriptRoot 'vmsetup\vcable-firstboot.ps1') $stage
 
-if (-not ('VCableIso' -as [type])) {
+if (-not ('EcholineIso' -as [type])) {
     Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
-public static class VCableIso {
+public static class EcholineIso {
     public static void Write(string path, object comStream, int blockSize, int totalBlocks) {
         IStream src = (IStream)comStream;
         byte[] buf = new byte[blockSize];
@@ -133,10 +133,10 @@ public static class VCableIso {
 $answerIso = Join-Path $work "$VMName-answer.iso"
 $fsi = New-Object -ComObject IMAPI2FS.MsftFileSystemImage
 $fsi.FileSystemsToCreate = 3            # ISO9660 + Joliet
-$fsi.VolumeName = 'VCABLE_ANSWER'
+$fsi.VolumeName = 'ECHOLINE_ANSWER'
 $fsi.Root.AddTree($stage, $false)
 $img = $fsi.CreateResultImage()
-[VCableIso]::Write($answerIso, $img.ImageStream, $img.BlockSize, $img.TotalBlocks)
+[EcholineIso]::Write($answerIso, $img.ImageStream, $img.BlockSize, $img.TotalBlocks)
 Write-Host "Answer ISO: $answerIso"
 
 # ---------------------------------------------------------------- 3. VM

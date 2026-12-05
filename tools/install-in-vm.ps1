@@ -23,7 +23,7 @@ function Step($msg) { Write-Host "`n== $msg" -ForegroundColor Cyan }
 Step "Preparing the bundle"
 & (Join-Path $PSScriptRoot 'make-vm-bundle.ps1') -Configuration $Configuration -NoBuild:(-not $Build) | Out-Null
 $bundle = Join-Path $root "out\vm-bundle-$Configuration"
-if (-not (Test-Path "$bundle\package\SimpleAudioSample.sys")) { throw "No driver package in $bundle. Run .\build.ps1 (or add -Build)." }
+if (-not (Test-Path "$bundle\package\echoline.sys")) { throw "No driver package in $bundle. Run .\build.ps1 (or add -Build)." }
 Write-Host (Get-Content "$bundle\BUILD-INFO.txt" -Raw)
 
 # ---------------------------------------------------------------- login
@@ -83,9 +83,9 @@ try {
         }
         if ($existing) {
             Write-Host "A cable device already exists; updating its driver instead of adding a second one."
-            .\devcon.exe update .\package\SimpleAudioSample.inf $hwid | Out-Host
+            .\devcon.exe update .\package\echoline.inf $hwid | Out-Host
         } else {
-            .\devcon.exe install .\package\SimpleAudioSample.inf $hwid | Out-Host
+            .\devcon.exe install .\package\echoline.inf $hwid | Out-Host
         }
         Write-Host "devcon exit code: $LASTEXITCODE (0 = OK, 1 = OK but reboot needed)"
         Start-Sleep -Seconds 5

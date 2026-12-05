@@ -46,7 +46,7 @@ True zero isn't possible in Windows shared mode. Each side's audio engine buffer
 - The driver writes endpoint friendly names "<Name> Input" and "<Name> Output" to each subdevice's interface key (`IoOpenDeviceInterfaceRegistryKey` → `FriendlyName`) before registration, so the names come from config rather than being hard-coded in the INF.
 
 ### 5. Manager software
-- A user-mode **`vcable` core library**, with a **CLI** first and a **GUI** built on top.
+- A user-mode **`echoline` core library**, with a **CLI** first and a **GUI** built on top.
 - Implemented in C# .NET 8 using P/Invoke to SetupAPI and CfgMgr32. This is the recommended choice; it can be revisited at M4.
 - **Create:** `SetupDiCreateDeviceInfo` → `DIF_REGISTERDEVICE` → `UpdateDriverForPlugAndPlayDevices`, which is what `devcon install` does, then write the config.
 - **Remove:** `DIF_REMOVE`.
@@ -91,8 +91,8 @@ True zero isn't possible in Windows shared mode. Each side's audio engine buffer
 - Format tables are filtered at runtime to the configured format.
 - Verify 3 or more cables run at the same time without interfering with each other.
 
-### M4: `vcable` CLI
-- `vcable list | add <name> [--rate --bits --ch] | remove <name> | rename | set | restart`.
+### M4: `echoline` CLI
+- `echoline list | add <name> [--rate --bits --ch] | remove <name> | rename | set | restart`.
 - Built on the core library, with an elevation check. Gives scripted tests on the VM.
 
 ### M5: GUI manager
@@ -115,7 +115,7 @@ True zero isn't possible in Windows shared mode. Each side's audio engine buffer
 ---
 
 ## CLAUDE.md contents (Step M0.1)
-- **Goal:** each cable's Input forwards to its Output with near-zero latency and no loss. Many cables, managed by the `vcable` app.
+- **Goal:** each cable's Input forwards to its Output with near-zero latency and no loss. Many cables, managed by the `echoline` app.
 - **No agy/Antigravity** in this project. This overrides the global instruction. Use Claude subagents only.
 - **Layout:**
   - `driver/`: the forked simpleaudiosample. Record the upstream commit.
@@ -149,7 +149,7 @@ True zero isn't possible in Windows shared mode. Each side's audio engine buffer
 - **On the VM (the user):**
   - Build `Debug|x64`.
   - Run `bcdedit /set testsigning on` and reboot.
-  - Run `devcon install` (from M4 on, `vcable add`).
+  - Run `devcon install` (from M4 on, `echoline add`).
   - Check Device Manager for a clean device and `mmsys.cpl` for the endpoints.
   - Do the Audacity sine loopback. Pass means no dropouts or clicks and silence on stop.
   - Run the M2 stress list with Driver Verifier on.

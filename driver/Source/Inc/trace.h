@@ -20,12 +20,12 @@ Abstract:
 
 --*/
 
-#ifndef _VCABLE_TRACE_H_
-#define _VCABLE_TRACE_H_
+#ifndef _ECHOLINE_TRACE_H_
+#define _ECHOLINE_TRACE_H_
 
 #define WPP_CONTROL_GUIDS                                                   \
     WPP_DEFINE_CONTROL_GUID(                                                \
-        VCableTraceGuid, (57e62192, 4086, 4873, b2ae, 9b602c0f6db6),        \
+        EcholineTraceGuid, (57e62192, 4086, 4873, b2ae, 9b602c0f6db6),        \
         WPP_DEFINE_BIT(TRACE_DRIVER)    /* 0x1: load, unload, PnP */        \
         WPP_DEFINE_BIT(TRACE_CABLE)     /* 0x2: ring, register, glitches */ \
         WPP_DEFINE_BIT(TRACE_STREAM)    /* 0x4: stream format, state */     \
@@ -45,4 +45,4 @@ Abstract:
 // end_wpp
 //
 
-#endif // _VCABLE_TRACE_H_
+#endif // _ECHOLINE_TRACE_H_

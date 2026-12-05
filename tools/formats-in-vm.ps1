@@ -48,12 +48,12 @@ $setFormat = {
 }
 
 try {
-    Copy-Item -ToSession $session -Path (Join-Path $root 'out\tools\vcable_test.exe') -Destination C:\vcable\vcable_test.exe -Force
+    Copy-Item -ToSession $session -Path (Join-Path $root 'out\tools\echoline_test.exe') -Destination C:\vcable\echoline_test.exe -Force
     foreach ($fmt in $Formats) {
         $rate, $bits, $ch = $fmt -split '/' | ForEach-Object { [int]$_ }
         $id = Invoke-Command -Session $session -ScriptBlock $setFormat -ArgumentList $rate, $bits, $ch
         $r = Invoke-Command -Session $session -ArgumentList $Seconds, $id {
-            param($s, $id) $t = & C:\vcable\vcable_test.exe --seconds $s --exclusive --sync-format --device $id 2>&1 | Out-String; [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t }
+            param($s, $id) $t = & C:\vcable\echoline_test.exe --seconds $s --exclusive --sync-format --device $id 2>&1 | Out-String; [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t }
         }
         $report.Add("==== $fmt (rc=$($r.Rc))`n$($r.Text)")
         $devFmt = ($r.Text -split "`n" | Where-Object { $_ -match 'Playback device format' }) -replace '^.*:\s*', '' | Select-Object -First 1
@@ -67,7 +67,7 @@ try {
     }
 }
 finally {
-    try { Invoke-Command -Session $session -ScriptBlock $setFormat -ArgumentList 48000, 16, 2 | Out-Null; Invoke-Command -Session $session { & C:\vcable\vcable_test.exe --seconds 3 --exclusive --sync-format 2>&1 | Out-Null }   <# also Windows' cached device format, back to 48000/16/2 #> } catch { Write-Host "  could not reset the format: $($_.Exception.Message)" -ForegroundColor Red }
+    try { Invoke-Command -Session $session -ScriptBlock $setFormat -ArgumentList 48000, 16, 2 | Out-Null; Invoke-Command -Session $session { & C:\vcable\echoline_test.exe --seconds 3 --exclusive --sync-format 2>&1 | Out-Null }   <# also Windows' cached device format, back to 48000/16/2 #> } catch { Write-Host "  could not reset the format: $($_.Exception.Message)" -ForegroundColor Red }
     Remove-PSSession $session -ErrorAction SilentlyContinue
 }
 $table = $rows | Format-Table -AutoSize | Out-String

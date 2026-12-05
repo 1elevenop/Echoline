@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Import-Module Hyper-V
 $guid = '{57e62192-4086-4873-b2ae-9b602c0f6db6}'
-$pdb = Join-Path $root "driver\Source\Main\x64\$Configuration\SimpleAudioSample.pdb"
+$pdb = Join-Path $root "driver\Source\Main\x64\$Configuration\echoline.pdb"
 $tracefmt = Get-ChildItem (Join-Path $root 'packages') -Recurse -Filter tracefmt.exe | Where-Object FullName -match '\\x64\\' | Select-Object -First 1
 if (-not (Test-Path $pdb)) { throw "PDB not found: $pdb (build first)" }
 if (-not $tracefmt) { throw "tracefmt.exe not found under packages\ (run .\build.ps1 once to restore the SDK package)" }
@@ -34,24 +34,24 @@ $txt = Join-Path $outDir 'last-trace.txt'
 try {
     Invoke-Command -Session $session -ArgumentList $guid {
         param($g)
-        logman stop vcable -ets 2>$null | Out-Null
-        Remove-Item C:\vcable\vcable.etl -ErrorAction SilentlyContinue
-        $o = logman create trace vcable -p $g 0xFFFFFFFF 5 -o C:\vcable\vcable.etl -ets 2>&1 | Out-String
+        logman stop echoline -ets 2>$null | Out-Null
+        Remove-Item C:\vcable\echoline.etl -ErrorAction SilentlyContinue
+        $o = logman create trace echoline -p $g 0xFFFFFFFF 5 -o C:\vcable\echoline.etl -ets 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) { throw "logman failed: $o" }
     }
     Write-Host "Tracing in '$VMName'." -ForegroundColor Cyan
     if ($Seconds -gt 0) {
         Write-Host "Running a $Seconds s exclusive loopback..."
-        $r = Invoke-Command -Session $session -ArgumentList $Seconds { param($s) & C:\vcable\vcable_test.exe --seconds $s --exclusive 2>&1 | Select-String 'RESULT' | Out-String }
+        $r = Invoke-Command -Session $session -ArgumentList $Seconds { param($s) & C:\vcable\echoline_test.exe --seconds $s --exclusive 2>&1 | Select-String 'RESULT' | Out-String }
         Write-Host $r.Trim()
     }
     else { Read-Host "Do what you want to trace in the VM, then press Enter here" | Out-Null }
-    Invoke-Command -Session $session { logman stop vcable -ets | Out-Null }
-    Copy-Item -FromSession $session -Path C:\vcable\vcable.etl -Destination $etl -Force
+    Invoke-Command -Session $session { logman stop echoline -ets | Out-Null }
+    Copy-Item -FromSession $session -Path C:\vcable\echoline.etl -Destination $etl -Force
 }
 finally { Remove-PSSession $session -ErrorAction SilentlyContinue }
 
-$tmf = Join-Path $env:TEMP 'vcable-tmf'
+$tmf = Join-Path $env:TEMP 'echoline-tmf'
 Remove-Item $tmf -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $tmf | Out-Null
 & (Join-Path $tracefmt.DirectoryName 'tracepdb.exe') -f $pdb -p $tmf | Out-Null

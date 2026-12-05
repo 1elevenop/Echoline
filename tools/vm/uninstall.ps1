@@ -10,7 +10,7 @@ $hwid = 'ROOT\VirtualAudioCable'
 $text = pnputil /enum-drivers | Out-String
 $blocks = $text -split "(\r?\n){2,}"
 foreach ($b in $blocks) {
-    if ($b -match 'Original Name:\s+simpleaudiosample\.inf' -and $b -match 'Published Name:\s+(oem\d+\.inf)') {
+    if ($b -match 'Original Name:\s+(simpleaudiosample|echoline)\.inf' -and $b -match 'Published Name:\s+(oem\d+\.inf)') {
         $oem = $Matches[1]
         Write-Host "Deleting driver package $oem"
         pnputil /delete-driver $oem /uninstall /force

@@ -122,18 +122,18 @@ int main(void)
 
     /* 8. formats (CableFormat.h) */
     {
-        VCABLE_FORMAT fm;
-        CHECK(VCableFormat_Make(48000, 16, 2, &fm) == 0 && fm.BlockAlign == 4 && fm.ContainerBits == 16 && fm.ChannelMask == 3);
-        CHECK(VCableFormat_Make(192000, 24, 8, &fm) == 0 && fm.BlockAlign == 32 && fm.ValidBits == 24 && fm.ChannelMask == 0x63F);
-        CHECK(VCableFormat_Make(44100, 16, 1, &fm) == 0 && fm.BlockAlign == 2 && fm.AvgBytesPerSec == 88200);
-        CHECK(VCableFormat_Make(22050, 16, 2, &fm) != 0 && fm.SampleRate == 48000 && fm.BlockAlign == 4);  /* falls back as a whole */
-        CHECK(VCableFormat_Make(48000, 32, 2, &fm) == 0 && fm.IsFloat && fm.BlockAlign == 8 && fm.ValidBits == 32);   /* float (M6) */
-        CHECK(VCableFormat_Make(48000, 16, 3, &fm) != 0);
-        CHECK(VCableFormat_MinSafetyFrames(48000) == 2 && VCableFormat_MinSafetyFrames(44100) == 2);   /* M7 */
-        CHECK(VCableFormat_MinSafetyFrames(192000) == 2 && VCableFormat_MaxSafetyFrames(48000) == 24000);
-        CHECK(VCableFormat_ChunkCount(44100) == 1024 && VCableFormat_ChunkCount(96000) == 2048 && VCableFormat_ChunkCount(192000) == 4096);
+        ECHOLINE_FORMAT fm;
+        CHECK(EcholineFormat_Make(48000, 16, 2, &fm) == 0 && fm.BlockAlign == 4 && fm.ContainerBits == 16 && fm.ChannelMask == 3);
+        CHECK(EcholineFormat_Make(192000, 24, 8, &fm) == 0 && fm.BlockAlign == 32 && fm.ValidBits == 24 && fm.ChannelMask == 0x63F);
+        CHECK(EcholineFormat_Make(44100, 16, 1, &fm) == 0 && fm.BlockAlign == 2 && fm.AvgBytesPerSec == 88200);
+        CHECK(EcholineFormat_Make(22050, 16, 2, &fm) != 0 && fm.SampleRate == 48000 && fm.BlockAlign == 4);  /* falls back as a whole */
+        CHECK(EcholineFormat_Make(48000, 32, 2, &fm) == 0 && fm.IsFloat && fm.BlockAlign == 8 && fm.ValidBits == 32);   /* float (M6) */
+        CHECK(EcholineFormat_Make(48000, 16, 3, &fm) != 0);
+        CHECK(EcholineFormat_MinSafetyFrames(48000) == 2 && EcholineFormat_MinSafetyFrames(44100) == 2);   /* M7 */
+        CHECK(EcholineFormat_MinSafetyFrames(192000) == 2 && EcholineFormat_MaxSafetyFrames(48000) == 24000);
+        CHECK(EcholineFormat_ChunkCount(44100) == 1024 && EcholineFormat_ChunkCount(96000) == 2048 && EcholineFormat_ChunkCount(192000) == 4096);
         /* the ring holds at least 1.3 s, more than the 500 ms maximum margin, at every rate */
-        CHECK((long long)VCableFormat_ChunkCount(192000) * VCABLE_CHUNK_FRAMES >= 192000LL * 13 / 10);
+        CHECK((long long)EcholineFormat_ChunkCount(192000) * ECHOLINE_CHUNK_FRAMES >= 192000LL * 13 / 10);
     }
 
     /* 9. level meter (CableCore_Meter): peak per channel, 16-bit and 24-in-32, reset on take */

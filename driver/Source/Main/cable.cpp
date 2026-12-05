@@ -66,10 +66,10 @@ NTSTATUS CCable::Initialize
     }
 
     const size_t tagBytes  = CableRing_TagBytes(ChunkCount);
-    const size_t dataBytes = CableRing_DataBytes(BlockAlign, VCABLE_CHUNK_FRAMES, ChunkCount);
+    const size_t dataBytes = CableRing_DataBytes(BlockAlign, ECHOLINE_CHUNK_FRAMES, ChunkCount);
 
     // Tags first (8-byte aligned), audio data after.
-    PUCHAR mem = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, tagBytes + dataBytes, VCABLE_POOLTAG);
+    PUCHAR mem = (PUCHAR)ExAllocatePool2(POOL_FLAG_NON_PAGED, tagBytes + dataBytes, ECHOLINE_POOLTAG);
     if (mem == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -83,7 +83,7 @@ NTSTATUS CCable::Initialize
     int result = CableCore_Init(&m_Core,
                                 mem + tagBytes,
                                 (unsigned long long*)mem,
-                                VCABLE_CHUNK_FRAMES,
+                                ECHOLINE_CHUNK_FRAMES,
                                 ChunkCount,
                                 SampleRate,
                                 BlockAlign,
@@ -100,7 +100,7 @@ NTSTATUS CCable::Initialize
 
     if (result != CABLE_CORE_OK)
     {
-        ExFreePoolWithTag(mem, VCABLE_POOLTAG);
+        ExFreePoolWithTag(mem, ECHOLINE_POOLTAG);
     }
     TraceEvents(result == CABLE_CORE_OK ? TRACE_LEVEL_INFORMATION : TRACE_LEVEL_ERROR, TRACE_CABLE,
                 "Cable ring init: %lu Hz, %lu B/frame, safety %lu frames, %lu chunks -> %!STATUS!",
@@ -123,7 +123,7 @@ VOID CCable::Cleanup()
 
     if (mem != NULL)
     {
-        ExFreePoolWithTag(mem, VCABLE_POOLTAG);
+        ExFreePoolWithTag(mem, ECHOLINE_POOLTAG);
         TraceEvents(TRACE_LEVEL_INFORMATION, TRACE_CABLE, "Cable ring freed");
     }
 }

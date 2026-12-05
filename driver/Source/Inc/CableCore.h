@@ -25,8 +25,8 @@ Abstract:
 
 --*/
 
-#ifndef _VCABLE_CABLE_CORE_H_
-#define _VCABLE_CABLE_CORE_H_
+#ifndef _ECHOLINE_CABLE_CORE_H_
+#define _ECHOLINE_CABLE_CORE_H_
 
 #include "CableRingCore.h"
 
@@ -400,4 +400,4 @@ static __inline void CableCore_OnCaptureAdvance(
 }
 #endif
 
-#endif // _VCABLE_CABLE_CORE_H_
+#endif // _ECHOLINE_CABLE_CORE_H_

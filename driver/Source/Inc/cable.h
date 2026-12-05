@@ -23,8 +23,8 @@ Abstract:
 
 --*/
 
-#ifndef _VCABLE_CABLE_H_
-#define _VCABLE_CABLE_H_
+#ifndef _ECHOLINE_CABLE_H_
+#define _ECHOLINE_CABLE_H_
 
 #include "CableCore.h"
 
@@ -40,10 +40,10 @@ Abstract:
 //   SafetyFrames   REG_DWORD  1 ms + 1 frame .. 500 ms     default 1 ms + 1 frame
 // An unsupported format combination falls back to 48 kHz / 16-bit / stereo as a whole.
 //
-#define VCABLE_MAX_NAME_CHARS           63
-#define VCABLE_DEFAULT_NAME             L"CABLE"
+#define ECHOLINE_MAX_NAME_CHARS           63
+#define ECHOLINE_DEFAULT_NAME             L"CABLE"
 
-#define VCABLE_POOLTAG                  'lbaC'
+#define ECHOLINE_POOLTAG                  'lbaC'
 
 class CCable
 {
@@ -142,4 +142,4 @@ private:
 
 typedef CCable* PCCABLE;
 
-#endif // _VCABLE_CABLE_H_
+#endif // _ECHOLINE_CABLE_H_

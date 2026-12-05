@@ -15,7 +15,7 @@ Abstract:
 #ifndef _SIMPLEAUDIOSAMPLE_MICARRAY1TOPTABLE_H_
 #define _SIMPLEAUDIOSAMPLE_MICARRAY1TOPTABLE_H_
 
-#include "vcablenames.h"
+#include "echolinenames.h"
 
 //
 // {6ae81ff4-203e-4fe1-88aa-f2d57775cd4a}
@@ -64,7 +64,7 @@ PCPIN_DESCRIPTOR MicArray1TopoMiniportPins[] =
         KSPIN_DATAFLOW_IN,                            // DataFlow
         KSPIN_COMMUNICATION_NONE,                     // Communication
         &KSNODETYPE_MICROPHONE_ARRAY,                 // Category
-        &VCABLE_PIN_NAME_OUTPUT,                      // Name: "Output" (vcablenames.h)
+        &ECHOLINE_PIN_NAME_OUTPUT,                      // Name: "Output" (echolinenames.h)
         0                                             // Reserved
       }
     },

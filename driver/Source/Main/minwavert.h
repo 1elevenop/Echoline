@@ -18,19 +18,19 @@ Abstract:
 // Referenced Forward
 //=============================================================================
 // This cable's format tables (minwavert.cpp, BuildCableFormatTables).
-#define VCABLE_MAX_WAVE_PINS    8
-#define VCABLE_MAX_PIN_MODES    4
-#define VCABLE_MAX_PIN_RANGES   4
+#define ECHOLINE_MAX_WAVE_PINS    8
+#define ECHOLINE_MAX_PIN_MODES    4
+#define ECHOLINE_MAX_PIN_RANGES   4
 
 struct CABLE_FORMAT_TABLES
 {
     KSDATAFORMAT_WAVEFORMATEXTENSIBLE   DeviceFormat;
     KSDATARANGE_AUDIO                   StreamRange;
     KSDATARANGE_AUDIO                   StreamRangePcm;     // float cables only: the PCM way in for Windows
-    PKSDATARANGE                        StreamRangePtrs[VCABLE_MAX_PIN_RANGES];
-    MODE_AND_DEFAULT_FORMAT             Modes[VCABLE_MAX_PIN_MODES];
-    PCPIN_DESCRIPTOR                    Pins[VCABLE_MAX_WAVE_PINS];
-    PIN_DEVICE_FORMATS_AND_MODES        FormatsAndModes[VCABLE_MAX_WAVE_PINS];
+    PKSDATARANGE                        StreamRangePtrs[ECHOLINE_MAX_PIN_RANGES];
+    MODE_AND_DEFAULT_FORMAT             Modes[ECHOLINE_MAX_PIN_MODES];
+    PCPIN_DESCRIPTOR                    Pins[ECHOLINE_MAX_WAVE_PINS];
+    PIN_DEVICE_FORMATS_AND_MODES        FormatsAndModes[ECHOLINE_MAX_WAVE_PINS];
 };
 
 class CMiniportWaveRTStream;

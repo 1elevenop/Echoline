@@ -22,8 +22,8 @@ Abstract:
 
 --*/
 
-#ifndef _VCABLE_CABLE_RING_CORE_H_
-#define _VCABLE_CABLE_RING_CORE_H_
+#ifndef _ECHOLINE_CABLE_RING_CORE_H_
+#define _ECHOLINE_CABLE_RING_CORE_H_
 
 #include <string.h>     // memcpy, memset (available to kernel and user mode)
 
@@ -216,4 +216,4 @@ static __inline long long CableClock_FramesAt(
 }
 #endif
 
-#endif // _VCABLE_CABLE_RING_CORE_H_
+#endif // _ECHOLINE_CABLE_RING_CORE_H_

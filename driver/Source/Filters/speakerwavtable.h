@@ -14,7 +14,7 @@ Abstract:
 #ifndef _SIMPLEAUDIOSAMPLE_SPEAKERWAVTABLE_H_
 #define _SIMPLEAUDIOSAMPLE_SPEAKERWAVTABLE_H_
 
-#include "vcableprops.h"    // KSPROPSETID_VCable (cable counters)
+#include "echolineprops.h"    // KSPROPSETID_Echoline (cable counters)
 
 // To keep the code simple assume device supports only 48KHz, 16-bit, stereo (PCM and NON-PCM)
 
@@ -224,14 +224,14 @@ PCPROPERTY_ITEM PropertiesSpeakerWaveFilter[] =
         PropertyHandler_WaveFilter
     },
     {
-        &KSPROPSETID_VCable,
-        KSPROPERTY_VCABLE_COUNTERS,
+        &KSPROPSETID_Echoline,
+        KSPROPERTY_ECHOLINE_COUNTERS,
         KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
         PropertyHandler_WaveFilter
     },
     {
-        &KSPROPSETID_VCable,
-        KSPROPERTY_VCABLE_LEVELS,
+        &KSPROPSETID_Echoline,
+        KSPROPERTY_ECHOLINE_LEVELS,
         KSPROPERTY_TYPE_GET | KSPROPERTY_TYPE_BASICSUPPORT,
         PropertyHandler_WaveFilter
     }

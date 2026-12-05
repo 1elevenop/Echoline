@@ -22,24 +22,24 @@ Abstract:
 
 --*/
 
-#ifndef _VCABLE_CABLEFORMAT_H_
-#define _VCABLE_CABLEFORMAT_H_
+#ifndef _ECHOLINE_CABLEFORMAT_H_
+#define _ECHOLINE_CABLEFORMAT_H_
 
-#define VCABLE_DEFAULT_RATE             48000u
-#define VCABLE_DEFAULT_BITS             16u
-#define VCABLE_DEFAULT_CHANNELS         2u
-#define VCABLE_MAX_RATE                 192000u
-#define VCABLE_MAX_CHANNELS             8u
-#define VCABLE_MAX_BLOCK_ALIGN          (VCABLE_MAX_CHANNELS * 4u)
+#define ECHOLINE_DEFAULT_RATE             48000u
+#define ECHOLINE_DEFAULT_BITS             16u
+#define ECHOLINE_DEFAULT_CHANNELS         2u
+#define ECHOLINE_MAX_RATE                 192000u
+#define ECHOLINE_MAX_CHANNELS             8u
+#define ECHOLINE_MAX_BLOCK_ALIGN          (ECHOLINE_MAX_CHANNELS * 4u)
 
 // Speaker masks (ksmedia.h KSAUDIO_SPEAKER_*), repeated here so this header needs no kernel headers.
-#define VCABLE_MASK_MONO                0x00000004u     // front center
-#define VCABLE_MASK_STEREO              0x00000003u     // front left, front right
-#define VCABLE_MASK_QUAD                0x00000033u     // FL FR BL BR
-#define VCABLE_MASK_5POINT1             0x0000003Fu     // FL FR FC LFE BL BR
-#define VCABLE_MASK_7POINT1             0x0000063Fu     // 5.1 + SL SR (KSAUDIO_SPEAKER_7POINT1_SURROUND)
+#define ECHOLINE_MASK_MONO                0x00000004u     // front center
+#define ECHOLINE_MASK_STEREO              0x00000003u     // front left, front right
+#define ECHOLINE_MASK_QUAD                0x00000033u     // FL FR BL BR
+#define ECHOLINE_MASK_5POINT1             0x0000003Fu     // FL FR FC LFE BL BR
+#define ECHOLINE_MASK_7POINT1             0x0000063Fu     // 5.1 + SL SR (KSAUDIO_SPEAKER_7POINT1_SURROUND)
 
-typedef struct _VCABLE_FORMAT
+typedef struct _ECHOLINE_FORMAT
 {
     unsigned int    SampleRate;
     unsigned int    Channels;
@@ -50,31 +50,31 @@ typedef struct _VCABLE_FORMAT
     unsigned int    ChannelMask;
     unsigned int    BlockAlign;         // bytes per frame
     unsigned int    AvgBytesPerSec;
-} VCABLE_FORMAT;
+} ECHOLINE_FORMAT;
 
-static __inline unsigned int VCableFormat_ChannelMask(unsigned int Channels)
+static __inline unsigned int EcholineFormat_ChannelMask(unsigned int Channels)
 {
     switch (Channels)
     {
-    case 1:  return VCABLE_MASK_MONO;
-    case 2:  return VCABLE_MASK_STEREO;
-    case 4:  return VCABLE_MASK_QUAD;
-    case 6:  return VCABLE_MASK_5POINT1;
-    case 8:  return VCABLE_MASK_7POINT1;
+    case 1:  return ECHOLINE_MASK_MONO;
+    case 2:  return ECHOLINE_MASK_STEREO;
+    case 4:  return ECHOLINE_MASK_QUAD;
+    case 6:  return ECHOLINE_MASK_5POINT1;
+    case 8:  return ECHOLINE_MASK_7POINT1;
     default: return 0;
     }
 }
 
 // Fills *F for a supported (rate, bits, channels). Returns 0 on success, -1 if unsupported
 // (*F is then the default 48 kHz / 16-bit / stereo format).
-static __inline int VCableFormat_Make(unsigned int Rate, unsigned int Bits, unsigned int Channels, VCABLE_FORMAT* F)
+static __inline int EcholineFormat_Make(unsigned int Rate, unsigned int Bits, unsigned int Channels, ECHOLINE_FORMAT* F)
 {
     int ok = (Rate == 44100u || Rate == 48000u || Rate == 96000u || Rate == 192000u) &&
              (Bits == 16u || Bits == 24u || Bits == 32u) &&
-             VCableFormat_ChannelMask(Channels) != 0;
+             EcholineFormat_ChannelMask(Channels) != 0;
     if (!ok)
     {
-        Rate = VCABLE_DEFAULT_RATE; Bits = VCABLE_DEFAULT_BITS; Channels = VCABLE_DEFAULT_CHANNELS;
+        Rate = ECHOLINE_DEFAULT_RATE; Bits = ECHOLINE_DEFAULT_BITS; Channels = ECHOLINE_DEFAULT_CHANNELS;
     }
     F->SampleRate     = Rate;
     F->Channels       = Channels;
@@ -82,7 +82,7 @@ static __inline int VCableFormat_Make(unsigned int Rate, unsigned int Bits, unsi
     F->ContainerBits  = (Bits == 16u) ? 16u : 32u;
     F->ValidBits      = Bits;
     F->IsFloat        = (Bits == 32u);
-    F->ChannelMask    = VCableFormat_ChannelMask(Channels);
+    F->ChannelMask    = EcholineFormat_ChannelMask(Channels);
     F->BlockAlign     = Channels * F->ContainerBits / 8u;
     F->AvgBytesPerSec = Rate * F->BlockAlign;
     return ok ? 0 : -1;
@@ -96,11 +96,11 @@ static __inline int VCableFormat_Make(unsigned int Rate, unsigned int Bits, unsi
 // 44.1, 48, 96 and 192 kHz and packets down to 96 frames; 2 keeps one spare.
 // (Before M7 the sample's ms-truncated math needed 1 ms + 1 frame: 49 frames at 48 kHz.)
 //
-static __inline unsigned int VCableFormat_MinSafetyFrames(unsigned int Rate) { (void)Rate; return 2u; }
+static __inline unsigned int EcholineFormat_MinSafetyFrames(unsigned int Rate) { (void)Rate; return 2u; }
 
 // Largest margin accepted: 500 ms. The ring (~1.37 s at every rate) must hold the margin plus
 // the audio engine's own buffering.
-static __inline unsigned int VCableFormat_MaxSafetyFrames(unsigned int Rate) { return Rate / 2u; }
+static __inline unsigned int EcholineFormat_MaxSafetyFrames(unsigned int Rate) { return Rate / 2u; }
 
 //
 // Ring geometry: chunks of 64 frames; the chunk count grows with the rate so the ring always
@@ -108,10 +108,10 @@ static __inline unsigned int VCableFormat_MaxSafetyFrames(unsigned int Rate) { r
 // Memory per cable = chunks * 64 * BlockAlign: 256 KB at 48 kHz stereo 16-bit, 8 MB at
 // 192 kHz 7.1 float.
 //
-#define VCABLE_CHUNK_FRAMES             64u
-static __inline unsigned int VCableFormat_ChunkCount(unsigned int Rate)
+#define ECHOLINE_CHUNK_FRAMES             64u
+static __inline unsigned int EcholineFormat_ChunkCount(unsigned int Rate)
 {
     return Rate <= 48000u ? 1024u : (Rate <= 96000u ? 2048u : 4096u);
 }
 
-#endif // _VCABLE_CABLEFORMAT_H_
+#endif // _ECHOLINE_CABLEFORMAT_H_

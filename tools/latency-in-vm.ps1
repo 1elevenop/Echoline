@@ -5,7 +5,7 @@
 #   .\tools\latency-in-vm.ps1 -Runs 10
 #   .\tools\latency-in-vm.ps1 -PeriodMs 3   # exclusive at a 3 ms device period (M7)
 #
-# Method: vcable_test.exe plays a signal in which every frame is unique and timestamps it
+# Method: echoline_test.exe plays a signal in which every frame is unique and timestamps it
 # twice: when frame 0 left the playback stream (IAudioClock position + QPC) and when the
 # same frame arrived in a capture packet (packet QPC). This is a frame-exact version of the
 # classic click-loopback test. Each run must also pass the bit-exact check, or it is discarded.
@@ -21,7 +21,7 @@ $root = Split-Path $PSScriptRoot -Parent
 Import-Module Hyper-V
 
 & (Join-Path $PSScriptRoot 'build-tester.ps1')
-$exe = Join-Path $root 'out\tools\vcable_test.exe'
+$exe = Join-Path $root 'out\tools\echoline_test.exe'
 
 $login = Get-Content (Join-Path $root "out\vm\$VMName-login.txt")
 $user = ($login | Where-Object { $_ -like 'User:*' }) -replace '^User:\s*', ''
@@ -33,13 +33,13 @@ $session = New-PSSession -VMName $VMName -Credential $cred
 $rows = @()
 $log = @()
 try {
-    Copy-Item -ToSession $session -Path $exe -Destination 'C:\vcable\vcable_test.exe' -Force
+    Copy-Item -ToSession $session -Path $exe -Destination 'C:\vcable\echoline_test.exe' -Force
     foreach ($mode in 'shared', 'exclusive') {
         for ($i = 1; $i -le $Runs; $i++) {
             $testArgs = @('--seconds', "$Seconds")
             if ($mode -eq 'exclusive') { $testArgs += '--exclusive'; if ($PeriodMs -gt 0) { $testArgs += '--period-ms', "$PeriodMs" } }
             $r = Invoke-Command -Session $session -ArgumentList (,$testArgs) -ScriptBlock {
-                param($a) $t = & C:\vcable\vcable_test.exe @a 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE }
+                param($a) $t = & C:\vcable\echoline_test.exe @a 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE }
             }
             $log += "==== $mode run $i (rc=$($r.Rc))`n$($r.Text)"
             $ms = if ($r.Text -match 'Latency \(Input -> Output\)\s*:\s*([\d.]+) ms') { [double]$Matches[1] } else { $null }

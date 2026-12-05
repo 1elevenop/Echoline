@@ -424,9 +424,9 @@ CMiniportWaveRT::BuildCableFormatTables()
 {
     PAGED_CODE();
 
-    const VCABLE_FORMAT* f = (m_pAdapterCommon != NULL) ? m_pAdapterCommon->GetCableFormat() : NULL;
+    const ECHOLINE_FORMAT* f = (m_pAdapterCommon != NULL) ? m_pAdapterCommon->GetCableFormat() : NULL;
     if (f == NULL || m_FilterDesc.Pins == NULL || m_DeviceFormatsAndModes == NULL ||
-        m_FilterDesc.PinCount > VCABLE_MAX_WAVE_PINS || m_DeviceFormatsAndModesCount > VCABLE_MAX_WAVE_PINS)
+        m_FilterDesc.PinCount > ECHOLINE_MAX_WAVE_PINS || m_DeviceFormatsAndModesCount > ECHOLINE_MAX_WAVE_PINS)
     {
         return STATUS_INVALID_DEVICE_STATE;
     }
@@ -470,7 +470,7 @@ CMiniportWaveRT::BuildCableFormatTables()
         }
         PCPIN_DESCRIPTOR* pin = &t->Pins[i];
         const ULONG nRanges = pin->KsPinDescriptor.DataRangesCount;
-        if (done || fm->ModeAndDefaultFormatCount > VCABLE_MAX_PIN_MODES || nRanges == 0 || nRanges > VCABLE_MAX_PIN_RANGES ||
+        if (done || fm->ModeAndDefaultFormatCount > ECHOLINE_MAX_PIN_MODES || nRanges == 0 || nRanges > ECHOLINE_MAX_PIN_RANGES ||
             pin->KsPinDescriptor.DataRanges[0]->FormatSize < sizeof(KSDATARANGE_AUDIO))
         {
             ntStatus = STATUS_INVALID_DEVICE_STATE;     // the tables have a layout this code does not expect
@@ -1717,7 +1717,7 @@ Return Value:
 
 #pragma code_seg("PAGE")
 //=============================================================================
-// KSPROPSETID_VCable / KSPROPERTY_VCABLE_COUNTERS (GET): the cable's diagnostic
+// KSPROPSETID_Echoline / KSPROPERTY_ECHOLINE_COUNTERS (GET): the cable's diagnostic
 // counters, so tools can tell "silent because of a refused or detached stream"
 // apart from real silence. Read-only, no lock: the counters are monotonic and a
 // 64-bit read is atomic on x64; a value may be one update behind, never torn.
@@ -1742,7 +1742,7 @@ PropertyHandler_CableCounters
         return STATUS_INVALID_DEVICE_REQUEST;
     }
 
-    const ULONG cbSize = sizeof(VCABLE_COUNTERS);
+    const ULONG cbSize = sizeof(ECHOLINE_COUNTERS);
     if (PropertyRequest->ValueSize == 0)
     {
         PropertyRequest->ValueSize = cbSize;
@@ -1760,10 +1760,10 @@ PropertyHandler_CableCounters
         return STATUS_DEVICE_NOT_READY;
     }
 
-    PVCABLE_COUNTERS pOut = (PVCABLE_COUNTERS)PropertyRequest->Value;
+    PECHOLINE_COUNTERS pOut = (PECHOLINE_COUNTERS)PropertyRequest->Value;
     RtlZeroMemory(pOut, cbSize);
     pOut->Size                = cbSize;
-    pOut->Version             = VCABLE_COUNTERS_VERSION;
+    pOut->Version             = ECHOLINE_COUNTERS_VERSION;
     pOut->UnderrunFrames      = pCable->GetUnderrunFrames();
     pOut->RenderSkippedFrames = pCable->GetRenderSkippedFrames();
     pOut->BusyRejects         = pCable->GetBusyRejects();
@@ -1774,8 +1774,8 @@ PropertyHandler_CableCounters
 }
 
 //=============================================================================
-// KSPROPSETID_VCable / KSPROPERTY_VCABLE_LEVELS (GET): peak per channel since the last
-// LEVELS read (vcableprops.h). Reading resets the peaks.
+// KSPROPSETID_Echoline / KSPROPERTY_ECHOLINE_LEVELS (GET): peak per channel since the last
+// LEVELS read (echolineprops.h). Reading resets the peaks.
 static
 NTSTATUS
 PropertyHandler_CableLevels
@@ -1797,7 +1797,7 @@ PropertyHandler_CableLevels
         return STATUS_INVALID_DEVICE_REQUEST;
     }
 
-    const ULONG cbSize = sizeof(VCABLE_LEVELS);
+    const ULONG cbSize = sizeof(ECHOLINE_LEVELS);
     if (PropertyRequest->ValueSize == 0)
     {
         PropertyRequest->ValueSize = cbSize;
@@ -1815,11 +1815,11 @@ PropertyHandler_CableLevels
         return STATUS_DEVICE_NOT_READY;
     }
 
-    C_ASSERT(VCABLE_LEVELS_CHANNELS == CABLE_CORE_MAX_METER_CHANNELS);
-    PVCABLE_LEVELS pOut = (PVCABLE_LEVELS)PropertyRequest->Value;
+    C_ASSERT(ECHOLINE_LEVELS_CHANNELS == CABLE_CORE_MAX_METER_CHANNELS);
+    PECHOLINE_LEVELS pOut = (PECHOLINE_LEVELS)PropertyRequest->Value;
     RtlZeroMemory(pOut, cbSize);
     pOut->Size     = cbSize;
-    pOut->Version  = VCABLE_LEVELS_VERSION;
+    pOut->Version  = ECHOLINE_LEVELS_VERSION;
     pOut->Channels = pCable->TakePeaks(pOut->Peak);
 
     PropertyRequest->ValueSize = cbSize;
@@ -1876,13 +1876,13 @@ Return Value:
                 DPF(D_TERSE, ("[PropertyHandler_WaveFilter: Invalid Device Request]"));
         }
     }
-    else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_VCable) &&
-             PropertyRequest->PropertyItem->Id == KSPROPERTY_VCABLE_LEVELS)
+    else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_Echoline) &&
+             PropertyRequest->PropertyItem->Id == KSPROPERTY_ECHOLINE_LEVELS)
     {
         ntStatus = PropertyHandler_CableLevels(PropertyRequest, pWaveHelper);
     }
-    else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_VCable) &&
-             PropertyRequest->PropertyItem->Id == KSPROPERTY_VCABLE_COUNTERS)
+    else if (IsEqualGUIDAligned(*PropertyRequest->PropertyItem->Set, KSPROPSETID_Echoline) &&
+             PropertyRequest->PropertyItem->Id == KSPROPERTY_ECHOLINE_COUNTERS)
     {
         ntStatus = PropertyHandler_CableCounters(PropertyRequest, pWaveHelper);
     }

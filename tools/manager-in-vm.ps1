@@ -1,4 +1,4 @@
-# HOST script (elevated PowerShell on YOUR PC). M4 check: runs the vcable CLI inside the VM
+# HOST script (elevated PowerShell on YOUR PC). M4 check: runs the echoline CLI inside the VM
 # through every command and checks the result each time. The driver package must already be
 # in the VM's driver store (run install-in-vm.ps1 once). Starts and ends with one cable.
 # Report: out\vm\last-manager-report.txt
@@ -19,8 +19,8 @@ $log = New-Object System.Collections.Generic.List[string]
 $fails = 0
 
 function V([string[]]$a) {
-    $r = Invoke-Command -Session $session -ArgumentList (,$a) { param($a) $t = (& C:\vcable\vcable.exe @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t } }
-    $log.Add("> vcable $($a -join ' ')  (exit $($r.Rc))`n$($r.Text)")
+    $r = Invoke-Command -Session $session -ArgumentList (,$a) { param($a) $t = (& C:\vcable\echoline.exe @a 2>&1 | ForEach-Object { "$_" }) -join "`n"; [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t } }
+    $log.Add("> echoline $($a -join ' ')  (exit $($r.Rc))`n$($r.Text)")
     $r
 }
 function Endpoints { Invoke-Command -Session $session { @(Get-PnpDevice -Class AudioEndpoint -PresentOnly | Where-Object Status -eq 'OK' | ForEach-Object FriendlyName) } }
@@ -32,12 +32,12 @@ function Check([string]$what, [bool]$ok, [string]$detail = '') {
     $log.Add("[$(if ($ok) { 'PASS' } else { 'FAIL' })] $what $detail")
 }
 function Loopback([string]$dev) {
-    Invoke-Command -Session $session -ArgumentList $dev { param($d) $t = & C:\vcable\vcable_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String; ($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '' }
+    Invoke-Command -Session $session -ArgumentList $dev { param($d) $t = & C:\vcable\echoline_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String; ($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '' }
 }
 
 try {
-    Copy-Item -ToSession $session -Path (Join-Path $root 'out\tools\vcable.exe') -Destination C:\vcable\vcable.exe -Force
-    Copy-Item -ToSession $session -Path (Join-Path $root 'out\tools\vcable_test.exe') -Destination C:\vcable\vcable_test.exe -Force
+    Copy-Item -ToSession $session -Path (Join-Path $root 'out\tools\echoline.exe') -Destination C:\vcable\echoline.exe -Force
+    Copy-Item -ToSession $session -Path (Join-Path $root 'out\tools\echoline_test.exe') -Destination C:\vcable\echoline_test.exe -Force
 
     $r = V 'list'
     Check 'list' ($r.Rc -eq 0 -and $r.Text -match 'CABLE') ($r.Text -split "`n" | Select-Object -Skip 1 -First 1)
@@ -69,14 +69,14 @@ try {
     # M6: a format change restarts the cable and updates Windows' cached device format.
     $r = V 'set', 'Music', '--rate', '96000', '--bits', '24', '--ch', '6'
     WaitEndpoint 'Input (Music)'
-    $t = Invoke-Command -Session $session -ArgumentList $id { param($d) & C:\vcable\vcable_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String }
+    $t = Invoke-Command -Session $session -ArgumentList $id { param($d) & C:\vcable\echoline_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String }
     $devFmts = @($t -split "`n" | Where-Object { $_ -match '(Playback|Recording) device format' } | ForEach-Object { ($_ -replace '^.*:\s*', '').Trim() })
     $ok = $r.Rc -in 0, 3 -and $r.Text -notmatch 'warning' -and $devFmts.Count -eq 2 -and @($devFmts | Where-Object { $_ -ne '96000 Hz, 32-bit PCM, 6 ch' }).Count -eq 0 -and $t -match 'RESULT: PASS'
     Check 'set --rate 96000 --bits 24 --ch 6 (Windows format + loopback)' $ok "$($devFmts -join ' / '); $(($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '')"
 
     $r = V 'set', 'Music', '--rate', '48000', '--bits', '32', '--ch', '2'
     WaitEndpoint 'Input (Music)'
-    $t = Invoke-Command -Session $session -ArgumentList $id { param($d) & C:\vcable\vcable_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String }
+    $t = Invoke-Command -Session $session -ArgumentList $id { param($d) & C:\vcable\echoline_test.exe --seconds 5 --exclusive --device $d 2>&1 | Out-String }
     Check 'set --bits 32 (float), loopback' ($r.Rc -in 0, 3 -and $r.Text -notmatch 'warning' -and $t -match '32-bit float, 2 ch' -and $t -match 'RESULT: PASS') "$(($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '')"
 
     $r = V 'set', 'Music', '--rate', '48000', '--bits', '16', '--ch', '2'
@@ -87,11 +87,11 @@ try {
     $lb = Loopback $id
     Check 'restart, then loopback' ($r.Rc -in 0, 3 -and $lb -match 'PASS') $lb
 
-    # An open level-meter handle (GUI, vcable status) must not block a restart (no reboot).
+    # An open level-meter handle (GUI, echoline status) must not block a restart (no reboot).
     $r = Invoke-Command -Session $session {
-        $p = Start-Process C:\vcable\vcable.exe -ArgumentList 'status', 'Music', '--seconds', '8' -PassThru -WindowStyle Hidden -RedirectStandardOutput C:\vcable\st.txt
+        $p = Start-Process C:\vcable\echoline.exe -ArgumentList 'status', 'Music', '--seconds', '8' -PassThru -WindowStyle Hidden -RedirectStandardOutput C:\vcable\st.txt
         Start-Sleep 3
-        $t = & C:\vcable\vcable.exe restart Music 2>&1 | Out-String
+        $t = & C:\vcable\echoline.exe restart Music 2>&1 | Out-String
         $rc = $LASTEXITCODE
         $p.WaitForExit()
         [pscustomobject]@{ Rc = $rc; Text = $t }
@@ -105,12 +105,12 @@ try {
     $r = V 'remove', 'NoSuchCable'
     Check 'remove unknown name fails cleanly' ($r.Rc -eq 1 -and $r.Text -match 'No cable named') $r.Text.Trim()
 
-    $lb = Invoke-Command -Session $session { $t = & C:\vcable\vcable_test.exe --seconds 5 --exclusive 2>&1 | Out-String; ($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '' }
+    $lb = Invoke-Command -Session $session { $t = & C:\vcable\echoline_test.exe --seconds 5 --exclusive 2>&1 | Out-String; ($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '' }
     Check 'the first cable still works' ($lb -match 'PASS') $lb
 }
 finally {
     # Leave exactly the original cable: remove anything this run may have left behind.
-    try { Invoke-Command -Session $session { foreach ($n in 'Game', 'Music', 'game', 'Bad') { & C:\vcable\vcable.exe remove $n 2>&1 | Out-Null } } } catch { }
+    try { Invoke-Command -Session $session { foreach ($n in 'Game', 'Music', 'game', 'Bad') { & C:\vcable\echoline.exe remove $n 2>&1 | Out-Null } } } catch { }
     Remove-PSSession $session -ErrorAction SilentlyContinue
 }
 $log -join "`n" | Set-Content (Join-Path $root 'out\vm\last-manager-report.txt')

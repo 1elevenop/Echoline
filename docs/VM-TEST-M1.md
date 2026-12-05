@@ -265,7 +265,7 @@ Note: Audacity applies its own latency correction (**Preferences â†’ Recording â
 
 ## Part 6: Stress and stability
 
-**Automated:** on the host (Administrator PowerShell) run `.\tools\stress-in-vm.ps1`. It runs rows 6.1, 6.2, 6.4-6.7 plus a blue-screen check and prints a PASS/FAIL table (saved to `outm\last-stress-report.txt`). Add `-Verifier` for Part 7 (two extra reboots, checkpoint `pre-stress-verifier` first). Row 6.3 is scripted too (`vcable_test.exe --switch-default 5 --exclusive`: flips the default playback device between the cable and another device while playing, then a loopback check), but it needs a second playback device. In this VM that is "Remote Audio", which exists only while you are connected in a VMConnect enhanced session; without it the row reports SKIP. You can also run that command from a command prompt in the VM window.
+**Automated:** on the host (Administrator PowerShell) run `.\tools\stress-in-vm.ps1`. It runs rows 6.1, 6.2, 6.4-6.7 plus a blue-screen check and prints a PASS/FAIL table (saved to `outm\last-stress-report.txt`). Add `-Verifier` for Part 7 (two extra reboots, checkpoint `pre-stress-verifier` first). Row 6.3 is scripted too (`echoline_test.exe --switch-default 5 --exclusive`: flips the default playback device between the cable and another device while playing, then a loopback check), but it needs a second playback device. In this VM that is "Remote Audio", which exists only while you are connected in a VMConnect enhanced session; without it the row reports SKIP. You can also run that command from a command prompt in the VM window.
 
 Do these in order. Keep Audacity or a media player streaming into CABLE Input while the recorder or "Listen" reads CABLE Output, unless a step says otherwise.
 

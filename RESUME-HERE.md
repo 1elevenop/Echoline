@@ -9,7 +9,7 @@ Read this first when you come back. It covers where things stand, what's where, 
 | Item | State |
 |---|---|
 | Design / blueprint | **Done.** [docs/ROADMAP.md](docs/ROADMAP.md) has the full design and milestones M0–M8. |
-| App look | **Done.** [vcable-manager-mockup.html](vcable-manager-mockup.html): double-click to open. It's an interactive mockup with simulated data. |
+| App look | **Done.** [echoline-manager-mockup.html](echoline-manager-mockup.html): double-click to open. It's an interactive mockup with simulated data. |
 | Driver code (M1) | **Restored from git and rebuilt 2026-12-04 (Step C done).** It builds clean and the tests pass. It has **not yet been installed in the VM.** Next is Step D. |
 | Test VM | **Created 2026-12-04.** The VM is `VCable-Test` (Hyper-V), with Test Mode confirmed in the VM. The login is in `out\vm\VCable-Test-login.txt`. Steps A and B are done. |
 | Windows 11 ISO | **Ready.** `Windows11_Client_x64_en-us_26300_9457.iso` is in this folder (8.43 GB, git-ignored). It was checked: Microsoft-signed `setup.exe`, contains **Windows 11 Pro**, build 26300.9457. Step A is done. |
@@ -28,7 +28,7 @@ Read this first when you come back. It covers where things stand, what's where, 
 ```
 RESUME-HERE.md                 <- this file
 docs/ROADMAP.md                <- the blueprint (design + milestones)
-vcable-manager-mockup.html     <- how the manager app will look
+echoline-manager-mockup.html     <- how the manager app will look
 tools/new-test-vm.ps1          <- creates the Hyper-V test VM (host, run as Administrator)
 tools/vmsetup/                 <- answer file + first-boot script used by new-test-vm.ps1
 .git/                          <- full history of everything (do NOT delete if you want the code back)
@@ -75,8 +75,8 @@ Commit history, newest first:
 | **M1** One working cable | "CABLE Input" → "CABLE Output", 48 kHz / 16-bit / stereo, silence when idle | **Code done. Next: test on a VM.** |
 | **M2** Hardening | Unit tests, simulation, Code Analysis, WPP logging, Driver Verifier, stress, latency measurement | Host part done. Still to do: WPP logging + VM stress/Verifier runs |
 | **M3** Multiple cables | One Windows device per cable; per-cable name/format; remove the sample's "one adapter only" limit | Not started |
-| **M4** `vcable` command line | list / add / remove / rename / set / restart cables | Not started |
-| **M5** Manager app (GUI) | The app in `vcable-manager-mockup.html`: meters, dropout counters, tray icon | Mockup done |
+| **M4** `echoline` command line | list / add / remove / rename / set / restart cables | Not started |
+| **M5** Manager app (GUI) | The app in `echoline-manager-mockup.html`: meters, dropout counters, tray icon | Mockup done |
 | **M6** More formats | 44.1/96/192 kHz, 24-bit, 32-bit float, up to 8 channels | Not started |
 | **M7** Lower latency | Small audio periods, target total latency 3–6 ms | Not started |
 | **M8** Ship it | Installer + Microsoft signing (needs an EV certificate + Partner Center account, ~US $300–600/yr) | Not started |
@@ -122,7 +122,7 @@ Run the git command in section 3, then `.\build.ps1`.
    ```
    - It plays a numbered test signal into the cable and records the other end.
    - It reports PASS/FAIL, bit-exactness, dropped/repeated frames, silence before and after, and latency.
-   - The tester source is `tests\vm\vcable_test.cpp`; it builds with `tools\build-tester.ps1`.
+   - The tester source is `tests\vm\echoline_test.cpp`; it builds with `tools\build-tester.ps1`.
 3. **Connect to the VM:** Hyper-V Manager → right-click **VCable-Test** → **Connect** → Connect, and log in with the saved password. Sound plays on your PC by default.
 4. Follow `docs/VM-TEST-M1.md` (restored in Step C), Parts 2–7:
    - check the device and endpoint names;

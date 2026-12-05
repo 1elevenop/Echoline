@@ -22,7 +22,7 @@ Abstract:
 #include "definitions.h"
 #include "endpoints.h"
 #include "minipairs.h"
-#include "vcablenames.h"
+#include "echolinenames.h"
 #include "trace.h"
 #include "adapter.tmh"
 
@@ -256,7 +256,7 @@ Returns:
 }
 
 //=============================================================================
-// Writes MediaCategories\{guid}\Name for the two endpoint pin names (vcablenames.h), so
+// Writes MediaCategories\{guid}\Name for the two endpoint pin names (echolinenames.h), so
 // Windows shows "Input (<cable name>)" / "Output (<cable name>)". Failure only means the
 // generic "Speakers" / "Microphone Array" names, so it is traced and ignored.
 #pragma code_seg("INIT")
@@ -265,8 +265,8 @@ static VOID RegisterPinNames()
 {
     static const struct { PCWSTR Key; PCWSTR Text; } names[] =
     {
-        { VCABLE_PIN_NAME_INPUT_KEY,  VCABLE_PIN_NAME_INPUT_TEXT  },
-        { VCABLE_PIN_NAME_OUTPUT_KEY, VCABLE_PIN_NAME_OUTPUT_TEXT },
+        { ECHOLINE_PIN_NAME_INPUT_KEY,  ECHOLINE_PIN_NAME_INPUT_TEXT  },
+        { ECHOLINE_PIN_NAME_OUTPUT_KEY, ECHOLINE_PIN_NAME_OUTPUT_TEXT },
     };
     for (ULONG i = 0; i < ARRAYSIZE(names); i++)
     {

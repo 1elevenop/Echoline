@@ -27,7 +27,7 @@ function Log([string]$text) { Add-Content $logFile $text }
 function Say([string]$text, [string]$color = 'Gray') { Write-Host $text -ForegroundColor $color; Log $text }
 
 & (Join-Path $PSScriptRoot 'build-tester.ps1')
-$exe = Join-Path $root 'out\tools\vcable_test.exe'
+$exe = Join-Path $root 'out\tools\echoline_test.exe'
 
 $login = Get-Content (Join-Path $outDir "$VMName-login.txt")
 $user = ($login | Where-Object { $_ -like 'User:*' }) -replace '^User:\s*', ''
@@ -90,7 +90,7 @@ $script:stallRetries = 0
 function Test-Loopback([int]$seconds, [string]$label, [switch]$IsRetry) {
     $r = VM {
         param($s)
-        $t = & C:\vcable\vcable_test.exe --seconds $s --exclusive 2>&1 | Out-String
+        $t = & C:\vcable\echoline_test.exe --seconds $s --exclusive 2>&1 | Out-String
         [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t }
     } @($seconds)
     Log "---- loopback: $label (exit $($r.Rc))"
@@ -120,7 +120,7 @@ function Invoke-WhileStreaming([scriptblock]$action) {
         param($actionText)
         $out = 'C:\vcable\bg-stream.txt'
         Remove-Item $out -ErrorAction SilentlyContinue
-        $p = Start-Process C:\vcable\vcable_test.exe -ArgumentList '--seconds', '30', '--exclusive' `
+        $p = Start-Process C:\vcable\echoline_test.exe -ArgumentList '--seconds', '30', '--exclusive' `
                  -PassThru -RedirectStandardOutput $out
         Start-Sleep -Seconds 5
         $actionOut = & ([scriptblock]::Create($actionText)) 2>&1 | Out-String
@@ -172,11 +172,11 @@ function Row([string]$id, [string]$name, [scriptblock]$body) {
 # ================================================================ run
 Say "Connecting to '$VMName'..." Cyan
 Open-Session
-VM { New-Item -ItemType Directory -Force C:\vcable | Out-Null; Get-Process vcable_test -ErrorAction SilentlyContinue | Stop-Process -Force }
-$missing = VM { @('C:\vcable\install.ps1', 'C:\vcable\uninstall.ps1', 'C:\vcable\package\SimpleAudioSample.inf') |
+VM { New-Item -ItemType Directory -Force C:\vcable | Out-Null; Get-Process echoline_test -ErrorAction SilentlyContinue | Stop-Process -Force }
+$missing = VM { @('C:\vcable\install.ps1', 'C:\vcable\uninstall.ps1', 'C:\vcable\package\echoline.inf') |
                 Where-Object { -not (Test-Path $_) } }
 if ($missing) { Close-Session; throw "The driver bundle is missing in the VM ($($missing -join ', ')). Run .\tools\install-in-vm.ps1 first." }
-Copy-Item -ToSession $script:session -Path $exe -Destination 'C:\vcable\vcable_test.exe' -Force
+Copy-Item -ToSession $script:session -Path $exe -Destination 'C:\vcable\echoline_test.exe' -Force
 $vmStart = VM { Get-Date }
 $verifierOn = $false
 
@@ -187,13 +187,13 @@ try {
             Say "  checkpoint 'pre-stress-verifier' (recovery point)..."
             Checkpoint-VM -Name $VMName -SnapshotName 'pre-stress-verifier'
             Open-Session      # the checkpoint breaks the PowerShell Direct session; reconnect
-            $o = VM { verifier.exe /standard /driver SimpleAudioSample.sys 2>&1 | Out-String }
+            $o = VM { verifier.exe /standard /driver echoline.sys 2>&1 | Out-String }
             Log $o
             $script:verifierOn = $true      # set before the reboot, so 'finally' always resets it
             Restart-Guest
             $q = VM { verifier.exe /querysettings 2>&1 | Out-String }
             Log $q
-            if ($q -match '(?i)simpleaudiosample\.sys') { Add-Result '7.0' 'Driver Verifier on + reboot' 'PASS' 'Verifier active for SimpleAudioSample.sys' }
+            if ($q -match '(?i)echoline\.sys') { Add-Result '7.0' 'Driver Verifier on + reboot' 'PASS' 'Verifier active for echoline.sys' }
             else { Add-Result '7.0' 'Driver Verifier on + reboot' 'FAIL' 'Verifier not active after reboot (see log)' }
         }
     }
@@ -219,11 +219,11 @@ try {
     Row '6.3' 'Switch default device while playing' {
         # Needs a second playback device. In this VM that is 'Remote Audio', which exists only
         # while someone is connected through VMConnect in an enhanced session.
-        $r = VM { $t = & C:\vcable\vcable_test.exe --switch-default 5 --exclusive 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE } }
+        $r = VM { $t = & C:\vcable\echoline_test.exe --switch-default 5 --exclusive 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE } }
         Log "---- 6.3 output (rc=$($r.Rc)):`n$($r.Text)"
         switch ($r.Rc) {
             0 { Add-Result '6.3' 'Switch default device' 'PASS' '5 switches cable <-> other device while playing; loopback bit-exact after' }
-            3 { Add-Result '6.3' 'Switch default device' 'SKIP' 'no second playback device; connect to the VM in an enhanced session and rerun (or run C:\vcable\vcable_test.exe --switch-default 5 --exclusive in the VM window)' }
+            3 { Add-Result '6.3' 'Switch default device' 'SKIP' 'no second playback device; connect to the VM in an enhanced session and rerun (or run C:\vcable\echoline_test.exe --switch-default 5 --exclusive in the VM window)' }
             default { Add-Result '6.3' 'Switch default device' 'FAIL' "exit $($r.Rc), see log" }
         }
     }

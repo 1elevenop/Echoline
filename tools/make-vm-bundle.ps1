@@ -27,7 +27,7 @@ Copy-Item $cer "$out\VirtualCableTest.cer"
 Copy-Item $devcon.FullName "$out\devcon.exe"
 Copy-Item "$PSScriptRoot\vm\*.ps1" $out
 Copy-Item "$root\docs\VM-TEST-M1.md" $out
-if (Test-Path "$root\out\tools\vcable_test.exe") { Copy-Item "$root\out\tools\vcable_test.exe" $out }   # loopback tester (tools\build-tester.ps1)
+if (Test-Path "$root\out\tools\echoline_test.exe") { Copy-Item "$root\out\tools\echoline_test.exe" $out }   # loopback tester (tools\build-tester.ps1)
 
 $commit = (git -C $root rev-parse --short HEAD) 2>$null
 "Configuration: $Configuration`r`nCommit: $commit`r`nBuilt: $(Get-Date -Format s)" | Set-Content "$out\BUILD-INFO.txt"

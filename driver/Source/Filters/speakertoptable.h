@@ -14,7 +14,7 @@ Abstract:
 #ifndef _SIMPLEAUDIOSAMPLE_SPEAKERTOPTABLE_H_
 #define _SIMPLEAUDIOSAMPLE_SPEAKERTOPTABLE_H_
 
-#include "vcablenames.h"
+#include "echolinenames.h"
 
 //=============================================================================
 static
@@ -78,7 +78,7 @@ PCPIN_DESCRIPTOR SpeakerTopoMiniportPins[] =
       KSPIN_DATAFLOW_OUT,                               // DataFlow
       KSPIN_COMMUNICATION_NONE,                         // Communication
       &KSNODETYPE_LINE_CONNECTOR,                       // Category (KSNODETYPE_SPEAKER would force the name "Speakers")
-      &VCABLE_PIN_NAME_INPUT,                           // Name: "Input" (vcablenames.h)
+      &ECHOLINE_PIN_NAME_INPUT,                           // Name: "Input" (echolinenames.h)
       0                                                 // Reserved
     }
   }

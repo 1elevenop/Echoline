@@ -31,7 +31,7 @@ if ($existing) {
 }
 
 # 4. Create the root-enumerated device and install the driver.
-.\devcon.exe install .\package\SimpleAudioSample.inf $hwid
+.\devcon.exe install .\package\echoline.inf $hwid
 if ($LASTEXITCODE -ne 0) { throw "devcon install failed ($LASTEXITCODE)" }
 
 Start-Sleep -Seconds 3
