@@ -16,7 +16,6 @@ public partial class App : Application
 {
     private Forms.NotifyIcon? _tray;
     private MainWindow? _window;
-    private Updater? _updater;
 
     // One copy per user session. A second launch signals the first one to show its window, then exits.
     private const string InstanceName = @"Local\Echoline.Manager";
@@ -51,11 +50,6 @@ public partial class App : Application
 
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Open", null, (_, _) => ShowWindow());
-        var updateItem = menu.Items.Add("Check for updates", null, (_, _) =>
-        {
-            if (_updater?.Available != null) _ = _updater.InstallAsync();
-            else if (_updater != null) _ = _updater.CheckAsync(manual: true);
-        });
         menu.Items.Add("Exit", null, (_, _) => ExitApp());
         _tray = new Forms.NotifyIcon
         {
@@ -66,15 +60,6 @@ public partial class App : Application
             Visible = true,
         };
         _tray.DoubleClick += (_, _) => ShowWindow();
-
-        if (!preview)
-        {
-            _updater = new Updater(this, settings, _tray);
-            _updater.Changed += () => updateItem.Text = _updater.Available is { } r
-                ? $"Install Echoline {r.Version.ToString(3)}" : "Check for updates";
-            _window.AttachUpdater(_updater);
-            _updater.Start();
-        }
 
         if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)) ShowWindow();
     }

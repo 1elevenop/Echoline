@@ -72,13 +72,6 @@ keeps Echoline in the tray. Each cable's own format and latency are in that cabl
 
 ![The Settings page with Theme, Reduce motion and Keep running in the tray](screenshots/settings.png)
 
-**Updates** (from version 1.1): once a day Echoline asks GitHub whether a newer release is out and says so
-in the tray. Nothing is installed until you click the notice (or **Install** in Settings) and agree. It then
-downloads the release zip, checks its SHA-256 checksum and that every file that runs as administrator is
-signed with the same certificate as your copy of Echoline, runs the installer, and opens Echoline again.
-If a check fails, nothing is installed and the release page opens so you can install by hand. Turn
-**Check for updates** off in Settings to stop the daily check; the tray's **Check for updates** still works.
-
 ## 7. Uninstall
 
 1. **Settings > Apps > Installed apps > Echoline > Uninstall**, or run `Uninstall.cmd`.
