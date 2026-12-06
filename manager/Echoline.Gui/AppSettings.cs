@@ -12,6 +12,12 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     /// <summary>Stops the moving signal pulses even when Windows animation effects are on.</summary>
     public bool ReduceMotion { get; set; }
+    /// <summary>Asks GitHub once a day whether a newer Echoline is out (Updater).</summary>
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>When the last update check finished (UTC).</summary>
+    public DateTime? LastUpdateCheck { get; set; }
+    /// <summary>The newest version the tray already announced, so each version is announced once.</summary>
+    public string? NotifiedVersion { get; set; }
 
     private static string FilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Echoline", "settings.json");

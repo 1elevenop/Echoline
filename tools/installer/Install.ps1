@@ -5,8 +5,9 @@
 # 2. Installs the driver and the Echoline app to "C:\Program Files\Echoline", adds one cable if
 #    none exists, and registers an uninstaller in Settings > Apps. Safe to run again (repair/update).
 # -Yes answers yes to "turn test mode on?" (for scripted installs); it never restarts the PC itself.
+# -StartApp opens the Echoline app when done (the app's own updater runs the installer this way).
 #Requires -RunAsAdministrator
-param([string]$CableName = 'Echoline', [switch]$Yes, [switch]$Resume)
+param([string]$CableName = 'Echoline', [switch]$Yes, [switch]$Resume, [switch]$StartApp)
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 $dest = Join-Path $env:ProgramFiles 'Echoline'
@@ -184,6 +185,7 @@ Step 'Done'
 Write-Host "`nOpen 'Echoline' from the Start menu to see the cables and their meters."
 Write-Host "Play into 'Input (<cable>)' and record from 'Output (<cable>)'. 'echoline' works in any new command prompt."
 if ($reboot) { Write-Warning 'Windows needs a restart to finish (a cable was in use).' }
+if ($StartApp) { Start-Process -FilePath "$dest\EcholineManager.exe" -WorkingDirectory $dest }
 if ($Resume) {
     Read-Host "`nPress Enter to close" | Out-Null
     # The copy staged for the restart is no longer needed; delete it once this window has closed.
