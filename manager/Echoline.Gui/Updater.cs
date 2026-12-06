@@ -166,12 +166,16 @@ public sealed class Updater
 
             SetStatus("Starting the installer...");
             string script = Path.Combine(dir, "Install.ps1");
-            // -StartApp opens Echoline again at the end. The window stays open so any error can be read.
+            // -StartApp opens Echoline again at the end. The window stays open so any error can be read:
+            // without the try/catch a throw in Install.ps1 ends the whole -Command and closes the window.
             var psi = new ProcessStartInfo("powershell.exe")
             {
                 UseShellExecute = true,
                 WorkingDirectory = Path.GetDirectoryName(root)!,     // not dir: the next start deletes it
-                Arguments = $"-NoProfile -ExecutionPolicy Bypass -Command \"& '{script.Replace("'", "''")}' -StartApp; Read-Host 'Press Enter to close'\"",
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"" +
+                    $"try {{ & '{script.Replace("'", "''")}' -StartApp }} " +
+                    "catch { Write-Host ('The update failed: ' + ($_ | Out-String)) -ForegroundColor Red }; " +
+                    "Read-Host 'Press Enter to close'\"",
             };
             Process.Start(psi);
             _app.ExitApp();            // the installer replaces EcholineManager.exe, so get out of its way
