@@ -43,6 +43,7 @@ public partial class MainWindow : Window
         string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "";
         VersionText.Text = $"v{version}";
         AboutVersion.Text = $"Version {version}";
+        UpdateStatus.Text = $"Version {version}. Not checked yet.";
         LoadSettingsUi();
 
         _meterTimer.Tick += (_, _) => PollMeters();
@@ -311,6 +312,7 @@ public partial class MainWindow : Window
         (Settings.Theme switch { "Light" => ThemeLight, "Midnight" => ThemeMidnight, _ => ThemeSystem }).IsChecked = true;
         ReduceMotionBox.IsChecked = Settings.ReduceMotion;
         CloseToTrayBox.IsChecked = Settings.CloseToTray;
+        CheckUpdatesBox.IsChecked = Settings.CheckForUpdates;
         SettingsPath.Text = "Saved in " + System.IO.Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Echoline", "settings.json");
         _loadingSettings = false;
@@ -328,8 +330,40 @@ public partial class MainWindow : Window
     {
         Settings.ReduceMotion = ReduceMotionBox.IsChecked == true;
         Settings.CloseToTray = CloseToTrayBox.IsChecked == true;
+        Settings.CheckForUpdates = CheckUpdatesBox.IsChecked == true;
         Motion.Set(Settings.ReduceMotion);
         SaveSettings();
+    }
+
+    // ---------------------------------------------------------------- updates
+    private Updater? _updater;
+
+    /// <summary>Shows the updater's state on the Settings page (no updater in preview mode: the buttons hide).</summary>
+    public void AttachUpdater(Updater updater)
+    {
+        _updater = updater;
+        updater.Changed += () => Dispatcher.BeginInvoke(ShowUpdateState);
+        ShowUpdateState();
+    }
+
+    private void ShowUpdateState()
+    {
+        if (_updater == null) return;
+        UpdateStatus.Text = _updater.StatusText.Length > 0 ? _updater.StatusText
+            : $"Version {_updater.Current.ToString(3)}. Not checked yet.";
+        InstallUpdateButton.Visibility = _updater.Available != null ? Visibility.Visible : Visibility.Collapsed;
+        if (_updater.Available is { } r) InstallUpdateButton.Content = $"Install {r.Version.ToString(3)}";
+        InstallUpdateButton.IsEnabled = CheckUpdateButton.IsEnabled = !_updater.Busy;
+    }
+
+    private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updater != null) await _updater.CheckAsync(manual: false);
+    }
+
+    private async void InstallUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updater != null) await _updater.InstallAsync();
     }
 
     private void SaveSettings()

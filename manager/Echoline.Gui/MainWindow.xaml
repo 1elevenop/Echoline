@@ -452,6 +452,44 @@
                         </Border>
                     </Grid>
 
+                    <ui:Caps Text="Updates" HorizontalAlignment="Left" Margin="2,28,0,10" />
+                    <Grid>
+                        <Border Style="{StaticResource Card.Shadow}" />
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <Grid Margin="20,16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,20,0">
+                                        <TextBlock Text="Check for updates" FontWeight="SemiBold" FontSize="14"
+                                                   Foreground="{DynamicResource Text.Primary}" />
+                                        <TextBlock Style="{StaticResource T.Muted}" Margin="0,3,0,0"
+                                                   Text="Once a day Echoline asks GitHub whether a newer version is out and tells you in the tray. Nothing about you or your PC is sent. Updates install only when you say so." />
+                                    </StackPanel>
+                                    <CheckBox x:Name="CheckUpdatesBox" Grid.Column="1" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                              Click="Setting_Click" AutomationProperties.Name="Check for updates" />
+                                </Grid>
+                                <Border Style="{StaticResource Row.Divider}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="UpdateStatus" Style="{StaticResource T.Muted}" VerticalAlignment="Center"
+                                                   TextWrapping="Wrap" Margin="0,0,20,0" AutomationProperties.LiveSetting="Polite" />
+                                        <Button x:Name="InstallUpdateButton" Grid.Column="1" Style="{StaticResource Button.Primary}"
+                                                Content="Install update" Visibility="Collapsed" Margin="0,0,10,0" Click="InstallUpdate_Click" />
+                                        <Button x:Name="CheckUpdateButton" Grid.Column="2" Style="{StaticResource Button.Ghost}"
+                                                Content="Check now" Click="CheckUpdate_Click" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+
                     <TextBlock x:Name="SettingsPath" Style="{StaticResource T.Mono}" FontSize="11" Margin="2,18,0,0"
                                Foreground="{DynamicResource Text.Faint}" TextWrapping="Wrap" />
                   </StackPanel>
