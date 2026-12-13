@@ -4,7 +4,7 @@
 param([switch]$NoBuild, [string]$OutDir)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$version = '1.1.0'
+$version = '1.2.0'
 
 if (-not $NoBuild) {
     & "$root\build.ps1" -Configuration Release
