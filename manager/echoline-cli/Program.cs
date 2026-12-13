@@ -15,9 +15,16 @@ static int Run(string[] args)
         return 2;
     }
 
+    if (cmd.Verb == Verb.Service && !cmd.Console) return EcholineService.RunAsService();   // started by Windows as LocalSystem
+
+    // M9: a standard user's changes go through the Echoline service (LocalSystem); an admin prompt
+    // makes them directly. --via-service forces the service path (tests).
+    if (cmd.ViaService || (ServiceCommands.Changes(cmd.Verb) && !IsAdmin()))
+        return ServiceCommands.Run(cmd, r => Echoline.Core.Service.ServiceClient.Send(r), Console.Out, Console.Error, PrintList);
+
     if (cmd.Verb is not (Verb.List or Verb.Help or Verb.Status) && !IsAdmin())
     {
-        Console.Error.WriteLine("echoline: this command changes devices; run it from an Administrator command prompt.");
+        Console.Error.WriteLine("echoline: this command changes the driver; run it from an Administrator command prompt.");
         return 1;
     }
 
@@ -29,6 +36,9 @@ static int Run(string[] args)
             case Verb.Help:
                 Console.WriteLine(CommandLine.Usage);
                 break;
+
+            case Verb.Service:
+                return EcholineService.RunInConsole();
 
             case Verb.List:
                 PrintList(CableManager.List());
@@ -99,16 +109,7 @@ static int Run(string[] args)
     }
 }
 
-// A new rate without --safety moves the margin to that rate's minimum (1 ms + 1 frame) if it was
-// at the old minimum, and keeps it in range otherwise.
-static CableConfig Apply(CableConfig c, Command cmd)
-{
-    int rate = cmd.Rate ?? c.SampleRate;
-    int safety = cmd.Safety ?? (c.SafetyFrames <= CableConfig.MinSafetyFrames(c.SampleRate)
-        ? CableConfig.MinSafetyFrames(rate)
-        : Math.Clamp(c.SafetyFrames, CableConfig.MinSafetyFrames(rate), CableConfig.MaxSafetyFrames(rate)));
-    return c with { SampleRate = rate, BitsPerSample = cmd.Bits ?? c.BitsPerSample, Channels = cmd.Channels ?? c.Channels, SafetyFrames = safety };
-}
+static CableConfig Apply(CableConfig c, Command cmd) => c.WithFormat(cmd.Rate, cmd.Bits, cmd.Channels, cmd.Safety);
 
 static void PrintList(IReadOnlyList<CableInfo> cables)
 {

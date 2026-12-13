@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Threading;
 using Echoline.Core;
+using Echoline.Core.Service;
 using Forms = System.Windows.Forms;
 
 namespace Echoline.Gui;
@@ -14,6 +15,8 @@ namespace Echoline.Gui;
 /// downloads the installer zip, checks its SHA-256 and that every file that runs as admin is signed with
 /// the same certificate as this EcholineManager.exe, then runs its Install.ps1 and quits.
 /// The installer replaces the app and opens it again.
+/// Not elevated (M9): the Echoline service downloads, checks and installs instead; the app only asks
+/// for the version, then quits and a small waiter opens the new app when the installer is done.
 /// </summary>
 public sealed class Updater
 {
@@ -22,6 +25,7 @@ public sealed class Updater
     private readonly App _app;
     private readonly AppSettings _settings;
     private readonly Forms.NotifyIcon _tray;
+    private readonly bool _viaService;
     private readonly HttpClient _http;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(30) };
     private bool _busy;
@@ -39,11 +43,12 @@ public sealed class Updater
     private static string UpdateRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Echoline", "update");
 
-    public Updater(App app, AppSettings settings, Forms.NotifyIcon tray)
+    public Updater(App app, AppSettings settings, Forms.NotifyIcon tray, bool viaService)
     {
         _app = app;
         _settings = settings;
         _tray = tray;
+        _viaService = viaService;
         _http = Updates.CreateClient(Current);
         _tray.BalloonTipClicked += (_, _) => { if (_offerShown && Available != null) _ = InstallAsync(); };
         _tray.BalloonTipClosed += (_, _) => _offerShown = false;
@@ -56,6 +61,8 @@ public sealed class Updater
                 await CheckAsync(manual: false);
         };
         if (_settings.LastUpdateCheck != null) SetStatus($"Last checked {_settings.LastUpdateCheck.Value.ToLocalTime():g}.");
+        if (ServiceUpdater.LastResult() is string last && last.StartsWith("failed", StringComparison.Ordinal))
+            SetStatus("The last update did not install: " + last["failed:".Length..].Trim());
     }
 
     public void Start() => _timer.Start();
@@ -121,6 +128,11 @@ public sealed class Updater
         try
         {
             if (ask.ShowDialog() != true) return;
+            if (_viaService)
+            {
+                await InstallViaServiceAsync(r);
+                return;
+            }
 
             // Pin: the update must be signed by the certificate that signed this app.
             string? pin = Environment.ProcessPath is string exe ? Authenticode.SignerThumbprint(exe) : null;
@@ -192,6 +204,48 @@ public sealed class Updater
         }
     }
 
+    /// <summary>
+    /// Not elevated: the service downloads, checks and starts the installer. Then a hidden waiter (this
+    /// user, not elevated) opens the new app once the installer has written its result, and this app quits.
+    /// </summary>
+    private async Task InstallViaServiceAsync(ReleaseInfo r)
+    {
+        string v = r.Version.ToString(3);
+        SetStatus($"The Echoline service is downloading and checking Echoline {v}...");
+        _tray.Text = "Echoline: installing update";
+        ServiceResponse resp;
+        try
+        {
+            resp = await Task.Run(() => ServiceClient.Send(new ServiceRequest(ServiceProtocol.Verbs.Update) { Version = v }, TimeSpan.FromMinutes(15)));
+        }
+        catch (ServiceClient.UnavailableException e)
+        {
+            Fail($"{e.Message} Start it in Services (Echoline Service), or download the release and run Install.cmd. The release page is open.", r);
+            return;
+        }
+        if (!resp.Ok)
+        {
+            Fail($"The update did not install: {resp.Error} The release page is open.", r);
+            return;
+        }
+        SetStatus("Installing the update. Echoline opens again when it is done.");
+        string root = ServiceUpdater.UpdateRoot;
+        string done = Path.Combine(root, ServiceUpdater.DoneFile);
+        string app = Path.Combine(Path.GetDirectoryName(root)!, "EcholineManager.exe");
+        // Waits up to 15 minutes for the installer's result, then opens the (new) app.
+        var waiter = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var a in new[] { "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
+                     $"for ($i = 0; $i -lt 900 -and -not (Test-Path -LiteralPath '{done.Replace("'", "''")}'); $i++) {{ Start-Sleep 1 }}; " +
+                     $"Start-Process -FilePath '{app.Replace("'", "''")}'" })
+            waiter.ArgumentList.Add(a);
+        Process.Start(waiter)?.Dispose();
+        _app.ExitApp();            // the installer replaces EcholineManager.exe, so get out of its way
+    }
+
     /// <summary>Opens a release page (or the releases list) in the browser.</summary>
     public static void OpenPage(string? url = null)
     {
@@ -209,7 +263,7 @@ public sealed class Updater
     /// <summary>Removes what an earlier update left behind (the installer has copied it into place by now).</summary>
     private void CleanUp()
     {
-        if (_busy) return;
+        if (_busy || _viaService) return;      // not elevated: the folder is admin-only; the service cleans it
         try
         {
             if (Directory.Exists(UpdateRoot)) Directory.Delete(UpdateRoot, recursive: true);

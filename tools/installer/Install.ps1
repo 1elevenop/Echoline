@@ -3,11 +3,15 @@
 # 1. If test mode is off, it explains it and, only after you agree, turns it on and finishes the
 #    install by itself after the restart. If Secure Boot is on, it says how to turn it off first.
 # 2. Installs the driver and the Echoline app to "C:\Program Files\Echoline", adds one cable if
-#    none exists, and registers an uninstaller in Settings > Apps. Safe to run again (repair/update).
+#    none exists, registers the Echoline service (EcholineSvc: lets signed-in users change cables
+#    and install updates without admin rights) and an uninstaller in Settings > Apps. Safe to run
+#    again (repair/update).
 # -Yes answers yes to "turn test mode on?" (for scripted installs); it never restarts the PC itself.
-# -StartApp opens the Echoline app when done (the app's own updater runs the installer this way).
+# -StartApp opens the Echoline app when done (an elevated app's updater runs the installer this way).
+# -Unattended: run by the Echoline service for an update (M9). Never asks, never changes test mode
+#   (it stops if test mode is off) and never opens the app (the app waits for the result itself).
 #Requires -RunAsAdministrator
-param([string]$CableName = 'Echoline', [switch]$Yes, [switch]$Resume, [switch]$StartApp)
+param([string]$CableName = 'Echoline', [switch]$Yes, [switch]$Resume, [switch]$StartApp, [switch]$Unattended)
 $ErrorActionPreference = 'Stop'
 $src = $PSScriptRoot
 $dest = Join-Path $env:ProgramFiles 'Echoline'
@@ -17,6 +21,7 @@ $version = (Get-Content (Join-Path $src 'VERSION.txt') -TotalCount 1).Trim()
 
 function Step([string]$t) { Write-Host "`n== $t" -ForegroundColor Cyan }
 function Ask([string]$q) {
+    if ($Unattended) { throw "The unattended update cannot answer: $q" }
     if ($Yes) { Write-Host "$q yes (-Yes)"; return $true }
     do { $a = (Read-Host "$q [Y/N]").Trim().ToUpperInvariant() } while ($a -notin 'Y', 'N', 'YES', 'NO')
     return $a.StartsWith('Y')
@@ -50,6 +55,7 @@ $found = @($antiCheat.Keys | Where-Object { Get-Service $_ -ErrorAction Silently
 
 # 1. The driver is test-signed: Windows loads it only in test mode.
 Step 'Checking test mode'
+if ($Unattended -and -not (TestModeOn)) { throw 'Test mode is off, so the update stopped. Run Install.cmd from the release to turn it on.' }
 if (-not (TestModeOn)) {
     if ($found) {
         Write-Host @"
@@ -133,6 +139,11 @@ Write-Host "Certificate $thumb trusted."
 # 3. Copy the app.
 Step "Copying files to $dest"
 Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
+# The Echoline service (M9) runs echoline.exe: stop it so the file can be replaced. (When the service
+# started this update, this stops our parent; this process carries on.) Never touch the service named
+# 'Echoline': that is the driver.
+$svc = Get-Service EcholineSvc -ErrorAction SilentlyContinue
+if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service EcholineSvc -Force; $svc.WaitForStatus('Stopped', '00:00:30') }
 New-Item -ItemType Directory -Force $dest, "$dest\driver" | Out-Null
 Copy-Item "$src\driver\*" "$dest\driver\" -Force
 foreach ($f in 'echoline.exe', 'EcholineManager.exe', 'Uninstall.ps1', 'echoline-test.cer', 'README.txt', 'VERSION.txt', 'LICENSE.txt', 'NOTICE.txt') {
@@ -179,13 +190,33 @@ $uninstallCmd = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$dest
     New-ItemProperty -Path $arpKey -Name $_.Key -Value $_.Value -PropertyType $type -Force | Out-Null
 }
 
+# 7. The Echoline service (M9): LocalSystem, starts with Windows, restarts if it stops by itself.
+#    Signed-in users ask it over \\.\pipe\Echoline to change cables and install updates.
+Step 'Registering the Echoline service'
+$svcName = 'EcholineSvc'     # never 'Echoline': that is the driver's kernel service
+$svcBin = "`"$dest\echoline.exe`" service"
+$svcDesc = 'Lets signed-in users add, change and remove Echoline cables and install Echoline updates without administrator rights.'
+$cim = Get-CimInstance Win32_Service -Filter "Name='$svcName'"
+if (-not $cim) {
+    New-Service -Name $svcName -BinaryPathName $svcBin -DisplayName 'Echoline Service' -Description $svcDesc -StartupType Automatic | Out-Null
+} else {
+    # Repair: the same path, start type and account whatever they were changed to (WMI keeps the quotes intact).
+    $r = Invoke-CimMethod -InputObject $cim -MethodName Change -Arguments @{
+        PathName = $svcBin; StartMode = 'Automatic'; DisplayName = 'Echoline Service'; StartName = 'LocalSystem'; StartPassword = '' }
+    if ($r.ReturnValue -ne 0) { throw "Could not update the Echoline service (Win32_Service.Change returned $($r.ReturnValue))." }
+    Set-Service -Name $svcName -Description $svcDesc
+}
+$out = sc.exe failure $svcName reset= 86400 actions= restart/5000/restart/10000/restart/60000
+if ($LASTEXITCODE -ne 0) { throw "sc failure $svcName failed: $out" }
+Start-Service $svcName
+Write-Host "$svcName is $((Get-Service $svcName).Status)."
 
 Step 'Done'
 & $cli list
 Write-Host "`nOpen 'Echoline' from the Start menu to see the cables and their meters."
 Write-Host "Play into 'Input (<cable>)' and record from 'Output (<cable>)'. 'echoline' works in any new command prompt."
 if ($reboot) { Write-Warning 'Windows needs a restart to finish (a cable was in use).' }
-if ($StartApp) { Start-Process -FilePath "$dest\EcholineManager.exe" -WorkingDirectory $dest }
+if ($StartApp -and -not $Unattended) { Start-Process -FilePath "$dest\EcholineManager.exe" -WorkingDirectory $dest }
 if ($Resume) {
     Read-Host "`nPress Enter to close" | Out-Null
     # The copy staged for the restart is no longer needed; delete it once this window has closed.

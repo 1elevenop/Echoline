@@ -26,6 +26,24 @@ public sealed record CableConfig(string Name, int SampleRate, int BitsPerSample,
     public static CableConfig Default(string name) =>
         new(name, DefaultSampleRate, DefaultBitsPerSample, DefaultChannels, MinSafetyFrames(DefaultSampleRate));
 
+    /// <summary>
+    /// This config with the given values changed (null = keep). A new rate without a new safety
+    /// margin moves the margin to that rate's minimum if it was at the old minimum, and keeps it
+    /// in range otherwise. Shared by the CLI and the service.
+    /// </summary>
+    public CableConfig WithFormat(int? sampleRate, int? bitsPerSample, int? channels, int? safetyFrames)
+    {
+        int rate = sampleRate ?? SampleRate;
+        int safety = safetyFrames ?? (SafetyFrames <= MinSafetyFrames(SampleRate)
+            ? MinSafetyFrames(rate)
+            : Math.Clamp(SafetyFrames, MinSafetyFrames(rate), MaxSafetyFrames(rate)));
+        return this with { SampleRate = rate, BitsPerSample = bitsPerSample ?? BitsPerSample, Channels = channels ?? Channels, SafetyFrames = safety };
+    }
+
+    /// <summary>Returns null if this whole config is valid, otherwise a message for the user.</summary>
+    public string? Validate() =>
+        ValidateName(Name) ?? ValidateFormat(SampleRate, BitsPerSample, Channels) ?? ValidateSafetyFrames(SafetyFrames, SampleRate);
+
     /// <summary>Bytes per frame, as the driver lays it out (24-bit uses a 32-bit container).</summary>
     public int BlockAlign => Channels * (BitsPerSample == 16 ? 2 : 4);
 
