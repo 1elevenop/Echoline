@@ -37,6 +37,7 @@
 | 📊 **Live meters and glitch counters** | See which app plays into each cable and which app records from it. |
 | 🌗 **Light and Midnight themes** | Follows Windows, or pick one. Lives in the tray. |
 | ⌨️ **Command line too** | `echoline add`, `set`, `rename`, `status` for scripts. |
+| 🔓 **No admin after install** | Install once as administrator; then any signed-in user can add, change and remove cables and install updates. |
 | 🆓 **Free forever** | GPL-3.0. Nobody can sell a closed copy. |
 
 ## How it works
@@ -91,8 +92,13 @@ at least six months.
 3. Follow the prompts. If test mode has to be turned on, Windows restarts once and the install
    finishes by itself after you sign in.
 
-It installs to `C:\Program Files\Echoline` and adds one cable named "Echoline". Running
-Install.cmd again repairs or updates the install and keeps your cables.
+It installs to `C:\Program Files\Echoline`, adds one cable named "Echoline" and starts the
+**Echoline Service**. Running Install.cmd again repairs or updates the install and keeps your cables.
+
+The installer is the only step that needs an administrator. After it, the app and the `echoline`
+command work from a normal account: the Echoline Service (it runs in the background as part of
+Windows) makes the changes for them. It accepts requests only from people signed in to this PC
+and the programs they run, never from the network, and it cannot install drivers.
 
 ## Use
 
@@ -100,7 +106,8 @@ Install.cmd again repairs or updates the install and keeps your cables.
 remove them there. Then pick **Input (*name*)** as the speaker in the app that plays, and
 **Output (*name*)** as the microphone in the app that records.
 
-The same from the command line (changing cables needs an Administrator prompt):
+The same from the command line, in any Command Prompt or PowerShell window (no Administrator
+prompt needed):
 
 ```powershell
 echoline list                                  # all cables
@@ -114,8 +121,9 @@ More in the [install guide](docs/INSTALL.md#6-everyday-use).
 
 ## Uninstall
 
-Settings > Apps > Installed apps > Echoline > Uninstall (or `Uninstall.cmd`). It removes every
-cable, the driver, the files and the test certificate, then asks whether to turn test mode off.
+Settings > Apps > Installed apps > Echoline > Uninstall (or `Uninstall.cmd`). It removes the
+Echoline Service, every cable, the driver, the files and the test certificate, then asks whether to
+turn test mode off.
 
 ## Build from source
 
