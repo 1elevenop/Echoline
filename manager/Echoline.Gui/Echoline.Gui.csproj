@@ -11,9 +11,8 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>          <!-- NotifyIcon for the tray -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <!-- requireAdministrator (cables are devices). A layout-only build for screenshots can drop it:
-         build with NoAdminManifest=true, then run EcholineManager.exe with the preview flag -->
-    <ApplicationManifest Condition="'$(NoAdminManifest)' != 'true'">app.manifest</ApplicationManifest>
+    <!-- asInvoker (M9): no UAC prompt; changes go through the Echoline service. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\echoline.ico</ApplicationIcon>  <!-- exe, window, taskbar and tray icon -->
     <AssemblyName>EcholineManager</AssemblyName>
     <RootNamespace>Echoline.Gui</RootNamespace>

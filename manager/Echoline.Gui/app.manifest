@@ -4,8 +4,9 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Adding, removing and changing cables changes devices, which needs administrator rights. -->
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
+        <!-- M9: runs as the signed-in user. Cable changes and updates go through the Echoline service
+             (LocalSystem); started with "Run as administrator" it makes them itself. -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

@@ -11,6 +11,7 @@ namespace Echoline.Gui;
 /// Starts the main window and a tray icon. Closing the window keeps the app in the tray (a setting);
 /// the tray menu's Exit quits. "EcholineManager.exe --tray" starts hidden in the tray.
 /// "--preview" shows made-up cables; "--shot DIR" saves screenshots (read-only) and exits.
+/// "--via-service" makes cable changes through the Echoline service even when elevated (tests).
 /// </summary>
 public partial class App : Application
 {
@@ -40,7 +41,9 @@ public partial class App : Application
         Motion.Set(settings.ReduceMotion);
 
         bool preview = e.Args.Contains("--preview", StringComparer.OrdinalIgnoreCase);
-        _window = new MainWindow(settings) { Preview = preview };
+        // --via-service: make changes through the Echoline service even when elevated (tests).
+        bool viaService = e.Args.Contains("--via-service", StringComparer.OrdinalIgnoreCase);
+        _window = new MainWindow(settings) { Preview = preview, Changes = Echoline.Core.Service.CableChanges.For(viaService) };
 
         int shot = Array.FindIndex(e.Args, a => a.Equals("--shot", StringComparison.OrdinalIgnoreCase));
         if (shot >= 0 && shot + 1 < e.Args.Length)
@@ -69,7 +72,7 @@ public partial class App : Application
 
         if (!preview)
         {
-            _updater = new Updater(this, settings, _tray);
+            _updater = new Updater(this, settings, _tray, viaService: _window.Changes.ViaService);
             _updater.Changed += () => updateItem.Text = _updater.Available is { } r
                 ? $"Install Echoline {r.Version.ToString(3)}" : "Check for updates";
             _window.AttachUpdater(_updater);
@@ -84,8 +87,21 @@ public partial class App : Application
     /// </summary>
     private bool ClaimSingleInstance()
     {
-        _instance = new Mutex(true, InstanceName, out bool first);
-        _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");
+        bool first;
+        try
+        {
+            _instance = new Mutex(true, InstanceName, out first);
+            _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, InstanceName + ".Show");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // A copy started with "Run as administrator" owns these, and a normal copy may not open them.
+            _instance?.Dispose();
+            _instance = null;
+            MessageBox.Show("Echoline is already running as administrator. Use that window (or its tray icon), or close it first.",
+                            "Echoline", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
         if (!first)
         {
             _showSignal.Set();

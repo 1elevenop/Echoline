@@ -1,6 +1,6 @@
 # Echoline uninstaller. Settings > Apps > Echoline > Uninstall runs this, or from an elevated PowerShell:
 #   powershell -ExecutionPolicy Bypass -File "C:\Program Files\Echoline\Uninstall.ps1" [-TestModeOff | -KeepTestMode]
-# Removes every cable, the driver package, the app files, the shortcut, the PATH entry and the
+# Removes the Echoline service, every cable, the driver package, the app files, the shortcut, the PATH entry and the
 # test certificate (only from the stores the installer added it to), then asks whether to turn
 # test mode off again (-TestModeOff / -KeepTestMode answer that without asking).
 #Requires -RunAsAdministrator
@@ -12,6 +12,15 @@ Set-Location $env:TEMP          # nothing may hold the install folder open
 
 Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
 Unregister-ScheduledTask -TaskName 'Echoline - finish install' -Confirm:$false -ErrorAction SilentlyContinue
+# 0. The Echoline service (M9) first: it runs echoline.exe from the install folder. Never touch the
+#    service named 'Echoline': that is the driver, which 'uninstall-driver' removes properly below.
+if (Get-Service EcholineSvc -ErrorAction SilentlyContinue) {
+    Stop-Service EcholineSvc -Force -ErrorAction SilentlyContinue
+    (Get-Service EcholineSvc).WaitForStatus('Stopped', '00:00:30')
+    $out = sc.exe delete EcholineSvc
+    if ($LASTEXITCODE -notin 0, 1072) { throw "Could not remove the Echoline service: $out" }   # 1072: already marked for deletion
+    Write-Host 'Removed the Echoline service.'
+}
 Start-Sleep -Milliseconds 500
 
 # 1. Cables and driver package (run the CLI from a temp copy so the folder can be deleted).

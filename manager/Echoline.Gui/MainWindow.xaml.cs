@@ -30,6 +30,8 @@ public partial class MainWindow : Window
 
     /// <summary>EcholineManager.exe --preview: shows made-up cables (no devices touched), to check the layout.</summary>
     public bool Preview { get; set; }
+    /// <summary>How changes are made: directly when elevated, through the Echoline service otherwise (M9).</summary>
+    public Echoline.Core.Service.ICableChanges Changes { get; set; } = Echoline.Core.Service.CableChanges.For();
 
     public AppSettings Settings { get; }
 
@@ -198,7 +200,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Runs a device change off the UI thread, then reloads.</summary>
-    private async void Run(string doing, Func<bool> action, string done, CableRow? row = null)
+    private async void Run(string doing, Func<Echoline.Core.Service.OpResult> action, string done, CableRow? row = null)
     {
         _busy = true;
         AddButton.IsEnabled = false;
@@ -206,11 +208,11 @@ public partial class MainWindow : Window
         Status(doing, working: true);
         try
         {
-            bool reboot = await Task.Run(action);
+            var result = await Task.Run(action);
             string msg = done;
-            if (CableManager.LastWarning is string w) msg += "  Warning: " + w;
-            if (reboot) msg += "  Windows needs a restart to finish (the cable was in use).";
-            Status(msg, ok: CableManager.LastWarning == null && !reboot);
+            if (result.Warning is string w) msg += "  Warning: " + w;
+            if (result.NeedsReboot) msg += "  Windows needs a restart to finish (the cable was in use).";
+            Status(msg, ok: result.Warning == null && !result.NeedsReboot);
         }
         catch (CableException e) { Status(e.Message, ok: false); }
         finally
@@ -233,7 +235,7 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog() != true) return;
         var cfg = dlg.Result!;
         if (Preview) { Status($"Preview: would add '{cfg.Name}'."); return; }
-        Run($"Adding '{cfg.Name}'…", () => CableManager.Add(cfg).NeedsReboot, $"Added '{cfg.Name}'.");
+        Run($"Adding '{cfg.Name}'…", () => Changes.Add(cfg), $"Added '{cfg.Name}'.");
     }
 
     private void Edit_Click(object sender, RoutedEventArgs e)
@@ -244,7 +246,7 @@ public partial class MainWindow : Window
         var info = row.Info;
         var cfg = dlg.Result!;
         if (Preview) { Status($"Preview: would update '{cfg.Name}'."); return; }
-        Run($"Applying the new settings to '{info.Config.Name}'. It restarts…", () => CableManager.Change(info, cfg), $"Updated '{cfg.Name}'.", row);
+        Run($"Applying the new settings to '{info.Config.Name}'. It restarts…", () => Changes.Change(info, cfg), $"Updated '{cfg.Name}'.", row);
     }
 
     private void Restart_Click(object sender, RoutedEventArgs e)
@@ -252,7 +254,7 @@ public partial class MainWindow : Window
         if (RowOf(sender) is not CableRow row || _busy) return;
         string id = row.Info.InstanceId, name = row.Name;
         if (Preview) { Status($"Preview: would restart '{name}'."); return; }
-        Run($"Restarting '{name}'…", () => CableManager.Restart(id), $"Restarted '{name}'.", row);
+        Run($"Restarting '{name}'…", () => Changes.Restart(id), $"Restarted '{name}'.", row);
     }
 
     private void Switch_Click(object sender, RoutedEventArgs e)
@@ -266,7 +268,7 @@ public partial class MainWindow : Window
         }
         string id = row.Info.InstanceId, name = row.Name;
         bool on = !row.IsOn;
-        Run(on ? $"Switching '{name}' on…" : $"Switching '{name}' off…", () => CableManager.SetEnabled(id, on),
+        Run(on ? $"Switching '{name}' on…" : $"Switching '{name}' off…", () => Changes.SetEnabled(id, on),
             on ? $"Switched '{name}' on." : $"Switched '{name}' off. Its devices are hidden until you switch it on.", row);
     }
 
@@ -279,7 +281,7 @@ public partial class MainWindow : Window
             "Remove cable") { Owner = this };
         if (dlg.ShowDialog() != true) return;
         if (Preview) { Status($"Preview: would remove '{name}'."); return; }
-        Run($"Removing '{name}'…", () => CableManager.Remove(id), $"Removed '{name}'.", row);
+        Run($"Removing '{name}'…", () => Changes.Remove(id), $"Removed '{name}'.", row);
     }
 
     private string NextFreeName()
