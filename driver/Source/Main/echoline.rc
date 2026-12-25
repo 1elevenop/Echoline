@@ -12,8 +12,8 @@ Abstract:
 
 #include <windows.h>
 
-#define ECHOLINE_VERSION        1,2,0,0
-#define ECHOLINE_VERSION_STR    "1.2.0.0"
+#define ECHOLINE_VERSION        1,2,1,0
+#define ECHOLINE_VERSION_STR    "1.2.1.0"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION     ECHOLINE_VERSION
