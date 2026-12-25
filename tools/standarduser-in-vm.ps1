@@ -9,14 +9,19 @@
 #      Restart button (clicked through UI Automation) restarts the cable through the service;
 #   6. puts everything back: autologon as before, user deleted, Echoline uninstalled, the VM's
 #      usual one-cable test setup restored, VM restarted.
+# With -Release out\Echoline-<old> -UpdateTo <new>: installs that old release and, after the sign-in,
+# updates it in the app as the standard user (Settings > Check now > Install). <new> must be GitHub's
+# latest release. Steps 3-5 then test the updated version.
 # Report: out\vm\last-standarduser-report.txt
 #Requires -RunAsAdministrator
-param([string]$VMName = 'VCable-Test', [switch]$NoBuild)
+param([string]$VMName = 'VCable-Test', [switch]$NoBuild, [string]$Release, [string]$UpdateTo)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Import-Module Hyper-V
-$rel = Join-Path $root 'out\m9-release'
-if (-not $NoBuild -or -not (Test-Path "$rel\Install.ps1")) { & (Join-Path $PSScriptRoot 'make-release.ps1') -OutDir $rel }
+if ($UpdateTo -and -not $Release) { throw '-UpdateTo needs -Release <folder of the old release>.' }
+$rel = Join-Path $root $(if ($Release) { $Release } else { 'out\m9-release' })
+if ($Release) { if (-not (Test-Path "$rel\Install.ps1")) { throw "No release in $rel" } }
+elseif (-not $NoBuild-or -not (Test-Path "$rel\Install.ps1")) { & (Join-Path $PSScriptRoot 'make-release.ps1') -OutDir $rel }
 
 $login = Get-Content (Join-Path $root "out\vm\$VMName-login.txt")
 $user = ($login | Where-Object { $_ -like 'User:*' }) -replace '^User:\s*', ''
@@ -156,6 +161,19 @@ $status = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, [Sy
 "STATUS=$($status -join ' / ')"
 '@
 
+function Start-StdGui {
+    InVM {
+        param($u, $g)
+        $act = New-ScheduledTaskAction -Execute $g
+        $prn = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited
+        Register-ScheduledTask -TaskName 'EcholineStdGui' -Action $act -Principal $prn -Force | Out-Null
+        Start-ScheduledTask 'EcholineStdGui'
+    } @($std, $gui)
+}
+function Stop-StdGui {
+    InVM { Unregister-ScheduledTask 'EcholineStdGui' -Confirm:$false -ErrorAction SilentlyContinue; Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force }
+}
+
 # Back to the usual test state: no installed app, one cable from the VM bundle. Runs even after a failure.
 function Restore-TestSetup {
     Write-Host "`nRestoring the VM's test setup..."
@@ -226,6 +244,41 @@ try {
     $r = AsStd 'whoami /groups /fo csv'
     Check 'token: INTERACTIVE, medium integrity, Administrators not enabled' ($r.Text -match 'NT AUTHORITY\\INTERACTIVE' -and $r.Text -match 'Medium Mandatory Level' -and $r.Text -notmatch 'BUILTIN\\Administrators"[^\n]*Enabled group') ''
 
+    # --- the in-app update (-UpdateTo)
+    if ($UpdateTo) {
+        $fromVer = (InVM { param($e) (Get-Item $e).VersionInfo.ProductVersion } @($exe)).Split('+')[0]
+        Copy-Item -ToSession $session -Path (Join-Path $PSScriptRoot 'vm\gui-update.ps1') -Destination C:\vcable\std\gui-update.ps1 -Force
+        Start-StdGui
+        $r = AsStd "powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\vcable\std\gui-update.ps1 -To $UpdateTo" 'Interactive' 780
+        $oldPid = if ($r.Text -match 'PID=(\d+)') { [int]$Matches[1] } else { 0 }
+        $handedOver = $r.Rc -eq 0 -and $r.Text -match 'APPQUIT'
+        Check "app $fromVer offers $UpdateTo, the user accepts, the app hands over and quits" $handedOver ($r.Text -replace "`n", ' | ')
+        if (-not $handedOver) { throw 'The in-app update did not start; stopping.' }
+        $done = InVM { $f = 'C:\Program Files\Echoline\update\done.txt'; for ($i = 0; $i -lt 600 -and -not (Test-Path $f); $i++) { Start-Sleep 1 }; if (Test-Path $f) { (Get-Content $f -Raw).Trim() } else { '(no done.txt after 10 min)' } }
+        $log.Add("--- update\install.log ---`n$(InVM { Get-Content 'C:\Program Files\Echoline\update\install.log' -Raw -ErrorAction SilentlyContinue })")
+        Check 'the service installed the update' ($done -in 'ok', 'reboot') $done
+        $new = InVM {
+            param($old)
+            for ($i = 0; $i -lt 60; $i++) {
+                $p = Get-Process EcholineManager -IncludeUserName -ErrorAction SilentlyContinue | Where-Object Id -ne $old | Select-Object -First 1
+                if ($p) { return "$($p.UserName) $((Get-Item $p.Path).VersionInfo.ProductVersion)" }
+                Start-Sleep 1
+            }
+            'not running'
+        } @($oldPid)
+        Check "the app opens again as $std, version $UpdateTo" ($new -match "\\$std $([regex]::Escape($UpdateTo))") $new
+        $now = InVM {
+            param($e)
+            $drv = (Get-PnpDevice -PresentOnly | Where-Object { $_.HardwareID -contains 'ROOT\VirtualAudioCable' } | ForEach-Object { (Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_DriverVersion).Data } | Sort-Object -Unique) -join ','
+            [pscustomobject]@{ Exe = (Get-Item $e).VersionInfo.ProductVersion; Drv = $drv; Svc = (Get-Service EcholineSvc).Status.ToString(); Apps = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Echoline').DisplayVersion }
+        } @($exe)
+        Check "CLI, driver and Settings > Apps say $UpdateTo, EcholineSvc runs" ($now.Exe -like "$UpdateTo*" -and $now.Drv -eq "$UpdateTo.0" -and $now.Apps -eq $UpdateTo -and $now.Svc -eq 'Running') "cli $($now.Exe), driver $($now.Drv), apps $($now.Apps), service $($now.Svc)"
+        WaitEndpoint 'Output (CABLE)'
+        $p = Probe 'CABLE'
+        Check 'CABLE loops back after the update' ($p -match 'RESULT: PASS') $p
+        Stop-StdGui
+    }
+
     # --- 3. the CLI as the standard user
     $r = AsStd "`"$exe`" list"
     Check 'list' ($r.Rc -eq 0 -and $r.Text -match 'CABLE') ''
@@ -260,13 +313,7 @@ try {
 
     # --- 5. the GUI as the standard user
     InVM { param($s) Set-Content C:\vcable\std\uia.ps1 $s -Encoding UTF8 } @($uiaScript)
-    InVM {
-        param($u, $g)
-        $act = New-ScheduledTaskAction -Execute $g
-        $prn = New-ScheduledTaskPrincipal -UserId $u -LogonType Interactive -RunLevel Limited
-        Register-ScheduledTask -TaskName 'EcholineStdGui' -Action $act -Principal $prn -Force | Out-Null
-        Start-ScheduledTask 'EcholineStdGui'
-    } @($std, $gui)
+    Start-StdGui
     $r = AsStd 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\vcable\std\uia.ps1' 'Interactive' 120
     $guiPid = if ($r.Text -match 'PID=(\d+)') { [int]$Matches[1] } else { 0 }
     $proc = InVM { param($id) $p = Get-Process -Id $id -IncludeUserName -ErrorAction SilentlyContinue; if ($p) { "$($p.UserName) session $($p.SessionId)" } else { 'not running' } } @($guiPid)
@@ -277,7 +324,7 @@ try {
     $ev = Events
     $guiRestart = @($ev | Where-Object { $_ -match "\\$std \(pid $guiPid\): \{`"verb`":`"restart`"" -and $_ -match '"ok":true' })
     Check "GUI Restart button restarts the cable through the service" ($r.Text -match 'CLICKED' -and $guiRestart.Count -ge 1) "$(($r.Text -split "`n" | Where-Object { $_ -match '^STATUS' }) -join '') | $($guiRestart[0])"
-    InVM { Unregister-ScheduledTask 'EcholineStdGui' -Confirm:$false -ErrorAction SilentlyContinue; Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force }
+    Stop-StdGui
 }
 finally {
     # --- 6. put everything back
