@@ -64,7 +64,9 @@ try {
     $r = EchoCmd 'add', 'Keep', '--rate', '96000', '--bits', '24', '--ch', '6'
     Start-Sleep 5
     Check "$fromVer`: add Keep (96 kHz / 24 / 6 ch)" ($r.Rc -in 0, 3) $r.Text.Split("`n")[0]
-    Check "$fromVer has no EcholineSvc" (-not (InVM { [bool](Get-Service EcholineSvc -ErrorAction SilentlyContinue) }))
+    $hasSvc = InVM { [bool](Get-Service EcholineSvc -ErrorAction SilentlyContinue) }
+    $wantSvc = [version]$fromVer -ge [version]'1.2.0'   # the service came with 1.2.0
+    Check "$fromVer $(if ($wantSvc) { 'has' } else { 'has no' }) EcholineSvc" ($hasSvc -eq $wantSvc)
 
     # --- upgrade
     $r = InstallRelease 'C:\vcable\up\to'

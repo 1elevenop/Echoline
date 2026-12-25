@@ -16,7 +16,7 @@ Abstract:
     Both streams are mapped onto ONE cable clock, so they never drift apart.
     A capture update first pulls the render DMA buffer up to "now", then fills
     the capture DMA buffer, so render and capture move in lock-step and the
-    driver adds no buffering beyond the safety margin (default 1 ms + 1 frame).
+    driver adds no buffering beyond the safety margin (default 2 frames, CableFormat.h).
 
     Lock order: stream m_PositionSpinLock -> CCable::m_Lock. The cable never
     calls back into a stream.
@@ -37,7 +37,7 @@ Abstract:
 //   SampleRate     REG_DWORD  44100, 48000, 96000, 192000  default 48000
 //   BitsPerSample  REG_DWORD  16, 24 (in 32), 32 (float)   default 16
 //   Channels       REG_DWORD  1, 2, 4, 6, 8                default 2
-//   SafetyFrames   REG_DWORD  1 ms + 1 frame .. 500 ms     default 1 ms + 1 frame
+//   SafetyFrames   REG_DWORD  2 frames .. 500 ms           default 2 frames
 // An unsupported format combination falls back to 48 kHz / 16-bit / stereo as a whole.
 //
 #define ECHOLINE_MAX_NAME_CHARS           63

@@ -718,7 +718,7 @@ CAdapterCommon::ReadCableConfig
     }
     *SafetyFrames = EcholineFormat_MinSafetyFrames(m_Format.SampleRate);
 
-    // SafetyFrames: never below 1 ms + 1 frame, never above 500 ms, at this cable's rate.
+    // SafetyFrames: never below 2 frames, never above 500 ms, at this cable's rate (CableFormat.h).
     ULONG safety = 0;
     if (QueryRegDword(key, L"SafetyFrames", &safety))
     {
