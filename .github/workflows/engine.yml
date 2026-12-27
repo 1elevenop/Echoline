@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install a virtual sound card
+        timeout-minutes: 5
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\scream.zip"

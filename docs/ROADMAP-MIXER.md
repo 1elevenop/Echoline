@@ -94,7 +94,18 @@ These are targets, not results. M10 measures the start point, and M11 checks the
 | Same, plus reverb and delay with 8 taps | - | 9.0% at 48 kHz | same |
 | Clock link, ±200 ppm drift | - | 0 lost frames, noise -76 dB, speed steps < 1 ppm | simulation, `engine/crates/io/tests/drift.rs` |
 
-CI prints the app's numbers for 1.2.1 and the new build. There the start time repeats within about 1%, but the CPU of the open window varies by a third between identical builds, so CI cannot judge it.
+**App, 1.2.1 against the new build (CI, Windows Server, `--preview`, 2026-12-27):**
+
+| Item | 1.2.1 | New |
+|---|---|---|
+| Start, median of 5 | 688 ms | 583 ms (-15%) |
+| First start | 845 ms | 694 ms (-18%) |
+| CPU, window open, last 7 s | 3.3% and 1.9% (same build twice) | 1.9% |
+| CPU in the tray | 0% | 0% |
+| Private memory, window open | 70 and 74 MB | 78 MB |
+| File size | 155 MB | 171 MB |
+
+ReadyToRun costs memory and disk for the faster start. The CPU of the open window varies more between two runs of one build (2.1% to 5.3%) than between the builds, so CI cannot show a difference; measure it on the user's PC.
 
 ## Steps
 

@@ -179,7 +179,7 @@ foreach ($row in $rows) {
     $line = '{0,-30}' -f $row[0]
     foreach ($x in $v) { $line += '{0,12}' -f $(if ($null -eq $x) { '-' } else { $x }) }
     if ($v.Count -gt 1 -and $v[0] -and $null -ne $v[-1]) { $line += '{0,11:+0;-0;0}%' -f (100 * ($v[-1] - $v[0]) / $v[0]) }
-    if ($row.Count -gt 2) {
+    if ($row.Count -gt 2 -and @($v | Where-Object { $_ }).Count) {
         # Rounds of one build that differ more than the builds do: the change means nothing.
         $all = @($columns | ForEach-Object { , @(& $row[2] $_) })
         $spread = ($all | ForEach-Object { $m = $_ | Measure-Object -Minimum -Maximum; $m.Maximum - $m.Minimum } | Measure-Object -Maximum).Maximum
