@@ -1,0 +1,10 @@
+[package]
+name = "echoline-testkit"
+description = "Echoline Mixer: test signals, measurements and the no-allocation check (tests only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

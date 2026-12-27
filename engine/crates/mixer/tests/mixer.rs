@@ -1,0 +1,252 @@
+//! The whole mixer, rendered offline.
+
+use echoline_mixer::params::{self, Kind};
+use echoline_mixer::{BUSES, Controller, Mixer, STRIPS, State, create};
+use echoline_testkit::*;
+
+#[global_allocator]
+static A: CheckedAlloc = CheckedAlloc;
+
+const RATE: f64 = 48000.0;
+
+fn new(settings: &[(&str, f32)]) -> (Controller, Mixer) {
+    let (mut c, m) = create(State::default(), RATE as f32);
+    for (n, v) in settings {
+        c.set_by_name(n, *v).unwrap();
+    }
+    (c, m)
+}
+
+/// Renders in blocks of `size` frames; `strips` holds the inputs that are not silent.
+fn render(m: &mut Mixer, strips: &[(usize, &[Frame])], size: usize) -> Vec<Vec<Frame>> {
+    let total = strips[0].1.len();
+    let silent = vec![[0.0; 8]; total];
+    let input: [&[Frame]; STRIPS] =
+        std::array::from_fn(|i| strips.iter().find(|s| s.0 == i).map_or(&silent[..], |s| s.1));
+    let mut out = vec![vec![[0.0; 8]; total]; BUSES];
+    for at in (0..total).step_by(size) {
+        let end = total.min(at + size);
+        let part = input.map(|x| &x[at..end]);
+        let mut it = out.iter_mut();
+        let mut o: [&mut [Frame]; BUSES] = std::array::from_fn(|_| &mut it.next().unwrap()[at..end]);
+        no_alloc(|| m.process(&part, &mut o));
+    }
+    out
+}
+
+fn tone_db(x: &[Frame], c: usize, f: f64) -> f64 {
+    db(tone(&channel(&x[x.len() / 2..], c), f, RATE))
+}
+
+#[test]
+fn a_new_mixer_passes_audio_unchanged_to_a1_only() {
+    let (_c, mut m) = new(&[]);
+    let x = on_channels(&noise(1, 0.4, 9600), &[0, 1]);
+    let out = render(&mut m, &[(0, &x)], 128);
+    assert!(out[0][480..] == x[480..], "A1 is not bit-exact");
+    assert!(out[1..].iter().flatten().flatten().all(|v| *v == 0.0));
+    let x = on_channels(&noise(2, 0.4, 9600), &[0, 1, 2, 3, 4, 5, 6, 7]);
+    assert!(
+        render(&mut m, &[(6, &x)], 128)[0] == x,
+        "virtual strip is not bit-exact"
+    );
+}
+
+#[test]
+fn the_block_size_does_not_change_the_sound() {
+    let x = on_channels(&noise(3, 0.5, 20000), &[0, 1]);
+    let set = [
+        ("Strip[0].Comp", 7.0),
+        ("Strip[0].Gate", 5.0),
+        ("Strip[0].EQ.on", 1.0),
+        ("Strip[0].EQ.channel[0].cell[2].on", 1.0),
+        ("Strip[0].EQ.channel[0].cell[2].gain", 9.0),
+        ("Bus[0].Limit", -12.0),
+        ("Option.LimTypeOut[0]", 1.0),
+    ];
+    let one = render(&mut new(&set).1, &[(0, &x)], 64);
+    for size in [1, 37, 480, 20000] {
+        let other = render(&mut new(&set).1, &[(0, &x)], size);
+        let far = one[0]
+            .iter()
+            .flatten()
+            .zip(other[0].iter().flatten())
+            .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(far < 1e-6, "block {size}: {far}");
+    }
+}
+
+#[test]
+fn gains_submixes_mute_and_solo() {
+    let a = on_channels(&sine(500.0, 0.1, RATE, 24000), &[0, 1]);
+    let b = on_channels(&sine(2000.0, 0.1, RATE, 24000), &[0, 1]);
+    let (mut c, mut m) = new(&[
+        ("Strip[0].Gain", -6.0),
+        ("Strip[0].GainLayer[5]", -10.0),
+        ("Strip[0].B1", 1.0),
+        ("Strip[1].B1", 1.0),
+        ("Bus[5].Gain", 3.0),
+    ]);
+    let near = |x: f64, want: f64| assert!((x - want).abs() < 0.02, "{x:.3} dB, expected {want}");
+    let out = render(&mut m, &[(0, &a), (1, &b)], 256);
+    near(tone_db(&out[0], 0, 500.0), -26.0);
+    near(tone_db(&out[5], 1, 500.0), -33.0);
+    near(tone_db(&out[5], 1, 2000.0), -17.0);
+
+    c.set_by_name("Strip[1].Solo", 1.0).unwrap();
+    let out = render(&mut m, &[(0, &a), (1, &b)], 256);
+    assert!(tone_db(&out[0], 0, 500.0) < -150.0);
+    near(tone_db(&out[0], 0, 2000.0), -20.0);
+
+    c.set_by_name("Strip[1].Mute", 1.0).unwrap();
+    let out = render(&mut m, &[(0, &a), (1, &b)], 256);
+    assert_eq!(out[0][23999], [0.0; 8]);
+
+    c.set_by_name("Strip[1].Mute", 0.0).unwrap();
+    c.set_by_name("Bus[0].Gain", -60.0).unwrap();
+    let out = render(&mut m, &[(0, &a), (1, &b)], 256);
+    assert_eq!(out[0][23999], [0.0; 8], "the bottom of a fader is silence");
+}
+
+#[test]
+fn no_switch_clicks() {
+    // At 200 Hz and 0.25 the sine moves 0.0065 per frame. A click is much larger.
+    let x = on_channels(&sine(200.0, 0.25, RATE, 9600), &[0, 1]);
+    for (name, value, strip, limit) in [
+        ("Strip[0].Mute", 1.0, 0, 0.01),
+        ("Strip[0].Gain", 12.0, 0, 0.04),
+        ("Strip[0].A1", 0.0, 0, 0.01),
+        ("Strip[0].Mono", 1.0, 0, 0.01),
+        ("Strip[0].Pan_x", 0.5, 0, 0.01),
+        ("Strip[1].Solo", 1.0, 0, 0.01),
+        ("Strip[0].Comp", 10.0, 0, 0.03),
+        ("Bus[0].Mute", 1.0, 0, 0.01),
+        ("Bus[0].mode.Amix", 1.0, 0, 0.01),
+        ("Bus[0].mode.Composite", 1.0, 0, 0.01),
+        ("Bus[0].EQ.channel[0].Trim", 24.0, 0, 0.12),
+        ("Bus[0].EQ.channel[0].Delay", 7.3, 0, 0.01),
+        ("Strip[5].Mode", 14.0, 5, 0.01),
+        ("Strip[5].EQGain1", 12.0, 5, 0.04),
+        ("Strip[5].Pan_y", -0.5, 5, 0.01),
+        ("Option.LimTypeOut[0]", 1.0, 0, 0.01),
+    ] {
+        let (mut c, mut m) = new(&[]);
+        let mut y = channel(&render(&mut m, &[(strip, &x)], 480)[0], 0);
+        c.set_by_name(name, value).unwrap();
+        y.extend(channel(&render(&mut m, &[(strip, &x)], 480)[0], 0));
+        let step = max_step(&y[480..]);
+        assert!(step < limit, "{name} clicks: {step}");
+    }
+}
+
+#[test]
+fn composite_patch_before_and_after_the_fader() {
+    let a = on_channels(&sine(500.0, 0.1, RATE, 24000), &[1]);
+    let b = on_channels(&sine(2000.0, 0.1, RATE, 24000), &[7]);
+    // Channel 0 gets strip 1 right (input 4); channel 1 gets strip 7 channel 7 (input 34, the last one).
+    let (mut c, mut m) = new(&[
+        ("Bus[6].mode.Composite", 1.0),
+        ("Patch.composite[0]", 4.0),
+        ("Patch.composite[1]", 34.0),
+        ("Strip[1].Gain", -12.0),
+    ]);
+    let out = render(&mut m, &[(1, &a), (7, &b)], 480);
+    assert!((tone_db(&out[6], 0, 500.0) + 20.0).abs() < 0.02);
+    assert!((tone_db(&out[6], 1, 2000.0) + 20.0).abs() < 0.02);
+    c.set_by_name("Patch.PostFaderComposite", 1.0).unwrap();
+    let out = render(&mut m, &[(1, &a), (7, &b)], 480);
+    assert!((tone_db(&out[6], 0, 500.0) + 32.0).abs() < 0.02);
+}
+
+#[test]
+fn eight_loud_strips_stay_below_the_limit() {
+    let x: Vec<Vec<Frame>> = (0..8)
+        .map(|i| on_channels(&noise(i + 10, 1.0, 9600), &[0, 1]))
+        .collect();
+    let strips: Vec<(usize, &[Frame])> = x.iter().enumerate().map(|(i, x)| (i, &x[..])).collect();
+    let (mut c, mut m) = new(&[]);
+    let top = |o: &[Vec<Frame>]| o[0].iter().flatten().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(top(&render(&mut m, &strips, 128)) <= 1.0);
+    c.set_by_name("Option.OutLimiter", 0.0).unwrap();
+    assert!(top(&render(&mut m, &strips, 128)) > 1.5);
+}
+
+#[test]
+fn broken_input_does_not_stick() {
+    let (_c, mut m) = new(&[
+        ("Strip[0].EQ.on", 1.0),
+        ("Strip[0].EQ.channel[0].cell[0].on", 1.0),
+        ("Strip[0].EQ.channel[0].cell[0].gain", 6.0),
+        ("Strip[0].Comp", 5.0),
+    ]);
+    let mut x = on_channels(&sine(500.0, 0.1, RATE, 4800), &[0, 1]);
+    x[100] = [f32::NAN, f32::INFINITY, 0., 0., 0., 0., 0., f32::NAN];
+    let out = render(&mut m, &[(0, &x)], 128);
+    assert!(out.iter().flatten().flatten().all(|v| v.is_finite()));
+    assert!(peak(&channel(&out[0][2400..], 0)) > 0.05);
+}
+
+#[test]
+fn meters_show_and_reset() {
+    let (c, mut m) = new(&[("Strip[2].Gain", -20.0)]);
+    let x = on_channels(&sine(1000.0, 0.5, RATE, 4800), &[0]);
+    render(&mut m, &[(2, &x)], 480);
+    c.meters().take_strip_out(2);
+    render(&mut m, &[(2, &x)], 480);
+    let near = |v: f32, w: f32| assert!((v - w).abs() < 1e-3, "{v}, expected {w}");
+    near(c.meters().take_strip_in(2)[0], 0.5);
+    near(c.meters().take_strip_out(2)[0], 0.05);
+    assert_eq!(c.meters().take_strip_in(2)[0], 0.0);
+    assert_eq!(c.meters().frames(), 9600);
+}
+
+#[test]
+fn every_parameter_at_its_limits_is_safe() {
+    let x = on_channels(&noise(77, 1.0, 960), &[0, 1, 2, 3, 4, 5, 6, 7]);
+    let all: Vec<(usize, &[Frame])> = (0..8).map(|i| (i, &x[..])).collect();
+    for high in [false, true] {
+        let (mut c, mut m) = new(&[]);
+        for id in 0..params::count() as params::Id {
+            let f = params::decode(id).0.family();
+            let v = if high || f.kind == Kind::Bool { f.max } else { f.min };
+            c.set(id, v).unwrap();
+        }
+        while c.flush() > 0 {
+            render(&mut m, &all, 64);
+        }
+        for _ in 0..20 {
+            let out = render(&mut m, &all, 960);
+            assert!(out.iter().flatten().flatten().all(|v| v.is_finite() && v.abs() <= 1.0));
+        }
+    }
+}
+
+#[test]
+fn a_scene_loads_while_the_audio_runs() {
+    let (mut c, mut m) = new(&[]);
+    let x = on_channels(&sine(500.0, 0.1, RATE, 24000), &[0, 1]);
+    let mut scene = State::default();
+    scene
+        .set(params::find("Strip[0].Gain").unwrap(), -6.0, |_, _| {})
+        .unwrap();
+    c.load(&scene.to_json()).unwrap();
+    assert!((tone_db(&render(&mut m, &[(0, &x)], 480)[0], 0, 500.0) + 26.0).abs() < 0.02);
+    assert!(c.load("{").is_err());
+    assert_eq!(c.get_by_name("Strip[0].Gain").unwrap(), -6.0);
+}
+
+#[test]
+fn the_queue_can_fill_up_without_losing_the_newest_value() {
+    let (mut c, mut m) = new(&[]);
+    for i in 0..20000 {
+        c.set_by_name("Strip[0].Gain", if i % 2 == 0 { -30.0 } else { -20.0 })
+            .unwrap();
+    }
+    c.set_by_name("Strip[0].Gain", -6.0).unwrap();
+    assert!(c.flush() > 0);
+    let x = on_channels(&sine(500.0, 0.1, RATE, 24000), &[0, 1]);
+    render(&mut m, &[(0, &x)], 480);
+    assert_eq!(c.flush(), 0);
+    render(&mut m, &[(0, &x)], 480);
+    assert!((tone_db(&render(&mut m, &[(0, &x)], 480)[0], 0, 500.0) + 26.0).abs() < 0.02);
+}
