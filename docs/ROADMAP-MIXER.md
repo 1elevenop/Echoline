@@ -2,7 +2,22 @@
 
 Goal: a fast mixer for Echoline, with a real-time engine in Rust and the features of VoiceMeeter Potato. It continues [ROADMAP.md](ROADMAP.md) (M0-M9, the cables). Approved 2026-12-27.
 
-**Status:** M10 step 1 done (this document). Next: M10 step 2.
+## Status (2026-12-27)
+
+The user had no PC on this day, so the parts that need no PC came first. "Built" means: written and passing its tests on Linux and in CI, but not yet heard or run on a real PC.
+
+| Step | State | Still open |
+|---|---|---|
+| M10.1 | Done | |
+| M10.2 | Scripts built, `perf-baseline.ps1` runs in CI | Run on the PC and in the VM, then fill in "Measured" |
+| M10.3 | Built | Check with real cables: list, tray, minimize. The app scan still runs every 2 s. |
+| M10.4, M10.5 | Done | |
+| M11.1, M11.2 | Built (`engine/crates/mixer`) | Used by the engine process from M11.6 on |
+| M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices (M11.3) |
+| M13.1 | File writers built (`engine/crates/record`) | Disk thread |
+| M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
+
+Next: M11.3 (WASAPI devices).
 
 ## Decisions by the user (2026-12-27)
 
@@ -64,6 +79,18 @@ These are targets, not results. M10 measures the start point, and M11 checks the
 | Dropouts | 0 in 1 hour at 128 frames with other CPU load |
 | Engine CPU, full 8×8 mix with EQ and dynamics | < 5% of one core at 48 kHz |
 | App | Faster start and lower idle CPU than 1.2.1; no meter work while hidden |
+
+### Measured
+
+| Item | 1.2.1 | Now | Where |
+|---|---|---|---|
+| App start, CPU, memory on the user's PC | waiting for the run | | `tools\perf-baseline.ps1` |
+| Same with 4 real cables | waiting for the run | | `tools\perf-in-vm.ps1` |
+| Mix core, 8 x 8 | - | 2.5% of a core at 48 kHz | Linux cloud machine, `bench` |
+| Mix core, all EQ and dynamics on | - | 5.6% at 48 kHz, 23% at 192 kHz (target: < 5% at 48 kHz) | same |
+| Clock link, ±200 ppm drift | - | 0 lost frames, noise -76 dB, speed steps < 1 ppm | simulation, `engine/crates/io/tests/drift.rs` |
+
+CI prints the app's numbers for 1.2.1 and the new build. There the start time repeats within about 1%, but the CPU of the open window varies by a third between identical builds, so CI cannot judge it.
 
 ## Steps
 
@@ -203,12 +230,12 @@ Rules:
 | `Limit` | -40..+12 dB | all | 14.5 |
 | `EQ.on`, `EQ.AB` | on/off, A/B | HW | 14.2 |
 | `EQ.channel[c].cell[k].on` | on/off | HW | 14.2 |
-| `EQ.channel[c].cell[k].type` | 0..6 | HW | 14.1 |
+| `EQ.channel[c].cell[k].type` | 0..6: peak, low pass, high pass, low shelf, high shelf, notch, band pass **E** | HW | 14.1 |
 | `EQ.channel[c].cell[k].f` | 20..20000 Hz | HW | 14.1 |
 | `EQ.channel[c].cell[k].gain` | -36..+18 dB | HW | 14.1 |
-| `EQ.channel[c].cell[k].q` | 1..100 | HW | 14.1 |
+| `EQ.channel[c].cell[k].q` | 0.1..100 **E** (Potato: 1..100) | HW | 14.1 |
 | `EQGain1`, `EQGain2`, `EQGain3` | -12..+12 dB | V | 14.7 |
-| `Mode` (channel mode) | 0..15 | V | 14.7 |
+| `Mode` (channel mode) | 0..14 **E**: normal, mono, repeat mono, then the bus modes without composite | V | 14.7 |
 | `MC` (mute center) | on/off | V | 14.7 |
 | `Karaoke` | 0 = off, 1..4 | strip 6 | 16.5 |
 | `Pan_x`, `Pan_y` | -0.5..+0.5, HW: y 0..1 | all | 14.7, 16.4 |
@@ -225,7 +252,7 @@ Rules:
 | `Gate` (simple knob) | 0..10 | HW | 14.4 |
 | `Gate.Threshold` | -60..-10 dB | HW | 14.4 |
 | `Gate.Damping` | -60..-10 dB, or off (full cut) | HW | 14.4 |
-| `Gate.BPSidechain` | 100..4000 Hz | HW | 14.4 |
+| `Gate.BPSidechain` | 100..4000 Hz, 0 = off | HW | 14.4 |
 | `Gate.Attack` | 0..1000 ms | HW | 14.4 |
 | `Gate.Hold`, `Gate.Release` | 0..5000 ms | HW | 14.4 |
 | `Denoiser`, `Denoiser.Threshold` | 0..10 | HW | 16.1 |
@@ -254,7 +281,7 @@ Rules:
 | `EQ.channel[c].Trim` | -24..+24 dB | 14.2 |
 | `EQ.channel[c].Delay` | 0..500 ms | 14.2 |
 | `ReturnReverb`, `ReturnDelay`, `ReturnFx1`, `ReturnFx2` | 0..10 | 15.1, 15.5 |
-| `mode.*` (one of 14, below) | on/off | 14.6 |
+| `mode.*` (one of 14, below), or `mode` | on/off, or 0..13 **E** | 14.6 |
 
 **Bus modes.** Stereo input is L/R; surround input is FL, FR, FC, SW (LFE), RL, RR, SL, SR.
 
@@ -300,7 +327,7 @@ The manual prints "RL" as the first term of R in both mix-down formulas. That lo
 |---|---|---|
 | `Patch.asio[n]` | 0 = none, ASIO input channel | 12.3 |
 | `Patch.OutA2[c]`..`OutA5[c]` | 0 = none, ASIO output channel | 12.3 |
-| `Patch.composite[c]` | 0 = bus channel, 1..22 = input channel | 14.8 |
+| `Patch.composite[c]` | 0 = bus channel, 1..34 = input channel (5 x 2, then 3 x 8). The manual says 22, which is the count of the smaller Banana. | 14.8 |
 | `Patch.PostFaderComposite` | on/off | 14.8 |
 | `Patch.insert[n]` | on/off, 34 channels | 15.6 |
 | `Patch.PostFxInsert` | on/off | 15.6 |
