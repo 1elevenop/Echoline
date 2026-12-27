@@ -4,6 +4,7 @@
 pub mod asio;
 pub mod format;
 pub mod link;
+pub mod position;
 pub mod sinc;
 pub mod time;
 #[cfg(windows)]

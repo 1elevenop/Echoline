@@ -53,6 +53,8 @@ pub struct LinkReader {
     trim: f64,
     drift: f64,
     error: f64,
+    /// For how many seconds in a row the delay is far from the one before (see `JUMP`).
+    jumped: f64,
     target: f64,
     read: u64,
     pos: f64,
@@ -65,6 +67,11 @@ pub struct LinkReader {
 const MAX_TRIM: f64 = 0.003;
 /// How fast the loop reacts, in 1/seconds. Slow enough that the speed changes are inaudible.
 const SPEED: f64 = 0.5;
+/// A delay that changes by more than this, in seconds, is no drift: one of the devices missed
+/// periods. Steering that away would take many seconds and end in new dropouts.
+const JUMP: f64 = 0.005;
+/// A delay this far off, in seconds, is wrong even when it got there in small steps.
+const FAR: f64 = 0.02;
 
 /// Makes a link. `delay_frames` (at the input rate) must cover one block of each side plus the
 /// worst lateness of a callback.
@@ -91,6 +98,7 @@ pub fn link(in_rate: f64, out_rate: f64, delay_frames: usize) -> (LinkWriter, Li
             trim: 1.0,
             drift: 0.0,
             error: 0.0,
+            jumped: 0.0,
             target: delay_frames as f64,
             read: 0,
             pos: 0.0,
@@ -151,8 +159,24 @@ impl LinkReader {
         // How many frames the source has made up to now, and how far behind that we are.
         let made = last.total as f64 + (time - last.time) * self.in_rate;
         let delay = made - (self.read as f64 + self.pos);
+        let off = delay - self.target;
+        let far = (off - self.error).abs() > JUMP * self.in_rate || off.abs() > FAR * self.in_rate;
+        self.jumped = if self.running && far {
+            self.jumped + out.len() as f64 / self.out_rate
+        } else {
+            0.0
+        };
+        // A device can report one wrong time for a whole period, and a period can come here in
+        // several blocks. `target` covers a period of both sides, so twice that is long enough.
+        let jump = self.jumped * self.in_rate > 2.0 * self.target;
         let need = (out.len() as f64 * self.nominal * (1.0 + MAX_TRIM)) as usize + 2;
 
+        if jump && off < 0.0 {
+            // The source missed periods, so too little is left: wait until there is enough again.
+            self.stats.underruns.fetch_add(1, Relaxed);
+            self.running = false;
+            self.pos = 0.0;
+        }
         if !self.running {
             if delay < self.target || self.ring.slots() < need {
                 out.fill([0.0; CHANNELS]);
@@ -166,21 +190,24 @@ impl LinkReader {
             self.read += skip as u64;
             self.sinc.clear();
             self.error = 0.0;
+            self.jumped = 0.0;
             self.running = true;
             self.fade = self.fade.restarted(0.0);
             self.fade.set(1.0);
-        } else if delay > self.target * 2.0 + 0.05 * self.in_rate {
-            // The reader slept (standby, debugger). Catching up slowly would take minutes.
+        } else if jump {
+            // The reader missed periods or slept (standby, debugger): drop what is too old.
             let skip = ((delay - self.target) as usize).min(self.ring.slots().saturating_sub(need));
             for _ in 0..skip {
                 let _ = self.ring.pop();
             }
             self.read += skip as u64;
             self.stats.dropped.fetch_add(skip as u64, Relaxed);
+            self.error = 0.0;
+            self.jumped = 0.0;
             self.fade = self.fade.restarted(0.0);
             self.fade.set(1.0);
-        } else {
-            self.steer(delay - self.target, out.len() as f64 / self.out_rate);
+        } else if self.jumped == 0.0 {
+            self.steer(off, out.len() as f64 / self.out_rate);
         }
 
         let step = self.nominal * self.trim;
@@ -218,7 +245,10 @@ impl LinkReader {
         // Late timestamps make the error jump about; smooth them over 0.2 s.
         self.error += (error - self.error) * (dt / 0.2).min(1.0);
         let p = SPEED * self.error / self.in_rate;
-        self.drift = (self.drift + SPEED / 4.0 * p * dt).clamp(-MAX_TRIM, MAX_TRIM);
+        // At the limit the error says nothing about the clocks, so do not learn from it.
+        if (self.drift + p).abs() < MAX_TRIM {
+            self.drift = (self.drift + SPEED / 4.0 * p * dt).clamp(-MAX_TRIM, MAX_TRIM);
+        }
         self.trim = 1.0 + (self.drift + p).clamp(-MAX_TRIM, MAX_TRIM);
     }
 }
