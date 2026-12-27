@@ -3,7 +3,8 @@
 #
 #   echoline_test --> cable "Eng A" --> engine input 6 --> bus --> cable "Eng B" --> engine input 7
 #
-# and checks that it arrives in every run: internal clock, a cable as the clock (A1), and exclusive mode.
+# and checks that it arrives in every run: internal clock, a cable as the clock (A1), exclusive mode,
+# and a 10 ms buffer.
 param([int]$Seconds = 15, [string]$Dir = 'C:\vcable')
 $ErrorActionPreference = 'Stop'
 $name = 'vmtest'
@@ -54,14 +55,15 @@ try {
     foreach ($run in @(
             @{ Name = 'internal clock'; Bus = 'Bus[5]'; Exclusive = $false; Clock = 'internal' },
             @{ Name = 'cable as clock (A1)'; Bus = 'Bus[0]'; Exclusive = $false; Clock = 'device' },
-            @{ Name = 'exclusive mode'; Bus = 'Bus[0]'; Exclusive = $true; Clock = 'device' })) {
+            @{ Name = 'exclusive mode'; Bus = 'Bus[0]'; Exclusive = $true; Clock = 'device' },
+            @{ Name = 'exclusive mode, 10 ms buffer'; Bus = 'Bus[0]'; Exclusive = $true; Clock = 'device'; Period = 10 })) {
         "`n$($run.Name):"
         foreach ($s in 'Strip[5]', 'Strip[6]', 'Bus[0]', 'Bus[5]') { $null = Ask @{ verb = 'open'; slot = $s; id = $null } }
         Start-Sleep 1
         $silent = Level (32 + 6 * 32)
         $player = Start-Process "$Dir\echoline_test.exe" -ArgumentList '--seconds', ($Seconds + 6), '--device', $env:ENG_A_ID -PassThru -WindowStyle Hidden `
             -RedirectStandardOutput "$Dir\engine-player.txt"
-        $null = Ask @{ verb = 'open'; slot = $run.Bus; id = $bIn; exclusive = $run.Exclusive }
+        $null = Ask @{ verb = 'open'; slot = $run.Bus; id = $bIn; exclusive = $run.Exclusive; periodMs = $run.Period }
         $null = Ask @{ verb = 'open'; slot = 'Strip[5]'; id = $aOut; exclusive = $false }
         $null = Ask @{ verb = 'open'; slot = 'Strip[6]'; id = $bOut; exclusive = $false }
         Start-Sleep 4
@@ -75,6 +77,10 @@ try {
             Start-Sleep -Milliseconds 50
         }
         $after = Ask @{ verb = 'status' }
+        if ($run.Period) {
+            $ms = 1000 * $after.block / $after.rate
+            Check 'buffer size' ([math]::Abs($ms - $run.Period) -lt 1) ("{0:0.0} ms, wanted {1}" -f $ms, $run.Period)
+        }
         $rate = ($after.frames - $before.frames) / $clock.Elapsed.TotalSeconds
         foreach ($d in $after.devices) {
             $old = $before.devices | Where-Object slot -eq $d.slot

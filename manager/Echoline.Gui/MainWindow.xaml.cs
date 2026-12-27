@@ -425,6 +425,8 @@ public partial class MainWindow : Window
         _loadingSettings = true;
         (Settings.Theme switch { "Light" => ThemeLight, "Midnight" => ThemeMidnight, _ => ThemeSystem }).IsChecked = true;
         ReduceMotionBox.IsChecked = Settings.ReduceMotion;
+        FadersJumpBox.IsChecked = Settings.FadersJump;
+        FadersJumpRow.Visibility = Preview || EngineProcess.Exists ? Visibility.Visible : Visibility.Collapsed;
         CloseToTrayBox.IsChecked = Settings.CloseToTray;
         CheckUpdatesBox.IsChecked = Settings.CheckForUpdates;
         SettingsPath.Text = "Saved in " + System.IO.Path.Combine(
@@ -445,7 +447,9 @@ public partial class MainWindow : Window
         Settings.ReduceMotion = ReduceMotionBox.IsChecked == true;
         Settings.CloseToTray = CloseToTrayBox.IsChecked == true;
         Settings.CheckForUpdates = CheckUpdatesBox.IsChecked == true;
+        Settings.FadersJump = FadersJumpBox.IsChecked == true;
         Motion.Set(Settings.ReduceMotion);
+        Controls.RangeControl.Jump = Settings.FadersJump;
         SaveSettings();
     }
 

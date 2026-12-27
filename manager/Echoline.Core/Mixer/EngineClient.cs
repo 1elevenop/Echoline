@@ -17,7 +17,7 @@ public sealed class EngineUnavailableException(string message, Exception? inner 
 public sealed record EngineDevice(string Id, string Name, bool IsInput, bool IsDefault);
 
 /// <summary>What the engine says about the device of one strip or bus.</summary>
-public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, string State, double LatencyMs, long Dropouts)
+public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, string State, double LatencyMs, long Dropouts, double? PeriodMs = null)
 {
     public bool IsRunning => State == "running";
 }
@@ -33,8 +33,8 @@ public interface IEngine
     double[] Get(IReadOnlyList<string> names);
     void Set(string name, double value);
     void Label(string slot, string text);
-    /// <summary>Null = no device.</summary>
-    void Open(string slot, string? deviceId, bool exclusive);
+    /// <summary>No device ID = no device; no period = the shortest buffer that the device allows.</summary>
+    void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null);
     void Stop();
 }
 
@@ -76,7 +76,7 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
             (long)r["changes"]!, (int)r["rate"]!, (string?)r["clock"] == "internal", (string?)r["problem"],
             r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
             r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
-                (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!)).ToList()));
+                (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"])).ToList()));
     }
 
     public IReadOnlyList<EngineDevice> Devices()
@@ -95,8 +95,8 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
 
     public void Set(string name, double value) => Ask("set", ("name", name), ("value", value));
     public void Label(string slot, string text) => Ask("label", ("slot", slot), ("text", text));
-    public void Open(string slot, string? deviceId, bool exclusive) =>
-        Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive));
+    public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null) =>
+        Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive), ("periodMs", periodMs));
     public void Stop() => Ask("stop");
 
     private JsonObject Ask(string verb, params (string Key, JsonNode? Value)[] fields) => Ask(verb, ConnectMs, fields);

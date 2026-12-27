@@ -19,13 +19,14 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.7 | Built (`Echoline.Core/Mixer/MixCables.cs`, button "Set up app inputs"), tested with a fake service | The six real cables in the VM, with real apps |
 | M11.8 | Built (`Echoline.Gui/Mixer/`, `Echoline.Core/Mixer/`): 8 inputs above 8 buses, details at the side. CI runs the client against the real engine and saves screenshots. | Use with real sound (the user approved the look, 2026-12-27) |
 | M11.9 | Built (`Echoline.Core/Mixer/AppVolumes.cs`, `AudioSessions`): volume and mute per app on an app input, 4 or up to 32 apps | Real apps on a real cable |
+| M11.10 | Built: "Listen to this bus on A1" (`Bus[].Monitor`, not saved), delay per output, buffer size per device (3-20 ms), setting "Faders jump to the mouse" | Real devices |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | `tools/installer-in-vm.ps1` in the VM |
 | M11.12 | Script built: `tools/engine-in-vm.ps1` (not run yet) | Run it in the VM |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
-Next: run `tools\pc-checks.ps1 -OnlyVM`, `tools\installer-in-vm.ps1`, then M11.10 (bus monitor, output delay, buffer settings).
+Next: run `tools\pc-checks.ps1 -OnlyVM`, `tools\installer-in-vm.ps1`, a 1-hour run (`engine-in-vm.ps1 -Seconds 900`, four runs of 15 minutes), then the gate of M11.
 
 ## Decisions by the user (2026-12-27)
 
@@ -234,7 +235,7 @@ Each step is one small pull request. Each milestone ends with something usable, 
 | `get`, `set` | `name`, `value` (table below) | `value` |
 | `label` | `slot`, `text` | |
 | `save`, `load` | `settings` | `settings` |
-| `status` | | `rate`, `clock`, `frames`, `devices` with `state`, `latencyMs`, `dropouts` |
+| `status` | | `rate`, `clock`, `frames`, `devices` with `state`, `latencyMs`, `dropouts`, `periodMs` |
 | `stop` | | |
 
 Levels are in the shared memory `Local\EcholineEngineLevels`; `engine/crates/engine/src/levels.rs` describes the layout.

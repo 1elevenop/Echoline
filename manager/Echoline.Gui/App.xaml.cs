@@ -39,6 +39,7 @@ public partial class App : Application
         ThemeManager.Apply(settings.Theme);
         ThemeManager.WatchSystem();
         Motion.Set(settings.ReduceMotion);
+        Controls.RangeControl.Jump = settings.FadersJump;
 
         bool preview = e.Args.Contains("--preview", StringComparer.OrdinalIgnoreCase);
         // --via-service: make changes through the Echoline service even when elevated (tests).

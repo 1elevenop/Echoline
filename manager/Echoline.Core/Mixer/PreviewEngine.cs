@@ -13,7 +13,7 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
         ["Strip[0].Gain"] = -3.0, ["Strip[0].B1"] = 1, ["Strip[0].Gate"] = 2, ["Strip[0].Comp"] = 5, ["Strip[0].Reverb"] = 3.5,
         ["Strip[1].Gain"] = -8.5, ["Strip[1].A2"] = 1, ["Strip[2].Mute"] = 1, ["Strip[5].Gain"] = -12, ["Strip[5].B2"] = 1,
         ["Strip[6].Gain"] = -6, ["Strip[6].A1"] = 0, ["Strip[6].A2"] = 1, ["Strip[6].B2"] = 1, ["Strip[7].Solo"] = 0,
-        ["Bus[0].Gain"] = -2, ["Bus[1].Gain"] = -10, ["Bus[1].mode"] = 1, ["Bus[5].Limit"] = -1, ["Bus[0].ReturnReverb"] = 5,
+        ["Bus[0].Gain"] = -2, ["Bus[1].Gain"] = -10, ["Bus[1].mode"] = 1, ["Bus[5].Limit"] = -1, ["Bus[0].ReturnReverb"] = 5, ["Bus[5].Monitor"] = 1,
     };
     private readonly Dictionary<string, string> _labels = new()
     {
@@ -54,12 +54,12 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
 
     public void Set(string name, double value) { lock (_gate) { _values[name] = value; _changes++; } }
     public void Label(string slot, string text) { lock (_gate) { _labels[slot] = text; _changes++; } }
-    public void Open(string slot, string? id, bool exclusive)
+    public void Open(string slot, string? id, bool exclusive, double? periodMs = null)
     {
         lock (_gate)
         {
             if (id == null) _open.Remove(slot);
-            else _open[slot] = new(slot, id, exclusive, "running", 5.3, 0);
+            else _open[slot] = new(slot, id, exclusive, "running", periodMs is double ms ? ms + 2.3 : 5.3, 0, periodMs);
             _changes++;
         }
     }

@@ -53,6 +53,11 @@
                 <TextBlock Style="{StaticResource T.Mono}" FontSize="11.5" Margin="16,0,0,0" VerticalAlignment="Center"
                            Visibility="{Binding IsRunning, Converter={StaticResource Visible}}"
                            Text="{Binding Dropouts, StringFormat={}{0} dropouts}" />
+                <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding Listening.Monitor.On}" Margin="12,0,0,0" MaxWidth="170"
+                              Visibility="{Binding IsListening, Converter={StaticResource Visible}}"
+                              ToolTip="A1 plays only this bus. Click to hear A1's own mix again." AutomationProperties.Name="Stop listening to one bus">
+                    <TextBlock Margin="8,0" TextTrimming="CharacterEllipsis"><Run Text="A1 plays only " /><Run Text="{Binding Listening.Label, Mode=OneWay}" /></TextBlock>
+                </ToggleButton>
             </StackPanel>
             <Button Grid.Column="2" x:Name="SetUpButton" Style="{StaticResource Button.Ghost}" Click="SetUp_Click" Margin="0,0,16,0"
                     IsEnabled="{Binding IsRunning}" ToolTip="Adds cables that apps can play into and record from">

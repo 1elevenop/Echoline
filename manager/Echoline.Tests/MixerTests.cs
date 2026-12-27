@@ -25,11 +25,11 @@ internal sealed class FakeEngine : IEngine
     public double[] Get(IReadOnlyList<string> names) { Check(); Log.Enqueue("get"); return names.Select(n => Values.GetValueOrDefault(n)).ToArray(); }
     public void Set(string name, double value) { Check(); Log.Enqueue($"set {name} {value}"); if (Slow) return; Values[name] = value; Changes++; }
     public void Label(string slot, string text) { Check(); Labels[slot] = text; Changes++; Log.Enqueue($"label {slot} {text}"); }
-    public void Open(string slot, string? id, bool exclusive)
+    public void Open(string slot, string? id, bool exclusive, double? periodMs = null)
     {
         Check();
-        Log.Enqueue($"open {slot} {id ?? "-"} {exclusive}");
-        if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, exclusive, "running", 5, 0);
+        Log.Enqueue($"open {slot} {id ?? "-"} {exclusive}" + (periodMs is double ms ? $" {ms} ms" : ""));
+        if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, exclusive, "running", 5, 0, periodMs);
         Changes++;
     }
     public void Stop() { Log.Enqueue("stop"); }
@@ -183,6 +183,92 @@ public class MixerModelTests
         Assert.Equal(("Mic", -3.0), (m.Strips[0].Label, m.Strips[0].Gain.Value));
         Assert.True(m.Strips[0].Level.Left.Bar > 0);
         Assert.True(m.Buses[1].HasDeviceProblem);
+    }
+}
+
+public class OutputTests
+{
+    private static async Task<(FakeEngine, MixerModel)> Start(Action<FakeEngine>? prepare = null)
+    {
+        var e = new FakeEngine();
+        prepare?.Invoke(e);
+        var m = new MixerModel(e, new NoLevels(), () => { }, a => a());
+        await m.StartAsync();
+        return (e, m);
+    }
+
+    private static void WaitFor(Func<bool> done) => Assert.True(SpinWait.SpinUntil(done, 5000), "timed out");
+
+    [Fact]
+    public async Task Listens_to_one_bus_at_a_time()
+    {
+        var (e, m) = await Start();
+        using var _ = m;
+        Assert.Null(m.Buses[0].Monitor);        // A1 is where you listen
+        Assert.Null(m.Listening);
+        m.Buses[5].Monitor!.On = true;
+        Assert.Same(m.Buses[5], m.Listening);
+        m.Buses[1].Monitor!.On = true;
+        Assert.False(m.Buses[5].Monitor!.On);
+        Assert.Same(m.Buses[1], m.Listening);
+        m.Buses[1].Monitor!.On = false;
+        Assert.Null(m.Listening);
+        WaitFor(() => e.Log.Contains("set Bus[1].Monitor 0"));
+    }
+
+    [Fact]
+    public async Task Sees_that_another_program_listens()
+    {
+        var (_, m) = await Start(e => e.Values["Bus[3].Monitor"] = 1);
+        using var _ = m;
+        Assert.Same(m.Buses[3], m.Listening);
+    }
+
+    [Fact]
+    public async Task One_delay_for_all_channels_of_a_bus()
+    {
+        var (e, m) = await Start(e => { for (int c = 0; c < 8; c++) e.Values[$"Bus[1].EQ.channel[{c}].Delay"] = 20; });
+        using var _ = m;
+        Assert.Equal((20, false), (m.Buses[1].OutputDelay!.Value, m.Buses[1].DelayDiffers));
+        m.Buses[1].OutputDelay!.Value = 35;
+        WaitFor(() => Enumerable.Range(0, 8).All(c => e.Values.GetValueOrDefault($"Bus[1].EQ.channel[{c}].Delay") == 35));
+    }
+
+    [Fact]
+    public async Task Different_delays_stay_until_the_user_moves_the_control()
+    {
+        var (e, m) = await Start(e => e.Values["Bus[1].EQ.channel[4].Delay"] = 7);
+        using var _ = m;
+        Assert.True(m.Buses[1].DelayDiffers);
+        Assert.DoesNotContain(e.Log, l => l.StartsWith("set"));
+        m.Buses[1].OutputDelay!.Value = 3;
+        Assert.False(m.Buses[1].DelayDiffers);
+        WaitFor(() => e.Values.GetValueOrDefault("Bus[1].EQ.channel[4].Delay") == 3);
+    }
+
+    [Fact]
+    public async Task The_buffer_size_goes_to_the_engine()
+    {
+        var (e, m) = await Start(e => e.Slots["Bus[0]"] = new("Bus[0]", "spk", false, "running", 5, 0, 5));
+        using var _ = m;
+        Assert.Equal("5 ms", Channel.BufferNames[m.Buses[0].BufferIndex]);
+        m.Buses[0].BufferIndex = 3;
+        WaitFor(() => e.Log.Contains("open Bus[0] spk False 10 ms"));
+        m.Buses[0].BufferIndex = 0;
+        WaitFor(() => e.Log.Contains("open Bus[0] spk False"));
+        m.Buses[0].BufferIndex = -1;            // a list that loads
+        Assert.Equal(0, m.Buses[0].BufferIndex);
+    }
+
+    [Fact]
+    public void Fader_scale_and_drag_modes()
+    {
+        foreach (double db in new[] { -60.0, -33, -20, -3.5, 0, 6, 12 })
+            Assert.Equal(db, FaderScale.ToDb(FaderScale.ToPosition(db)), 6);
+        Assert.Equal((-60, 12), (FaderScale.ToDb(-1), FaderScale.ToDb(2)));
+        Assert.Equal(0.79, FaderScale.DragStart(0.79, 0.2, jump: false));
+        Assert.Equal(0.2, FaderScale.DragStart(0.79, 0.2, jump: true));
+        Assert.Equal(1, FaderScale.DragStart(0.79, 1.4, jump: true));
     }
 }
 
@@ -434,10 +520,15 @@ public class EngineClientTests
             m.Buses[1].Mode!.Index = 1;
             m.Strips[0].Label = "Mic";
             m.Strips[3].Device = new DeviceItem("no such device", "x");
+            m.Strips[3].BufferIndex = 3;
+            m.Buses[2].OutputDelay!.Value = 12.5;
+            m.Buses[5].Monitor!.On = true;
             await Task.Delay(1500);
             await m.RefreshAsync();
             Assert.Equal([-7.5, 1], c.Get(["Strip[0].Gain", "Bus[1].mode"]));
             Assert.Equal("Mic", c.Status().Labels["Strip[0]"]);
+            Assert.Equal([12.5, 12.5, 1], c.Get(["Bus[2].EQ.channel[0].Delay", "Bus[2].EQ.channel[7].Delay", "Bus[5].Monitor"]));
+            Assert.Equal((3, 10.0), (m.Strips[3].BufferIndex, c.Status().Devices.Single(d => d.Slot == "Strip[3]").PeriodMs));
             Assert.True(m.Strips[3].HasDeviceProblem, m.Strips[3].DeviceDetail);
             Assert.True(levels.Read(new LevelsSnapshot()));
             c.Set("Strip[1].Gain", -1);     // another program

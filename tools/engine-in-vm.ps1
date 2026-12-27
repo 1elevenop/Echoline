@@ -35,7 +35,7 @@ try {
     if (-not $id) { throw 'The new cable has no device ID.' }
     Start-Sleep 10        # Windows builds the endpoints
     $cmd = "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:ENG_A_ID='$id'; & C:\vcable\engine-check.ps1 -Seconds $Seconds; exit `$LASTEXITCODE`""
-    $r = Invoke-Command -Session $session -ArgumentList $cmd, $user, (180 + 4 * $Seconds) {
+    $r = Invoke-Command -Session $session -ArgumentList $cmd, $user, (200 + 5 * $Seconds) {
         param($a, $u, $limit)
         # Called directly: Windows PowerShell loses the quotes in $a when it starts another powershell.exe.
         Set-ExecutionPolicy -Scope Process Bypass -Force

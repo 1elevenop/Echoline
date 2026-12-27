@@ -5,12 +5,14 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Input;
 using System.Windows.Media;
+using Echoline.Core.Mixer;
 
 namespace Echoline.Gui.Controls;
 
 /// <summary>
 /// Base of the fader, knob and slider: a number that is changed by dragging, with the mouse wheel,
-/// or with the keyboard. A click alone never changes it, because a jump in level can hurt.
+/// or with the keyboard. A click alone does not change it, because a jump in level can hurt, unless
+/// the user turned on <see cref="Jump"/>.
 /// Shift = fine. Double-click or Delete = default value.
 /// </summary>
 public abstract class RangeControl : FrameworkElement
@@ -60,6 +62,11 @@ public abstract class RangeControl : FrameworkElement
     /// <summary>How far the position moves for a mouse move from <paramref name="from"/> to <paramref name="to"/>.</summary>
     protected abstract double Moved(Point from, Point to);
 
+    /// <summary>Setting "Faders jump to the mouse", for the whole app.</summary>
+    public static bool Jump { get; set; }
+    /// <summary>The position under the mouse; null for a control without a line (the knob).</summary>
+    protected virtual double? At(Point p) => null;
+
     private static bool Fine => (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
     /// <summary>Changes the value; the user did it. Rounded, so that typed and dragged values look alike.</summary>
@@ -74,7 +81,9 @@ public abstract class RangeControl : FrameworkElement
         Focus();
         if (e.ClickCount == 2) { Put(DefaultValue); e.Handled = true; return; }
         _last = e.GetPosition(this);
-        _position = ToPosition(Value);
+        double now = ToPosition(Value);
+        _position = FaderScale.DragStart(now, At(_last) ?? now, Jump);
+        if (_position != now) Put(Math.Round(ToValue(_position), 1));
         CaptureMouse();
         e.Handled = true;
     }
@@ -147,24 +156,11 @@ public abstract class RangeControl : FrameworkElement
 /// <summary>A vertical volume fader. The scale is wide around 0 dB, where levels are set, and narrow at the bottom.</summary>
 public sealed class Fader : RangeControl
 {
-    private static readonly (double Db, double At)[] Scale = [(-60, 0), (-40, 0.12), (-20, 0.36), (-10, 0.56), (0, 0.79), (12, 1)];
     private const double ThumbHeight = 14, Edge = ThumbHeight / 2 + 2;
 
-    protected override double ToPosition(double value)
-    {
-        for (int i = 1; i < Scale.Length; i++)
-            if (value <= Scale[i].Db)
-                return Math.Max(0, Scale[i - 1].At + (value - Scale[i - 1].Db) / (Scale[i].Db - Scale[i - 1].Db) * (Scale[i].At - Scale[i - 1].At));
-        return 1;
-    }
-
-    protected override double ToValue(double position)
-    {
-        for (int i = 1; i < Scale.Length; i++)
-            if (position <= Scale[i].At)
-                return Scale[i - 1].Db + (position - Scale[i - 1].At) / (Scale[i].At - Scale[i - 1].At) * (Scale[i].Db - Scale[i - 1].Db);
-        return Maximum;
-    }
+    protected override double ToPosition(double value) => FaderScale.ToPosition(value);
+    protected override double ToValue(double position) => FaderScale.ToDb(position);
+    protected override double? At(Point p) => (ActualHeight - Edge - p.Y) / Math.Max(1, ActualHeight - 2 * Edge);
 
     protected override double Moved(Point from, Point to) => (from.Y - to.Y) / Math.Max(1, ActualHeight - 2 * Edge);
 
@@ -239,6 +235,7 @@ public sealed class LineSlider : RangeControl
     public bool FillFromStart { get; set; }
 
     protected override double Moved(Point from, Point to) => (to.X - from.X) / Math.Max(1, ActualWidth - 2 * Edge);
+    protected override double? At(Point p) => (p.X - Edge) / Math.Max(1, ActualWidth - 2 * Edge);
 
     protected override Size MeasureOverride(Size available) => new(60, 22);
 

@@ -50,6 +50,12 @@
                         <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Exclusive}" HorizontalAlignment="Right"
                                   AutomationProperties.Name="Only the mixer uses the device" />
                     </Grid>
+                    <Grid Margin="0,8,0,0">
+                        <TextBlock Text="Buffer" Style="{StaticResource SwitchRow}"
+                                   ToolTip="Longer = more delay, but fewer dropouts on a busy PC. Windows can use a shorter one than you choose." />
+                        <ComboBox ItemsSource="{Binding BufferChoices}" SelectedIndex="{Binding BufferIndex}" HorizontalAlignment="Right" Width="120"
+                                  AutomationProperties.Name="Buffer size" />
+                    </Grid>
 
                     <!-- microphone or line input -->
                     <StackPanel Visibility="{Binding IsHardware, Converter={StaticResource Visible}}">
@@ -140,11 +146,18 @@
 
                     <!-- bus -->
                     <StackPanel Visibility="{Binding IsBus, Converter={StaticResource Visible}}">
+                        <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding Monitor.On}" Content="Listen to this bus on A1" Margin="0,14,0,0"
+                                      Visibility="{Binding CanListen, Converter={StaticResource Visible}}"
+                                      ToolTip="A1 plays only this bus until you switch it off. The other outputs do not change." />
                         <ui:Caps Text="Channels" Style="{StaticResource Part}" />
                         <ComboBox ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding Mode.Index}" AutomationProperties.Name="Bus mode" />
                         <ComboBox ItemsSource="{Binding MonoNames}" SelectedIndex="{Binding Mono.Index}" Margin="0,8,0,0" AutomationProperties.Name="Stereo or mono" />
                         <ui:Caps Text="Level" Style="{StaticResource Part}" />
                         <m:ParamRow Caption="Limit" Param="{Binding Limit}" Minimum="-20" Maximum="0" />
+                        <m:ParamRow Caption="Delay ms" Param="{Binding OutputDelay}" Minimum="0" Maximum="500" Step="1"
+                                    ToolTip="Plays this output later, for example to match a slower speaker or a video." />
+                        <TextBlock Text="Different per channel. Moving the control sets all channels." Style="{StaticResource T.Muted}" FontSize="11.5"
+                                   TextWrapping="Wrap" Visibility="{Binding DelayDiffers, Converter={StaticResource Visible}}" />
                         <ui:Caps Text="Effects in this bus" Style="{StaticResource Part}" />
                         <UniformGrid Rows="1">
                             <m:ParamKnob Caption="Reverb" Param="{Binding Reverb}" />

@@ -437,6 +437,21 @@
                                                   Click="Setting_Click" AutomationProperties.Name="Reduce motion" />
                                     </Grid>
                                 </Border>
+                                <Border x:Name="FadersJumpRow" Style="{StaticResource Row.Divider}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,20,0">
+                                            <TextBlock Text="Faders jump to the mouse" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource Text.Primary}" />
+                                            <TextBlock Style="{StaticResource T.Muted}" Margin="0,3,0,0"
+                                                       Text="A click in the mixer sets the level at once, which can be suddenly loud. When off, you drag a fader from where it is." />
+                                        </StackPanel>
+                                        <CheckBox x:Name="FadersJumpBox" Grid.Column="1" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                                  Click="Setting_Click" AutomationProperties.Name="Faders jump to the mouse" />
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
                     </Grid>

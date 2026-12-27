@@ -46,7 +46,7 @@ public sealed class Param(string name, double start, Action<Param> changed) : Ob
     /// <summary>For lists.</summary>
     public int Index { get => (int)_value; set { if (value >= 0) Value = value; } }
 
-    private void Show(double v)
+    internal void Show(double v)
     {
         _value = v;
         Raise(nameof(Value));
@@ -115,6 +115,8 @@ public sealed class Channel : Observable
     private readonly List<Param> _all = [];
     private string _label = "";
     private DeviceItem _device = MixerModel.NoDevice;
+    private readonly List<Param> _delays = [];
+    private double? _periodMs;
     private bool _exclusive, _selected;
     private SlotState? _state;
 
@@ -144,6 +146,13 @@ public sealed class Channel : Observable
             Mode = P("mode");
             Reverb = P("ReturnReverb");
             Delay = P("ReturnDelay");
+            if (index > 0) Monitor = P("Monitor");
+            for (int c = 0; c < 8; c++) _delays.Add(P($"EQ.channel[{c}].Delay"));
+            OutputDelay = new Param("Delay", 0, d =>
+            {
+                foreach (var p in _delays) p.Value = d.Value;
+                Raise(nameof(DelayDiffers));
+            });
             return;
         }
         Solo = P("Solo");
@@ -196,6 +205,20 @@ public sealed class Channel : Observable
     public Param? Treble { get; }
     public Param? Mode { get; }
     public Param? MuteCenter { get; }
+    /// <summary>"Listen": A1 plays only this bus. A1 itself has none.</summary>
+    public Param? Monitor { get; }
+    public bool CanListen => Monitor != null;
+    /// <summary>The delay of a bus in ms, for all its channels together.</summary>
+    public Param? OutputDelay { get; }
+    /// <summary>Another program gave the channels different delays. They stay until the user moves the control.</summary>
+    public bool DelayDiffers => _delays.Exists(p => p.Value != _delays[0].Value);
+
+    /// <summary>New values came from the engine.</summary>
+    internal void ValuesRead()
+    {
+        OutputDelay?.FromEngine(_delays.Max(p => p.Value));
+        Raise(nameof(DelayDiffers));
+    }
     public IReadOnlyList<BusParam> Buses { get; } = [];
     public IReadOnlyList<BusParam> Layers { get; } = [];
     public IReadOnlyList<Param> AllParams => _all;
@@ -245,6 +268,23 @@ public sealed class Channel : Observable
         set { if (Change(ref _exclusive, value) && _device.Id != null) Reopen(); }
     }
 
+    private static readonly double?[] Buffers = [null, 3, 5, 10, 20];
+    public static readonly string[] BufferNames = ["Shortest", "3 ms", "5 ms", "10 ms", "20 ms"];
+    public IReadOnlyList<string> BufferChoices => BufferNames;
+
+    /// <summary>The device's buffer size, as an index of <see cref="BufferNames"/>; -1 = another size, set by a script.</summary>
+    public int BufferIndex
+    {
+        get => Array.IndexOf(Buffers, _periodMs);
+        set
+        {
+            if (value < 0 || value == BufferIndex) return;      // a combo box sets -1 while it loads
+            _periodMs = Buffers[value];
+            Raise();
+            if (_device.Id != null) Reopen();
+        }
+    }
+
     /// <summary>Under the channel's name: the device, or that there is none.</summary>
     public string DeviceText => _device.Id == null ? "No device" : _device.Name;
     public bool HasDeviceProblem => _device.Id != null && _state is { IsRunning: false } s && s.DeviceId == _device.Id;
@@ -256,10 +296,10 @@ public sealed class Channel : Observable
 
     private void Reopen()
     {
-        var (id, exclusive) = (_device.Id, _exclusive);
+        var (id, exclusive, period) = (_device.Id, _exclusive, _periodMs);
         _state = null;
         RaiseDevice();
-        _model.Do(e => e.Open(Slot, id, exclusive));
+        _model.Do(e => e.Open(Slot, id, exclusive, period));
     }
 
     private void RaiseDevice()
@@ -289,6 +329,7 @@ public sealed class Channel : Observable
         }
         _device = item;
         Change(ref _exclusive, _state?.Exclusive ?? _exclusive, nameof(Exclusive));
+        if (_state != null) Change(ref _periodMs, _state.PeriodMs, nameof(BufferIndex));
         RaiseDevice();
     }
 }
@@ -414,6 +455,8 @@ public sealed class MixerModel : Observable, IDisposable
         {
             int i = 0;
             foreach (var p in Channels.SelectMany(c => c.AllParams)) all &= p.FromEngine(values[i++]);
+            foreach (var c in Buses) c.ValuesRead();
+            RaiseListening();
         }
         // Names and devices that the user just changed may still be on their way to the engine.
         quiet &= Volatile.Read(ref _pendingCalls) == 0;
@@ -451,7 +494,19 @@ public sealed class MixerModel : Observable, IDisposable
     }
 
     // ---------------------------------------------------------------- page to engine
-    internal void Send(Param p) => _sender.Queue(p.Name, p.Value);
+    internal void Send(Param p)
+    {
+        _sender.Queue(p.Name, p.Value);
+        if (!Buses.Any(b => b.Monitor == p)) return;
+        // The engine switches the others off itself; show it at once.
+        if (p.On) foreach (var b in Buses) if (b.Monitor is { } m && m != p) m.Show(0);
+        RaiseListening();
+    }
+
+    /// <summary>The bus that A1 plays instead of its own mix, or null.</summary>
+    public Channel? Listening => Buses.FirstOrDefault(b => b.Monitor is { On: true });
+    public bool IsListening => Listening != null;
+    private void RaiseListening() { Raise(nameof(Listening)); Raise(nameof(IsListening)); }
 
     /// <summary>Runs one engine call on a worker thread, in order.</summary>
     internal void Do(Action<IEngine> call)
