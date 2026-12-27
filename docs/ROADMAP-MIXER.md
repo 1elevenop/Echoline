@@ -13,7 +13,7 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M10.3 | Built | Check with real cables: list, tray, minimize. The app scan still runs every 2 s. |
 | M10.4, M10.5 | Done | |
 | M11.1, M11.2 | Built (`engine/crates/mixer`) | Used by the engine process from M11.6 on |
-| M11.3 | Built (`engine/crates/io/src/wasapi.rs`): shared mode with the shortest period, exclusive mode | A real microphone and headphones, delay, unplugging |
+| M11.3 | Built (`engine/crates/io/src/wasapi.rs`): shared mode with the shortest period, exclusive mode | Any real device: CI has none, and the virtual sound card "Scream" hangs there during installation (tried once, 2026-12-27). Then delay and unplugging. |
 | M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices |
 | M11.5, M11.6 | Built (`engine/crates/engine`): internal clock, reconnecting, command pipe, levels page, settings file | The app does not use it yet (M11.8); not in the installer (M11.11) |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
