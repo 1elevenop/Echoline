@@ -222,10 +222,10 @@ public static class Updates
 
     // ---------------------------------------------------------------- package check
 
-    /// <summary>Files in the installer zip that run with admin rights; each must carry our signature.</summary>
+    /// <summary>Files in the installer zip that run with admin rights, and the mixer engine; each must carry our signature.</summary>
     public static readonly string[] SignedFiles =
     [
-        "Install.ps1", "Uninstall.ps1", "echoline.exe", "EcholineManager.exe",
+        "Install.ps1", "Uninstall.ps1", "echoline.exe", "EcholineManager.exe", "echoline-engine.exe",
         @"driver\echoline.cat", @"driver\echoline.sys",
     ];
 

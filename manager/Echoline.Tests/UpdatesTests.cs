@@ -186,6 +186,19 @@ public class UpdatesTests
                 w.Write(text.Replace("Step 'Done'", "Step 'Done'; Write-Host evil"));
             }
             Assert.Contains("Install.ps1: its signature is missing or broken", Updates.ExtractAndVerify(bad, Path.Combine(tmp, "bad"), version, thumb));
+
+            // The mixer engine: signed, not signed, missing.
+            string engine = Path.Combine(tmp, "engine.zip");
+            File.Copy(zip, engine);
+            using (var z = ZipFile.Open(engine, ZipArchiveMode.Update))
+            {
+                z.GetEntry("echoline-engine.exe")!.Delete();
+                using var w = new StreamWriter(z.CreateEntry("echoline-engine.exe").Open());
+                w.Write("not signed");
+            }
+            Assert.StartsWith("echoline-engine.exe: ", Updates.ExtractAndVerify(engine, Path.Combine(tmp, "engine"), version, thumb));
+            using (var z = ZipFile.Open(engine, ZipArchiveMode.Update)) z.GetEntry("echoline-engine.exe")!.Delete();
+            Assert.Contains("no echoline-engine.exe", Updates.ExtractAndVerify(engine, Path.Combine(tmp, "engine"), version, thumb));
         }
         finally { Directory.Delete(tmp, recursive: true); }
     }

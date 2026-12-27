@@ -6,7 +6,8 @@
 #   4. the service's update path without GitHub: the real run-update.ps1 (ServiceUpdater.RunScript)
 #      runs Install.ps1 -Unattended as SYSTEM from the admin-only update folder while the service
 #      runs; done.txt says ok, the service runs again, the cable still works;
-#   5. Uninstall.ps1 -KeepTestMode removes the service, the app and the cables;
+#      The mixer engine runs during this update and is replaced;
+#   5. Uninstall.ps1 -KeepTestMode removes the service, the app, a running engine and the cables;
 #   6. puts the VM back to its usual test state (install-in-vm.ps1 -Configuration Release).
 # Report: out\vm\last-installer-report.txt
 #Requires -RunAsAdministrator
@@ -70,6 +71,16 @@ function CheckService([string]$when) {
     Check "$when`: answers on the pipe" ($v -match '"ok":true' -and $v -match '"protocolVersion":1') $v
 }
 
+# Starts the installed mixer engine, as a user's app would. Returns its process ID.
+function StartEngine {
+    InVM {
+        $p = Start-Process 'C:\Program Files\Echoline\echoline-engine.exe' -ArgumentList '--name', 'insttest', '--data', 'C:\vcable\engine-data' -PassThru -WindowStyle Hidden
+        Start-Sleep 3
+        if ($p.HasExited) { 0 } else { $p.Id }
+    }
+}
+function EngineAlive([int]$id) { InVM { param($i) [bool](Get-Process -Id $i -ErrorAction SilentlyContinue | Where-Object Name -eq 'echoline-engine') } @($id) }
+
 try {
     Check 'VM starts with the driver service intact and no EcholineSvc' ((DriverServiceOk) -and -not (ServiceInfo))
     InVM { Remove-Item C:\vcable\rel -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory C:\vcable\rel | Out-Null }
@@ -91,7 +102,9 @@ try {
     Check 'Install.ps1 again (repair)' ($r.Rc -in 0, 3) ''
     CheckService 'after repair'
 
-    # --- 4. the service's unattended update path, as SYSTEM, while the service runs
+    # --- 4. the service's unattended update path, as SYSTEM, while the service and the mixer engine run
+    $engine = StartEngine
+    Check 'the installed mixer engine starts' ($engine -ne 0) "process $engine"
     InVM {
         param($dir, $root, $script)
         Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -114,11 +127,17 @@ try {
     $lb = Loopback
     Check 'the cable still works after the update' ($lb -match 'PASS') $lb
 
+    Check 'the update stopped the running engine and installed the new one' ($engine -ne 0 -and -not (EngineAlive $engine) -and
+        (InVM { (Get-FileHash 'C:\Program Files\Echoline\echoline-engine.exe').Hash }) -eq (Get-FileHash "$rel\echoline-engine.exe").Hash)
+
     # --- 5. uninstall
+    $engine = StartEngine
     $r = RunInstaller 'C:\Program Files\Echoline\Uninstall.ps1' @('-KeepTestMode')
     Check 'Uninstall.ps1 -KeepTestMode' ($r.Rc -in 0, 3) (($r.Text -split "`n" | Where-Object { $_ -match 'Removed|uninstalled' }) -join ' | ')
     $after = InVM { [pscustomobject]@{ Svc = [bool](Get-Service EcholineSvc -ErrorAction SilentlyContinue); Dir = (Test-Path 'C:\Program Files\Echoline'); Cables = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'ROOT\VirtualAudioCable' }).Count; Tsg = ((bcdedit /enum '{current}' | Out-String) -match 'testsigning\s+Yes') } }
     Check 'uninstall removed the service, the folder and the cables; test mode kept' (-not $after.Svc -and -not $after.Dir -and $after.Cables -eq 0 -and $after.Tsg) "service $($after.Svc), folder $($after.Dir), cables $($after.Cables), testsigning $($after.Tsg)"
+    Check 'uninstall stopped the running engine' ($engine -ne 0 -and -not (EngineAlive $engine))
+    InVM { Remove-Item C:\vcable\engine-data -Recurse -Force -ErrorAction SilentlyContinue }
 }
 finally {
     Remove-PSSession $session -ErrorAction SilentlyContinue

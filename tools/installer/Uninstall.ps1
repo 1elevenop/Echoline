@@ -10,7 +10,7 @@ $dest = Join-Path $env:ProgramFiles 'Echoline'
 $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Echoline'
 Set-Location $env:TEMP          # nothing may hold the install folder open
 
-Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process EcholineManager, echoline-engine -ErrorAction SilentlyContinue | Stop-Process -Force
 Unregister-ScheduledTask -TaskName 'Echoline - finish install' -Confirm:$false -ErrorAction SilentlyContinue
 # 0. The Echoline service (M9) first: it runs echoline.exe from the install folder. Never touch the
 #    service named 'Echoline': that is the driver, which 'uninstall-driver' removes properly below.
@@ -60,6 +60,7 @@ Remove-Item $arpKey -Recurse -Force -ErrorAction SilentlyContinue
 if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
 Remove-Item (Join-Path $env:ProgramData 'Echoline') -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host 'Echoline is uninstalled.' -ForegroundColor Green
+Write-Host 'Your mixer and app settings stay in %APPDATA%\Echoline. Delete that folder if you do not need them.'
 
 # 4. Test mode: only Echoline's installer may have turned it on, but other software can need it too.
 if ((bcdedit /enum '{current}' | Out-String) -match 'testsigning\s+Yes') {

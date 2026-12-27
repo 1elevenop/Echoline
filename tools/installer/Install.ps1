@@ -138,7 +138,10 @@ Write-Host "Certificate $thumb trusted."
 
 # 3. Copy the app.
 Step "Copying files to $dest"
-Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
+# The app and the mixer engine: Windows cannot replace a running file. The app starts the engine again.
+$running = @(Get-Process EcholineManager, echoline-engine -ErrorAction SilentlyContinue)
+$running | Stop-Process -Force
+$running | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
 # The Echoline service (M9) runs echoline.exe: stop it so the file can be replaced. (When the service
 # started this update, this stops our parent; this process carries on.) Never touch the service named
 # 'Echoline': that is the driver.
@@ -146,7 +149,7 @@ $svc = Get-Service EcholineSvc -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service EcholineSvc -Force; $svc.WaitForStatus('Stopped', '00:00:30') }
 New-Item -ItemType Directory -Force $dest, "$dest\driver" | Out-Null
 Copy-Item "$src\driver\*" "$dest\driver\" -Force
-foreach ($f in 'echoline.exe', 'EcholineManager.exe', 'Uninstall.ps1', 'echoline-test.cer', 'README.txt', 'VERSION.txt', 'LICENSE.txt', 'NOTICE.txt') {
+foreach ($f in 'echoline.exe', 'EcholineManager.exe', 'echoline-engine.exe', 'Uninstall.ps1', 'echoline-test.cer', 'README.txt', 'VERSION.txt', 'LICENSE.txt', 'NOTICE.txt') {
     if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $dest -Force }
 }
 $cli = Join-Path $dest 'echoline.exe'
