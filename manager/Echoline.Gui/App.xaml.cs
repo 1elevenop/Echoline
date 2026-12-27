@@ -79,6 +79,7 @@ public partial class App : Application
             _updater.Start();
         }
 
+        _window.StartMixerIfOn();
         if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)) ShowWindow();
     }
 
@@ -150,6 +151,8 @@ public partial class App : Application
     /// <summary>Removes the tray icon and ends the process (the window is already closed).</summary>
     public void Quit()
     {
+        // Exit means exit: no hidden program keeps the sound running.
+        _window?.StopMixer();
         if (_tray != null)
         {
             _tray.Visible = false;
@@ -179,14 +182,15 @@ public partial class App : Application
         foreach (var theme in new[] { "Light", "Midnight" })
         {
             ThemeManager.Apply(theme);
-            foreach (var (width, height) in new[] { (1920, 1080), (1600, 900), (1366, 768) })
+            foreach (var (width, height) in new[] { (1920, 1080), (1366, 768), (960, 620) })
             {
                 w.Width = width;
                 w.Height = height;
-                foreach (var page in new[] { "Cables", "Settings", "About", "End" })
+                foreach (var page in new[] { "Cables", "Mixer", "Mixer-input", "Mixer-app", "Mixer-bus", "Settings", "About", "End" })
                 {
-                    w.ShowPage(page == "End" ? "Cables" : page);
+                    w.ShowPage(page == "End" ? "Cables" : page.Split('-')[0]);
                     if (page == "End") w.ScrollCablesToEnd();
+                    w.ShowMixerChannel(page switch { "Mixer-input" => 0, "Mixer-app" => 5, "Mixer-bus" => 9, _ => -1 });
                     await Task.Delay(500);
                     Save(w, Path.Combine(dir, $"{theme.ToLowerInvariant()}-{page.ToLowerInvariant()}-{width}x{height}.png"));
                 }

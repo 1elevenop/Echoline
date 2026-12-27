@@ -1,4 +1,5 @@
 # HOST script. Checks, tests and builds the Rust audio engine (engine\). No admin needed.
+# Puts echoline-engine.exe in out\tools, next to the app, which then shows the Mixer page.
 # Needs Rust (winget install Rustlang.Rustup); rustup installs the version in engine\rust-toolchain.toml.
 param([switch]$NoTest)
 $ErrorActionPreference = 'Stop'
@@ -11,5 +12,9 @@ try {
         RunCargo 'test', '--workspace', '--release', '--locked'
     }
     RunCargo 'build', '--workspace', '--release', '--locked'
+    if (Test-Path 'target\release\echoline-engine.exe') {
+        New-Item -ItemType Directory -Force '..\out\tools' | Out-Null
+        Copy-Item 'target\release\echoline-engine.exe' '..\out\tools\' -Force
+    }
 }
 finally { Pop-Location }

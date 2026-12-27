@@ -1,0 +1,167 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using Echoline.Core;
+using Echoline.Core.Mixer;
+
+namespace Echoline.Gui.Mixer;
+
+/// <summary>
+/// The mixer: 8 inputs above 8 buses, and the details of the selected channel at the side. Levels
+/// are read 30 times a second and the engine's state twice a second, only while the page is seen.
+/// </summary>
+public partial class MixerPage : UserControl
+{
+    /// <summary>Below this width the details lie over the channels instead of beside them.</summary>
+    private const double WideFrom = 940;
+
+    private readonly MixerModel _model;
+    private readonly DispatcherTimer _levels = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
+    private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private double _last;
+    private bool _active, _settingUp;
+
+    /// <summary>The user switched the mixer on (true) or off.</summary>
+    public event Action<bool>? PowerChanged;
+    /// <summary>Text for the window's status line: text, ok, still working.</summary>
+    public event Action<string, bool, bool>? Status;
+    /// <summary>"Set up app inputs"; null in the preview.</summary>
+    public MixCables? Cables { get; init; }
+
+    public MixerPage(MixerModel model)
+    {
+        _model = model;
+        InitializeComponent();
+        DataContext = model;
+        AddHandler(ChannelView.ChosenEvent, new RoutedEventHandler(Channel_Chosen));
+        Panel.CloseAsked += () => Select(null);
+        SizeChanged += (_, _) => PlacePanel();
+        _levels.Tick += (_, _) =>
+        {
+            double now = _clock.Elapsed.TotalSeconds;
+            _model.PollLevels(Math.Min(0.25, now - _last));
+            _last = now;
+        };
+        _refresh.Tick += async (_, _) => await _model.RefreshAsync();
+        model.PropertyChanged += Model_Changed;
+        ShowState();
+    }
+
+    /// <summary>Whether somebody can see the page now.</summary>
+    public void SetActive(bool active)
+    {
+        if (active == _active) return;
+        _active = active;
+        if (active)
+        {
+            _last = _clock.Elapsed.TotalSeconds;
+            _levels.Start();
+            _refresh.Start();
+            _ = _model.RefreshAsync(devices: true);
+        }
+        else
+        {
+            _levels.Stop();
+            _refresh.Stop();
+        }
+    }
+
+    /// <summary>A device came or went: read the lists again.</summary>
+    public void DevicesChanged() { if (_active) _ = _model.RefreshAsync(devices: true); }
+
+    private void Model_Changed(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MixerModel.State)) ShowState();
+    }
+
+    private void ShowState()
+    {
+        bool off = _model.State is MixerState.Off or MixerState.Stopped;
+        OffCard.Visibility = off ? Visibility.Visible : Visibility.Collapsed;
+        Channels.Opacity = off ? 0.25 : 1;
+        bool stopped = _model.State == MixerState.Stopped;
+        OffTitle.Text = stopped ? "The audio engine stopped" : "The mixer is off";
+        OffText.Text = stopped
+            ? "No sound goes through the mixer now. Your settings are safe."
+            : "Mix microphones and apps, and send the result to your headphones, a recording or a call.";
+        StartButton.Content = stopped ? "Start again" : "Turn on";
+        PowerSwitch.IsEnabled = _model.State != MixerState.Starting;
+        if (off) Select(null);
+    }
+
+    // ---------------------------------------------------------------- details
+    private void Channel_Chosen(object sender, RoutedEventArgs e)
+    {
+        // In a small window the details cover other channels: moving a fader must not open them.
+        if (e is ChosenArgs { ByName: false } && ActualWidth < WideFrom && _model.Selected == null) return;
+        Select((e.OriginalSource as ChannelView)?.DataContext as Channel);
+    }
+
+    /// <summary>Shows a channel's details; null closes them. The screenshots use it too.</summary>
+    public void Select(Channel? c)
+    {
+        if (c != null && c == _model.Selected) return;
+        _model.Selected = c;
+        Panel.DataContext = c;
+        Panel.Visibility = c != null ? Visibility.Visible : Visibility.Collapsed;
+        PlacePanel();
+    }
+
+    private void PlacePanel()
+    {
+        bool wide = ActualWidth >= WideFrom;
+        Grid.SetColumn(Panel, wide ? 1 : 0);
+        Grid.SetColumnSpan(Panel, wide ? 1 : 2);
+        Panel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        Panel.Effect = wide ? null : TryFindResource("Effect.Lift") as System.Windows.Media.Effects.Effect;
+    }
+
+    // ---------------------------------------------------------------- on and off
+    private void Start_Click(object sender, RoutedEventArgs e) => PowerChanged?.Invoke(true);
+
+    private void Power_Click(object sender, RoutedEventArgs e)
+    {
+        bool on = PowerSwitch.IsChecked == true;
+        PowerSwitch.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, _model.IsRunning);
+        PowerChanged?.Invoke(on);
+    }
+
+    // ---------------------------------------------------------------- app inputs
+    private async void SetUp_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settingUp) return;
+        if (Cables == null) { Status?.Invoke("Preview: would add the cables Mix In 1-3 and Mix Out 1-3.", true, false); return; }
+        IReadOnlyList<string> missing;
+        try { missing = await Task.Run(Cables.Missing); }
+        catch (CableException x) { Status?.Invoke(x.Message, false, false); return; }
+        string body = (missing.Count == 0
+                ? "The six mixer cables exist already. "
+                : $"Echoline adds {missing.Count} cable{(missing.Count == 1 ? "" : "s")}: {string.Join(", ", missing)}. ") +
+            "Apps play into Mix In 1-3, which come in on inputs 6-8. Calls and recorders take buses B1-B3 from Mix Out 1-3. " +
+            "This replaces the devices chosen on those six channels.";
+        var ask = new ConfirmDialog("Set up app inputs?", body, "Set up") { Owner = Window.GetWindow(this) };
+        if (ask.ShowDialog() != true) return;
+        _settingUp = true;
+        SetUpButton.Visibility = Visibility.Hidden;
+        try
+        {
+            var notes = await Task.Run(() => Cables.SetUp(t => Dispatcher.BeginInvoke(() => Status?.Invoke(t, true, true))));
+            await _model.RefreshAsync(devices: true);
+            // Behind the progress texts that are still in the queue.
+            _ = Dispatcher.BeginInvoke(() => Status?.Invoke(
+                notes.Count == 0 ? "App inputs are ready. Choose Input (Mix In 1) as the playback device of an app." : string.Join("  ", notes), notes.Count == 0, false));
+        }
+        catch (Exception x) when (x is CableException or EngineException)
+        {
+            _ = Dispatcher.BeginInvoke(() => Status?.Invoke(x.Message, false, false));
+        }
+        finally
+        {
+            _settingUp = false;
+            SetUpButton.Visibility = Visibility.Visible;
+        }
+    }
+}

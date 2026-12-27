@@ -1,0 +1,127 @@
+<UserControl x:Class="Echoline.Gui.Mixer.ChannelPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Echoline.Gui"
+             xmlns:m="clr-namespace:Echoline.Gui.Mixer"
+             xmlns:ui="clr-namespace:Echoline.Gui.Controls">
+    <!-- The details of the selected channel. DataContext: Echoline.Core.Mixer.Channel, or null. -->
+    <UserControl.Resources>
+        <local:VisibleWhen x:Key="Visible" />
+        <local:VisibleWhen x:Key="Hidden" Invert="True" />
+        <Style x:Key="Part" TargetType="ui:Caps" BasedOn="{StaticResource {x:Type ui:Caps}}">
+            <Setter Property="Margin" Value="0,16,0,6" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style x:Key="SwitchRow" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource Text.Body}" />
+        </Style>
+    </UserControl.Resources>
+    <Border CornerRadius="14" Background="{DynamicResource Bg.Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+        <DockPanel>
+            <Grid DockPanel.Dock="Top" Margin="16,14,8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{Binding Label}" Style="{StaticResource T.H2}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Style="{StaticResource T.Muted}" FontSize="11.5">
+                        <Run Text="{Binding KindText, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding DefaultLabel, Mode=OneWay}" />
+                    </TextBlock>
+                </StackPanel>
+                <Button Grid.Column="1" Style="{StaticResource Button.Icon}" VerticalAlignment="Top" Click="Close_Click"
+                        ToolTip="Close" AutomationProperties.Name="Close the details">
+                    <ui:Icon Data="{StaticResource Icon.X}" Size="15" />
+                </Button>
+            </Grid>
+
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,4,0,8">
+                <StackPanel Margin="16,0,12,8">
+                    <!-- device -->
+                    <ui:Caps Text="Device" Style="{StaticResource Part}" Margin="0,10,0,6" />
+                    <ComboBox ItemsSource="{Binding DeviceItems}" SelectedItem="{Binding Device}" DisplayMemberPath="Name"
+                              AutomationProperties.Name="Device" />
+                    <TextBlock Text="{Binding DeviceDetail}" Style="{StaticResource T.Muted}" FontSize="11.5" Margin="2,5,0,0" />
+                    <Grid Margin="0,6,0,0">
+                        <TextBlock Text="Only the mixer uses it" Style="{StaticResource SwitchRow}"
+                                   ToolTip="Exclusive mode: less delay, but no other program can use the device." />
+                        <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Exclusive}" HorizontalAlignment="Right"
+                                  AutomationProperties.Name="Only the mixer uses the device" />
+                    </Grid>
+
+                    <!-- microphone or line input -->
+                    <StackPanel Visibility="{Binding IsHardware, Converter={StaticResource Visible}}">
+                        <ui:Caps Text="Sound" Style="{StaticResource Part}" />
+                        <UniformGrid Rows="1">
+                            <m:ParamKnob Caption="Gate" Param="{Binding Gate}" />
+                            <m:ParamKnob Caption="Compressor" Param="{Binding Comp}" />
+                        </UniformGrid>
+                        <ui:Caps Text="Effects" Style="{StaticResource Part}" />
+                        <UniformGrid Rows="1">
+                            <m:ParamKnob Caption="Reverb" Param="{Binding Reverb}" />
+                            <m:ParamKnob Caption="Delay" Param="{Binding Delay}" />
+                        </UniformGrid>
+                        <UniformGrid Rows="1" Margin="0,5,0,0">
+                            <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding PostReverb.On}" Content="After fader" Margin="8,1"
+                                          ToolTip="On: the fader also changes the effect." AutomationProperties.Name="Reverb after the fader" />
+                            <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding PostDelay.On}" Content="After fader" Margin="8,1"
+                                          ToolTip="On: the fader also changes the effect." AutomationProperties.Name="Delay after the fader" />
+                        </UniformGrid>
+                    </StackPanel>
+
+                    <!-- app input -->
+                    <StackPanel Visibility="{Binding IsApp, Converter={StaticResource Visible}}">
+                        <ui:Caps Text="Tone" Style="{StaticResource Part}" />
+                        <m:ParamRow Caption="Bass" Param="{Binding Bass}" Minimum="-12" Maximum="12" />
+                        <m:ParamRow Caption="Middle" Param="{Binding Middle}" Minimum="-12" Maximum="12" />
+                        <m:ParamRow Caption="Treble" Param="{Binding Treble}" Minimum="-12" Maximum="12" />
+                        <ui:Caps Text="Channels" Style="{StaticResource Part}" />
+                        <ComboBox ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding Mode.Index}" AutomationProperties.Name="Channel mode" />
+                        <Grid Margin="0,8,0,0">
+                            <TextBlock Text="Mute the center" Style="{StaticResource SwitchRow}" ToolTip="Takes the dialogue out of a surround film." />
+                            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding MuteCenter.On}" HorizontalAlignment="Right"
+                                      AutomationProperties.Name="Mute the center channel" />
+                        </Grid>
+                    </StackPanel>
+
+                    <!-- both kinds of strip -->
+                    <StackPanel Visibility="{Binding IsBus, Converter={StaticResource Hidden}}">
+                        <ui:Caps Text="Level" Style="{StaticResource Part}" />
+                        <m:ParamRow Caption="Left-right" Param="{Binding PanX}" Minimum="-0.5" Maximum="0.5" Step="0.05" />
+                        <m:ParamRow Caption="Front-rear" Param="{Binding PanY}" Minimum="-0.5" Maximum="0.5" Step="0.05"
+                                    Visibility="{Binding IsApp, Converter={StaticResource Visible}}" />
+                        <m:ParamRow Caption="Limit" Param="{Binding Limit}" Minimum="-40" Maximum="12" DefaultValue="12" />
+                        <Grid Margin="0,6,0,0">
+                            <TextBlock Text="Mono" Style="{StaticResource SwitchRow}" />
+                            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Mono.On}" HorizontalAlignment="Right" AutomationProperties.Name="Mono" />
+                        </Grid>
+                        <ui:Caps Text="Level per bus" Style="{StaticResource Part}" />
+                        <ItemsControl ItemsSource="{Binding Layers}" Focusable="False">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <m:ParamRow Caption="{Binding Bus}" Param="{Binding Param}" Minimum="-60" Maximum="12" SilentAtMinimum="True" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <!-- bus -->
+                    <StackPanel Visibility="{Binding IsBus, Converter={StaticResource Visible}}">
+                        <ui:Caps Text="Channels" Style="{StaticResource Part}" />
+                        <ComboBox ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding Mode.Index}" AutomationProperties.Name="Bus mode" />
+                        <ComboBox ItemsSource="{Binding MonoNames}" SelectedIndex="{Binding Mono.Index}" Margin="0,8,0,0" AutomationProperties.Name="Stereo or mono" />
+                        <ui:Caps Text="Level" Style="{StaticResource Part}" />
+                        <m:ParamRow Caption="Limit" Param="{Binding Limit}" Minimum="-20" Maximum="0" />
+                        <ui:Caps Text="Effects in this bus" Style="{StaticResource Part}" />
+                        <UniformGrid Rows="1">
+                            <m:ParamKnob Caption="Reverb" Param="{Binding Reverb}" />
+                            <m:ParamKnob Caption="Delay" Param="{Binding Delay}" />
+                        </UniformGrid>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
+</UserControl>

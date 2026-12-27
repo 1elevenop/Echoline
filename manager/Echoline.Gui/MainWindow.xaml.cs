@@ -6,7 +6,9 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Threading;
 using Echoline.Core;
+using Echoline.Core.Mixer;
 using Echoline.Gui.Controls;
+using Echoline.Gui.Mixer;
 
 namespace Echoline.Gui;
 
@@ -60,7 +62,7 @@ public partial class MainWindow : Window
             else foreach (var r in _rows) r.RefreshCounters();
             ScanApps();
         };
-        _deviceTimer.Tick += (_, _) => { _deviceTimer.Stop(); if (_polling && !_busy) Reload(); };
+        _deviceTimer.Tick += (_, _) => { _deviceTimer.Stop(); _mixerPage?.DevicesChanged(); if (_polling && !_busy) Reload(); };
         _spinTimer.Tick += (_, _) => StatusSpinner.Text = "[" + @"-\|/"[_spin++ % 4] + "]";
         SourceInitialized += (_, _) =>
         {
@@ -70,6 +72,8 @@ public partial class MainWindow : Window
         Loaded += (_, _) =>
         {
             PreviewBadge.Visibility = Preview ? Visibility.Visible : Visibility.Collapsed;
+            // Without the engine's file (an older release folder) there is no mixer.
+            NavMixer.Visibility = Preview || EngineProcess.Exists ? Visibility.Visible : Visibility.Collapsed;
             UpdatePolling();
         };
         IsVisibleChanged += (_, _) => UpdatePolling();
@@ -80,6 +84,7 @@ public partial class MainWindow : Window
     private void UpdatePolling()
     {
         bool seen = IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+        _mixerPage?.SetActive(seen && NavMixer.IsChecked == true);
         if (seen == _polling) return;
         _polling = seen;
         if (seen)
@@ -341,6 +346,9 @@ public partial class MainWindow : Window
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (CablesPage == null) return;     // during InitializeComponent
+        if (NavMixer.IsChecked == true) OpenMixer();
+        MixerHost.Visibility = NavMixer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePolling();
         CablesPage.Visibility = NavCables.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = NavAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -349,9 +357,65 @@ public partial class MainWindow : Window
     /// <summary>Scrolls the cable list to its end; used by the screenshot tool.</summary>
     public void ScrollCablesToEnd() => CablesPage.ScrollToEnd();
 
-    /// <summary>Shows a page by name ("Cables", "Settings", "About"); used by the screenshot tool.</summary>
+    /// <summary>Shows a page by name ("Cables", "Mixer", "Settings", "About"); used by the screenshot tool.</summary>
     public void ShowPage(string page) =>
-        (page switch { "Settings" => NavSettings, "About" => NavAbout, _ => NavCables }).IsChecked = true;
+        (page switch { "Mixer" => NavMixer, "Settings" => NavSettings, "About" => NavAbout, _ => NavCables }).IsChecked = true;
+
+    // ---------------------------------------------------------------- mixer
+    private MixerModel? _mixer;
+    private MixerPage? _mixerPage;
+
+    private MixerModel Mixer()
+    {
+        if (_mixer != null) return _mixer;
+        void Post(Action a) => Dispatcher.BeginInvoke(a);
+        if (Preview)
+        {
+            var made = new PreviewEngine();
+            return _mixer = new MixerModel(made, made, () => { }, Post);
+        }
+        var client = new EngineClient();
+        _engine = client;
+        return _mixer = new MixerModel(client, new EngineLevels(), () => EngineProcess.Start(client), Post);
+    }
+    private EngineClient? _engine;
+
+    /// <summary>Starts the engine with the app if the mixer was on last time, also when the app starts in the tray.</summary>
+    public void StartMixerIfOn()
+    {
+        if (!Preview && Settings.MixerOn && EngineProcess.Exists) _ = Mixer().StartAsync();
+    }
+
+    private void OpenMixer()
+    {
+        if (_mixerPage != null) return;
+        var model = Mixer();
+        _mixerPage = new MixerPage(model)
+        {
+            Cables = Preview ? null : new MixCables(Changes, CableManager.List, AudioSessions.FindEndpoints, _engine!),
+        };
+        _mixerPage.Status += (text, ok, working) => Status(text, ok, working);
+        _mixerPage.PowerChanged += SetMixerPower;
+        MixerHost.Content = _mixerPage;
+        // The first visit turns the mixer on; after that the user's choice counts.
+        if (Preview || !Settings.MixerWasOpened) SetMixerPower(true);
+    }
+
+    private void SetMixerPower(bool on)
+    {
+        if (on) _ = Mixer().StartAsync();
+        else StopMixer();
+        if (Preview) return;
+        Settings.MixerOn = on;
+        Settings.MixerWasOpened = true;
+        SaveSettings();
+    }
+
+    /// <summary>Stops the engine and with it the sound.</summary>
+    public void StopMixer() => _mixer?.StopEngine(TimeSpan.FromSeconds(2));
+
+    /// <summary>Shows the details of a channel (0-7 inputs, 8-15 buses, -1 none); used by the screenshot tool.</summary>
+    public void ShowMixerChannel(int index) => _mixerPage?.Select(index < 0 ? null : _mixer!.Channels[index]);
 
     // ---------------------------------------------------------------- settings
     private void LoadSettingsUi()

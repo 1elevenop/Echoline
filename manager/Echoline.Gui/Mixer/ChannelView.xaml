@@ -1,0 +1,87 @@
+<UserControl x:Class="Echoline.Gui.Mixer.ChannelView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Echoline.Gui"
+             xmlns:ui="clr-namespace:Echoline.Gui.Controls">
+    <!-- One strip or bus. DataContext: Echoline.Core.Mixer.Channel. Styles "Mini" and "Channel.Name": Themes/Mixer.xaml. -->
+    <UserControl.Resources>
+        <local:VisibleWhen x:Key="Visible" />
+        <local:VisibleWhen x:Key="Hidden" Invert="True" />
+    </UserControl.Resources>
+    <Border x:Name="Card" CornerRadius="12" BorderThickness="1" Padding="7,8,7,7" Margin="3">
+        <Border.Style>
+            <Style TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource Bg.Card}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                        <Setter Property="BorderBrush" Value="{DynamicResource Focus}" />
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </Border.Style>
+        <DockPanel>
+            <!-- name and device -->
+            <Grid DockPanel.Dock="Top">
+                <Button x:Name="NameButton" Style="{DynamicResource Channel.Name}" Click="Name_Click" MouseDoubleClick="Name_DoubleClick"
+                        ToolTip="Click for details, double-click to rename"
+                        AutomationProperties.Name="{Binding Label, StringFormat={}{0}: details}">
+                    <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                               Foreground="{DynamicResource Text.Primary}" />
+                </Button>
+                <TextBox x:Name="NameBox" Visibility="Collapsed" FontSize="12" Padding="4,1" MaxLength="64" Margin="-3,-3,-3,-2"
+                         LostKeyboardFocus="NameBox_LostFocus" PreviewKeyDown="NameBox_KeyDown" AutomationProperties.Name="New name" />
+            </Grid>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding DeviceText}" ToolTip="{Binding DeviceDetail}" FontSize="10.5" Margin="0,1,0,6"
+                       TextTrimming="CharacterEllipsis">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource Text.Faint}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasDeviceProblem}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <!-- mute and solo; a bus has mono instead of solo -->
+            <UniformGrid DockPanel.Dock="Bottom" Rows="1" Margin="-1,3,-1,-1">
+                <ToggleButton Style="{DynamicResource Mini.Mute}" IsChecked="{Binding Mute.On}" Content="M" ToolTip="Mute"
+                              AutomationProperties.Name="{Binding Label, StringFormat={}{0}: mute}" />
+                <ToggleButton Style="{DynamicResource Mini.Solo}" IsChecked="{Binding Solo.On, FallbackValue=False}" Content="S" ToolTip="Solo: hear only this"
+                              Visibility="{Binding IsBus, Converter={StaticResource Hidden}}"
+                              AutomationProperties.Name="{Binding Label, StringFormat={}{0}: solo}" />
+            </UniformGrid>
+
+            <!-- which buses the strip plays on -->
+            <ItemsControl DockPanel.Dock="Bottom" ItemsSource="{Binding Buses}" Focusable="False" Margin="-1,6,-1,0"
+                          Visibility="{Binding IsBus, Converter={StaticResource Hidden}}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><UniformGrid Columns="4" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding Param.On}" Content="{Binding Bus}"
+                                      AutomationProperties.Name="{Binding Bus, StringFormat=Send to {0}}" />
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <ui:NumberBox DockPanel.Dock="Bottom" Value="{Binding Gain.Value}" SilentAtMinimum="True" Margin="6,4,6,0"
+                          AutomationProperties.Name="{Binding Label, StringFormat={}{0}: level in dB}" />
+
+            <Grid MinHeight="84">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ui:LevelBar Grid.Column="1" Source="{Binding Level}" Margin="0,2,6,2" />
+                <ui:Fader Grid.Column="2" Value="{Binding Gain.Value}" AutomationProperties.Name="{Binding Label, StringFormat={}{0}: volume}" />
+            </Grid>
+        </DockPanel>
+    </Border>
+</UserControl>
