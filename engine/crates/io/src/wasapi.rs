@@ -3,6 +3,7 @@
 //! Every function here must run on a thread that called [`AudioThread::enter`] or [`com`] first.
 
 use crate::format::{Format, Sample, decode, encode};
+use crate::position::Position;
 use crate::time::flush_denormals;
 use echoline_dsp::{CHANNELS, Frame};
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
@@ -364,9 +365,7 @@ pub struct Output {
     render: IAudioRenderClient,
     clock: IAudioClock,
     clock_rate: f64,
-    written: u64,
-    /// Times the device played everything it had before we came.
-    pub underruns: u64,
+    pub position: Position,
 }
 
 impl Output {
@@ -378,12 +377,11 @@ impl Output {
             let clock: IAudioClock = s.client.GetService()?;
             let clock_rate = clock.GetFrequency()? as f64;
             Ok(Self {
+                position: Position::new(s.exclusive.then_some(s.buffer)),
                 s,
                 render,
                 clock,
                 clock_rate,
-                written: 0,
-                underruns: 0,
             })
         }
     }
@@ -406,7 +404,7 @@ impl Output {
             let n = self.s.buffer as u32;
             self.render.GetBuffer(n)?;
             self.render.ReleaseBuffer(n, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)?;
-            self.written = u64::from(n);
+            self.position.wrote(self.s.buffer);
             self.s.client.Start()
         }
     }
@@ -434,10 +432,7 @@ impl Output {
             let (mut at, mut qpc) = (0u64, 0u64);
             self.clock.GetPosition(&mut at, Some(&mut qpc))?;
             let played = at as f64 / self.clock_rate * rate;
-            let waiting = self.written as f64 - played;
-            if waiting <= 0.0 {
-                self.underruns += 1;
-            }
+            let waiting = self.position.waiting(played);
             // When the next frame would play, minus the constant length of the buffer: this is
             // "now" without the jitter of the wake-up.
             let mut time = qpc as f64 * 1e-7 + (waiting - self.s.buffer as f64) / rate;
@@ -451,7 +446,7 @@ impl Output {
                 time += frames.len() as f64 / rate;
             }
             self.render.ReleaseBuffer(n as u32, 0)?;
-            self.written += n as u64;
+            self.position.wrote(n);
         }
         Ok(())
     }

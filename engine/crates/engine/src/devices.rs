@@ -101,7 +101,7 @@ pub fn output_thread(s: &Shared, slot: usize, mut end: SlotEnd<LinkWriter>) {
                 device.run_once(&mut |frames, time| reader.read(frames, time))?;
                 s.slots[slot]
                     .gaps
-                    .fetch_add(std::mem::take(&mut device.underruns), Relaxed);
+                    .fetch_add(std::mem::take(&mut device.position.underruns), Relaxed);
             }
             Ok(())
         })();
@@ -130,7 +130,8 @@ pub fn clock_thread(s: &Shared, mut graph: Graph) {
             device.start()?;
             while !s.stopping() && me.generation.load(Acquire) == generation {
                 device.run_once(&mut |frames, time| graph.process(frames, time, f64::from(rate)))?;
-                me.gaps.fetch_add(std::mem::take(&mut device.underruns), Relaxed);
+                me.gaps
+                    .fetch_add(std::mem::take(&mut device.position.underruns), Relaxed);
             }
             Ok(())
         })();
