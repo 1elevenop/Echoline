@@ -67,6 +67,9 @@ public sealed class Param(string name, double start, Action<Param> changed) : Ob
 /// <summary>A bus button or submix level of one strip.</summary>
 public sealed record BusParam(string Bus, Param Param);
 
+/// <summary>One output channel of a bus mapped to an ASIO output channel.</summary>
+public sealed record AsioOutRow(string Label, Param Param);
+
 /// <summary>An entry in a device list. A null id is "No device".</summary>
 public sealed record DeviceItem(string? Id, string Name, bool IsAsio = false)
 {
@@ -138,6 +141,12 @@ public sealed class Channel : Observable
             _all.Add(p);
             return p;
         }
+        Param PatchParam(string name, double start = 0)
+        {
+            var p = new Param(name, start, model.Send);
+            _all.Add(p);
+            return p;
+        }
         Gain = P("Gain");
         Mute = P("Mute");
         Mono = P("Mono");
@@ -154,6 +163,10 @@ public sealed class Channel : Observable
                 foreach (var p in _delays) p.Value = d.Value;
                 Raise(nameof(DelayDiffers));
             });
+            if (index < 5)
+                AsioOutRows = Enumerable.Range(0, 8)
+                    .Select(c => new AsioOutRow($"Ch {c + 1}", PatchParam($"Patch.OutA{index + 1}[{c}]", index == 0 ? c + 1 : 0)))
+                    .ToList();
             return;
         }
         Solo = P("Solo");
@@ -168,6 +181,8 @@ public sealed class Channel : Observable
             Delay = P("Delay");
             PostReverb = P("PostReverb", 1);
             PostDelay = P("PostDelay", 1);
+            AsioInLeft = PatchParam($"Patch.asio[{2 * index}]", 2 * index + 1);
+            AsioInRight = PatchParam($"Patch.asio[{2 * index + 1}]", 2 * index + 2);
         }
         else
         {
@@ -201,6 +216,14 @@ public sealed class Channel : Observable
     public Param? Delay { get; }
     public Param? PostReverb { get; }
     public Param? PostDelay { get; }
+    public Param? AsioInLeft { get; }
+    public Param? AsioInRight { get; }
+    public IReadOnlyList<AsioOutRow> AsioOutRows { get; } = [];
+    public static IReadOnlyList<string> AsioChannelNames { get; } = ["Off", .. Enumerable.Range(1, 64).Select(i => $"Ch {i}")];
+    public IReadOnlyList<string> AsioChannelChoices => AsioChannelNames;
+    public bool ShowAsioInPatch => IsHardware && _model.IsAsioActive;
+    public bool ShowAsioOutPatch => AsioOutRows.Count > 0 && _model.IsAsioActive;
+    internal void RaisePatch() { Raise(nameof(ShowAsioInPatch)); Raise(nameof(ShowAsioOutPatch)); }
     public Param? Bass { get; }
     public Param? Middle { get; }
     public Param? Treble { get; }
@@ -347,6 +370,7 @@ public sealed class Channel : Observable
     private void RaiseDevice()
     {
         foreach (var p in new[] { nameof(Device), nameof(DeviceText), nameof(DeviceDetail), nameof(HasDeviceProblem), nameof(IsAsioDevice), nameof(IsWasapiDevice) }) Raise(p);
+        if (Slot == "Bus[0]") _model.RaiseAsioPatch();
     }
 
     internal void Take(EngineStatus s, IReadOnlyList<DeviceItem> items, bool labels)
@@ -555,6 +579,12 @@ public sealed class MixerModel : Observable, IDisposable
     /// <summary>The bus that A1 plays instead of its own mix, or null.</summary>
     public Channel? Listening => Buses.FirstOrDefault(b => b.Monitor is { On: true });
     public bool IsListening => Listening != null;
+    public bool IsAsioActive => Buses[0].IsAsioDevice;
+    internal void RaiseAsioPatch()
+    {
+        Raise(nameof(IsAsioActive));
+        foreach (var c in Channels) c.RaisePatch();
+    }
     private void RaiseListening() { Raise(nameof(Listening)); Raise(nameof(IsListening)); }
 
     /// <summary>Runs one engine call on a worker thread, in order.</summary>

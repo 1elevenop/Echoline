@@ -48,8 +48,12 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
 
     public double[] Get(IReadOnlyList<string> names)
     {
-        double Default(string n) => n.EndsWith(".A1") || n.EndsWith(".PostReverb") || n.EndsWith(".PostDelay") ? 1
-            : n.StartsWith("Strip") && n.EndsWith(".Limit") ? 12 : 0;
+        static int IndexOf(string n) => int.TryParse(n.AsSpan(n.LastIndexOf('[') + 1).TrimEnd(']'), out int k) ? k : 0;
+        double Default(string n) =>
+            n.StartsWith("Patch.asio[") ? IndexOf(n) + 1 :
+            n.StartsWith("Patch.OutA1[") ? IndexOf(n) + 1 :
+            n.EndsWith(".A1") || n.EndsWith(".PostReverb") || n.EndsWith(".PostDelay") ? 1 :
+            n.StartsWith("Strip") && n.EndsWith(".Limit") ? 12 : 0;
         lock (_gate) return names.Select(n => _values.TryGetValue(n, out double v) ? v : Default(n)).ToArray();
     }
 

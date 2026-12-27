@@ -83,6 +83,17 @@ impl Default for State {
         for i in 0..STRIPS {
             s.values[usize::from(P::StripBus.id(&[i, 0]))] = 1.0;
         }
+        // Default ASIO patch: hardware strips take inputs 1-10; A1 takes outputs 1-8.
+        for n in 0..(HARDWARE_STRIPS * 2) {
+            let id = usize::from(P::PatchAsio.id(&[n]));
+            s.values[id] = (n + 1) as f32;
+            s.other[id] = (n + 1) as f32;
+        }
+        for c in 0..8 {
+            let id = usize::from(P::PatchOutA1.id(&[c]));
+            s.values[id] = (c + 1) as f32;
+            s.other[id] = (c + 1) as f32;
+        }
         // Six useful starting points across the hearing range.
         for (p, n, channels) in [(P::StripCellF, HARDWARE_STRIPS, 2), (P::BusCellF, BUSES, 8)] {
             for i in 0..n {

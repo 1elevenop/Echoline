@@ -140,6 +140,9 @@ fn no_switch_clicks() {
         ("Fx.Delay.Tap[0].Time", 33.0, 0, 0.02),
         ("Fx.Delay.Tap[1].Pan", -1.0, 0, 0.02),
         ("Option.InternalFx", 1.0, 0, 0.02),
+        ("Patch.asio[0]", 4.0, 0, 0.02),
+        ("Patch.OutA1[0]", 5.0, 0, 0.02),
+        ("Patch.OutA2[0]", 5.0, 0, 0.02),
     ] {
         let fx = name.contains("Reverb") || name.contains("Delay") || name.contains("Internal");
         let on: &[(&str, f32)] = &[

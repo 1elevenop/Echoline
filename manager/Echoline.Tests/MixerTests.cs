@@ -287,12 +287,32 @@ public class OutputTests
         Assert.Equal("96 kHz", Channel.AsioRateNames[m.Buses[0].AsioRateIndex]);
         Assert.Equal("128 frames", Channel.AsioBufferNames[m.Buses[0].AsioBufferIndex]);
 
-        m.Buses[0].AsioBufferIndex = 4; // 128 -> 192
+        m.Buses[0].AsioBufferIndex = Array.IndexOf(Channel.AsioBufferNames, "192 frames");
         WaitFor(() => e.Log.Contains("open Bus[0] asio-1 asio rate=96000 frames=192"));
         m.Buses[0].AsioRateIndex = 2; // 48000
         WaitFor(() => e.Log.Contains("open Bus[0] asio-1 asio rate=48000 frames=192"));
         m.Buses[0].OpenAsioPanel();
         WaitFor(() => e.Log.Contains("asio panel"));
+    }
+
+    [Fact]
+    public async Task Asio_patch_params_appear_for_hardware_strips_and_a_buses_only()
+    {
+        var (e, m) = await Start(e =>
+        {
+            e.List.Add(new("asio-1", "Focusrite USB ASIO", false, false, IsAsio: true));
+            e.Slots["Bus[0]"] = new("Bus[0]", "asio-1", false, "running", 2.7, 0, null, true, 48000, 128);
+        });
+        using var _ = m;
+        Assert.True(m.IsAsioActive);
+        Assert.True(m.Strips[0].ShowAsioInPatch);
+        Assert.False(m.Strips[5].ShowAsioInPatch);
+        Assert.True(m.Buses[1].ShowAsioOutPatch);
+        Assert.False(m.Buses[5].ShowAsioOutPatch);
+
+        m.Strips[0].AsioInLeft!.Index = 64;
+        m.Buses[1].AsioOutRows[0].Param.Index = 32;
+        WaitFor(() => e.Log.Contains("set Patch.asio[0] 64") && e.Log.Contains("set Patch.OutA2[0] 32"));
     }
 
     [Fact]

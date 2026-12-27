@@ -4,7 +4,7 @@ use crate::tap::Tap;
 use echoline_dsp::{CHANNELS, Frame};
 use echoline_io::format::{ChannelIn, ChannelOut, read_channel, write_channel};
 use echoline_io::link::{LinkReader, LinkWriter};
-use echoline_mixer::{BUSES, HARDWARE_STRIPS, Mixer, STRIPS, Taps};
+use echoline_mixer::{ASIO_BUSES, BUSES, HARDWARE_STRIPS, MAX_ASIO_CHANNELS, Mixer, STRIPS, Taps};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// Longest piece mixed at once.
@@ -74,6 +74,7 @@ pub struct Graph {
     from: Vec<Vec<Frame>>,
     to: Vec<Vec<Frame>>,
     scratch: Vec<f32>,
+    asio_out: Vec<Vec<f32>>,
     taps: Taps,
 }
 
@@ -109,6 +110,7 @@ impl Graph {
                 from: silent(),
                 to: silent(),
                 scratch: vec![0.0; PIECE],
+                asio_out: vec![vec![0.0; PIECE]; MAX_ASIO_CHANNELS],
                 taps: Taps::new(PIECE),
             },
             ends,
@@ -159,8 +161,8 @@ impl Graph {
     }
 
     /// Mixes one block for a device whose channels live in separate buffers (ASIO). Hardware
-    /// strips without a link take stereo pairs from `inputs`; A1 writes into the first
-    /// channels of `outputs`, and any channel beyond A1's 8 is cleared. Never allocates or waits.
+    /// strips without a link take `Patch.asio[]` inputs, and A1-A5 write to `Patch.OutA1..A5[]`
+    /// (up to 64 channels, summing buses that share a channel). Never allocates or waits.
     pub fn process_channels(
         &mut self,
         inputs: &[ChannelIn<'_>],
@@ -172,9 +174,12 @@ impl Graph {
         assert!(inputs.iter().all(|c| c.bytes.len() >= frames * c.sample.bytes()));
         assert!(outputs.iter().all(|c| c.bytes.len() >= frames * c.sample.bytes()));
         self.update_slots();
+        let out_count = outputs.len().min(MAX_ASIO_CHANNELS);
         let mut at = 0;
         while at < frames {
             let n = PIECE.min(frames - at);
+            self.mixer.sync_changes();
+            let patch = self.mixer.asio_patch_mut();
             for (i, (slot, x)) in self.inputs.iter_mut().zip(&mut self.from).enumerate() {
                 if let Some(link) = &mut slot.now {
                     link.read(&mut x[..n], time);
@@ -182,23 +187,51 @@ impl Graph {
                     x[..n].fill([0.0; CHANNELS]);
                     if i < HARDWARE_STRIPS {
                         for c in 0..2 {
-                            if let Some(ch) = inputs.get(2 * i + c) {
-                                let bps = ch.sample.bytes();
-                                read_channel(ch.sample, &ch.bytes[at * bps..(at + n) * bps], &mut x[..n], c);
-                            }
+                            patch.inputs[2 * i + c].drive(&mut self.scratch[..n], |ch, off, gain| {
+                                let Some(src) = inputs.get(ch - 1) else { return };
+                                let bps = src.sample.bytes();
+                                let seg_len = gain.map_or(n, |g| g.len());
+                                let bytes = &src.bytes[(at + off) * bps..(at + off + seg_len) * bps];
+                                read_channel(src.sample, bytes, &mut x[off..off + seg_len], c);
+                                if let Some(g) = gain {
+                                    for (frame, &k) in x[off..off + seg_len].iter_mut().zip(g) {
+                                        frame[c] *= k;
+                                    }
+                                }
+                            });
                         }
                     }
                 }
             }
             self.mix_and_send(n, &mut time, rate);
-            for (c, out) in outputs.iter_mut().enumerate() {
+            for buf in &mut self.asio_out[..out_count] {
+                buf[..n].fill(0.0);
+            }
+            let patch = self.mixer.asio_patch_mut();
+            for b in 0..ASIO_BUSES {
+                let bus_frames = &self.to[b][..n];
+                for c in 0..CHANNELS {
+                    patch.outputs[b][c].drive(&mut self.scratch[..n], |ch, off, gain| {
+                        let Some(dst) = self.asio_out[..out_count].get_mut(ch - 1) else {
+                            return;
+                        };
+                        if let Some(g) = gain {
+                            for k in 0..g.len() {
+                                dst[off + k] += bus_frames[off + k][c] * g[k];
+                            }
+                        } else {
+                            for k in 0..n {
+                                dst[k] += bus_frames[k][c];
+                            }
+                        }
+                    });
+                }
+            }
+            for (ch, out) in outputs.iter_mut().enumerate() {
                 let bps = out.sample.bytes();
                 let dst = &mut out.bytes[at * bps..(at + n) * bps];
-                if c < CHANNELS {
-                    for (s, f) in self.scratch[..n].iter_mut().zip(&self.to[0][..n]) {
-                        *s = f[c];
-                    }
-                    write_channel(out.sample, &self.scratch[..n], dst);
+                if ch < out_count {
+                    write_channel(out.sample, &self.asio_out[ch][..n], dst);
                 } else {
                     dst.fill(0);
                 }
@@ -453,5 +486,113 @@ mod tests {
         // Strip[1] left (input channel 2, Int24) arrived on A1 left (Int32) and on A2 (link).
         assert!((tone(&channel(&got_a1[24000..], 0), 1000.0, rate) - 0.25).abs() < 0.001);
         assert!((tone(&channel(&got_a2[24000..], 0), 1000.0, rate) - 0.25).abs() < 0.001);
+    }
+
+    #[test]
+    fn asio_patch_supports_64_channels_mixed_formats_bus_summing_and_fades() {
+        use echoline_io::format::{Sample, write_channel};
+        use echoline_testkit::{channel, max_step, sine, tone};
+
+        let rate = 48000.0;
+        let frames = 1200;
+        let (mut c, mixer) = create(State::default(), rate as f32);
+        // Strip[0] -> A1, Strip[1] -> A2 (not A1).
+        c.set_by_name("Strip[1].A1", 0.0).unwrap();
+        c.set_by_name("Strip[1].A2", 1.0).unwrap();
+        // Patch 64th input channel to Strip[0] L, 63rd to Strip[1] L; both A1[0] and A2[0] -> output 64.
+        c.set_by_name("Patch.asio[0]", 64.0).unwrap();
+        c.set_by_name("Patch.asio[2]", 63.0).unwrap();
+        c.set_by_name("Patch.OutA1[0]", 64.0).unwrap();
+        c.set_by_name("Patch.OutA2[0]", 64.0).unwrap();
+        c.set_by_name("Patch.OutA1[1]", 0.0).unwrap();
+        let (mut g, _ends, _rec) = Graph::new(mixer);
+
+        let formats = [
+            Sample::Float32,
+            Sample::Int16,
+            Sample::Int24,
+            Sample::Int32,
+            Sample::Float64,
+            Sample::Int32Low(24),
+        ];
+        let mut in_bufs: Vec<(Sample, Vec<u8>)> = (0..64)
+            .map(|ch| {
+                let s = formats[ch % formats.len()];
+                (s, vec![0u8; frames * s.bytes()])
+            })
+            .collect();
+        let mut out_bufs: Vec<(Sample, Vec<u8>)> = (0..64)
+            .map(|ch| {
+                let s = formats[(ch + 2) % formats.len()];
+                (s, vec![0u8; frames * s.bytes()])
+            })
+            .collect();
+
+        let s64 = sine(1000.0, 0.25, rate, frames);
+        let s63 = sine(2000.0, 0.2, rate, frames);
+        write_channel(in_bufs[63].0, &s64, &mut in_bufs[63].1);
+        write_channel(in_bufs[62].0, &s63, &mut in_bufs[62].1);
+
+        {
+            let inputs: Vec<ChannelIn<'_>> = in_bufs
+                .iter()
+                .map(|(sample, b)| ChannelIn {
+                    sample: *sample,
+                    bytes: b,
+                })
+                .collect();
+            let mut outputs: Vec<ChannelOut<'_>> = out_bufs
+                .iter_mut()
+                .map(|(sample, b)| ChannelOut {
+                    sample: *sample,
+                    bytes: b,
+                })
+                .collect();
+            no_alloc(|| g.process_channels(&inputs, &mut outputs, frames, 0.025, rate));
+        }
+
+        let mut got = [[0.0; 8]; 1200];
+        read_channel(out_bufs[63].0, &out_bufs[63].1, &mut got, 0);
+        // Channel 64 carries the sum of A1 (1 kHz @ 0.25) and A2 (2 kHz @ 0.2).
+        assert!((tone(&channel(&got[480..], 0), 1000.0, rate) - 0.25).abs() < 0.002);
+        assert!((tone(&channel(&got[480..], 0), 2000.0, rate) - 0.20).abs() < 0.002);
+        // Output 2 was turned off (0).
+        let mut got_off = [[0.0; 8]; 1200];
+        read_channel(out_bufs[1].0, &out_bufs[1].1, &mut got_off, 0);
+        assert!(got_off[480..].iter().all(|f| f[0] == 0.0));
+
+        // Switching Patch.asio[0] and Patch.OutA1[0] mid-stream fades out and in without clicking.
+        let s1 = sine(500.0, 0.25, rate, frames);
+        write_channel(in_bufs[0].0, &s1, &mut in_bufs[0].1);
+        c.set_by_name("Patch.asio[0]", 1.0).unwrap();
+        let steady = channel(&got[480..], 0);
+        let steady_step = max_step(&steady);
+        let mut before_and_after = steady;
+        {
+            let inputs: Vec<ChannelIn<'_>> = in_bufs
+                .iter()
+                .map(|(sample, b)| ChannelIn {
+                    sample: *sample,
+                    bytes: b,
+                })
+                .collect();
+            let mut outputs: Vec<ChannelOut<'_>> = out_bufs
+                .iter_mut()
+                .map(|(sample, b)| ChannelOut {
+                    sample: *sample,
+                    bytes: b,
+                })
+                .collect();
+            no_alloc(|| g.process_channels(&inputs, &mut outputs, frames, 0.05, rate));
+        }
+        read_channel(out_bufs[63].0, &out_bufs[63].1, &mut got, 0);
+        before_and_after.extend(channel(&got, 0));
+        assert!(
+            max_step(&before_and_after) <= steady_step + 0.002,
+            "step {} vs steady {}",
+            max_step(&before_and_after),
+            steady_step
+        );
+        assert!((tone(&channel(&got[600..], 0), 500.0, rate) - 0.25).abs() < 0.002);
     }
 }

@@ -93,6 +93,19 @@
                             <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding PostDelay.On}" Content="After fader" Margin="8,1"
                                           ToolTip="On: the fader also changes the effect." AutomationProperties.Name="Delay after the fader" />
                         </UniformGrid>
+                        <StackPanel Visibility="{Binding ShowAsioInPatch, Converter={StaticResource Visible}}">
+                            <ui:Caps Text="ASIO® input patch" Style="{StaticResource Part}" />
+                            <Grid Margin="0,2,0,0">
+                                <TextBlock Text="Left" Style="{StaticResource SwitchRow}" />
+                                <ComboBox ItemsSource="{Binding AsioChannelChoices}" SelectedIndex="{Binding AsioInLeft.Index}" HorizontalAlignment="Right" Width="110"
+                                          AutomationProperties.Name="ASIO left input channel" />
+                            </Grid>
+                            <Grid Margin="0,6,0,0">
+                                <TextBlock Text="Right" Style="{StaticResource SwitchRow}" />
+                                <ComboBox ItemsSource="{Binding AsioChannelChoices}" SelectedIndex="{Binding AsioInRight.Index}" HorizontalAlignment="Right" Width="110"
+                                          AutomationProperties.Name="ASIO right input channel" />
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- app input -->
@@ -181,6 +194,21 @@
                             <m:ParamKnob Caption="Reverb" Param="{Binding Reverb}" />
                             <m:ParamKnob Caption="Delay" Param="{Binding Delay}" />
                         </UniformGrid>
+                        <StackPanel Visibility="{Binding ShowAsioOutPatch, Converter={StaticResource Visible}}">
+                            <ui:Caps Text="ASIO® output patch" Style="{StaticResource Part}" />
+                            <ItemsControl ItemsSource="{Binding AsioOutRows}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,3">
+                                            <TextBlock Text="{Binding Label}" Style="{StaticResource SwitchRow}" />
+                                            <ComboBox ItemsSource="{Binding DataContext.AsioChannelChoices, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      SelectedIndex="{Binding Param.Index}" HorizontalAlignment="Right" Width="110"
+                                                      AutomationProperties.Name="{Binding Label, StringFormat=ASIO output {0}}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
