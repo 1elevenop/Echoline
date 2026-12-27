@@ -21,12 +21,21 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.9 | Built (`Echoline.Core/Mixer/AppVolumes.cs`, `AudioSessions`): volume and mute per app on an app input, 4 or up to 32 apps | Real apps on a real cable |
 | M11.10 | Built: "Listen to this bus on A1" (`Bus[].Monitor`, not saved), delay per output, buffer size per device (3-20 ms), setting "Faders jump to the mouse" | Real devices |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | `tools/installer-in-vm.ps1` in the VM |
-| M11.12 | Script built: `tools/engine-in-vm.ps1` (not run yet) | Run it in the VM |
+| M11.12 | First VM run on 2026-12-27 (`fef6e2b`): the engine ran at the right speed with 0 dropouts, but no sound was played (fault in the test script, fixed in `b4ec27e`) | Run `tools/engine-in-vm.ps1` again |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
-Next: run `tools\pc-checks.ps1 -OnlyVM`, `tools\installer-in-vm.ps1`, a 1-hour run (`engine-in-vm.ps1 -Seconds 900`, four runs of 15 minutes), then the gate of M11.
+**First VM run, 2026-12-27** (`tools\pc-checks.ps1 -OnlyVM` at `fef6e2b`):
+- Both builds passed. `vm-latency`: exclusive mode 5 of 5 runs, median 10.7 ms (10.4-12.1).
+- **Open:** all 5 shared-mode runs were rejected (`rc=1`), 141,620 of 240,000 frames bit-exact. Unknown: a too strict script (shared mode is never bit-exact, and the script runs it in the remote session, not on the signed-in desktop) or lost sound. Read a shared run in `out\vm\last-latency-report.txt` first. `vm-latency-3ms` failed too, probably for the same reason.
+- `vm-app-speed` had not finished when this was written. The reports are on the PC in `out\pc-report` and `out\vm`.
+
+Next, in this order:
+1. Read the reports above, fix `latency-in-vm.ps1` if the script is the problem, and fill in "Measured".
+2. `tools\engine-in-vm.ps1` again (needs `b4ec27e` or newer, and somebody signed in to the VM's basic session).
+3. `tools\installer-in-vm.ps1`.
+4. Real devices and real apps with the user; then a 1-hour run (`engine-in-vm.ps1 -Seconds 900`, four runs of 15 minutes) and the gate of M11.
 
 ## Decisions by the user (2026-12-27)
 
