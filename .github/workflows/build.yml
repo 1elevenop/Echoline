@@ -60,8 +60,8 @@ jobs:
         shell: pwsh
         run: .\tools\build-manager.ps1
 
-      # Compares the last release with this build on one machine. Fails only when the script breaks,
-      # never on a slow result: shared machines are too noisy for a limit.
+      # Compares the last release (twice, to show the noise) with this build on one machine. Fails only
+      # when the script breaks, never on a slow result: shared machines are too noisy for a limit.
       - name: App start time, CPU and memory (1.2.1 and this build)
         shell: powershell
         env:
@@ -71,7 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "downloading 1.2.1 failed ($LASTEXITCODE)" }
           Expand-Archive out\old\Echoline-1.2.1.zip out\old
           $old = @(Get-ChildItem out\old -Recurse -Filter EcholineManager.exe)[0].FullName
-          .\tools\perf-baseline.ps1 -Exe $old, out\tools\EcholineManager.exe -Preview -Seconds 10 -OutFile out\perf\ci.json
+          .\tools\perf-baseline.ps1 -Exe $old, $old, out\tools\EcholineManager.exe -Preview -Seconds 14 -States Open, Tray -OutFile out\perf\ci.json
 
       - uses: actions/upload-artifact@v7
         with:

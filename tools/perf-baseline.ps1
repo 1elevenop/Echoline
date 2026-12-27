@@ -11,12 +11,17 @@
 # Start time: from process start until the window is visible and answers a message. The first
 # launch also unpacks the app's files; it is measured with a new, empty unpack folder.
 # CPU: percent of ONE core. Every launch ends before 30 s, when the app's update check starts.
+# Every state is measured in two rounds, the second in reverse order (old, new, new, old), so that
+# a build gains nothing from its place in the row. "late" is the second half of each measurement:
+# work that ends soon after the start (.NET compiles busy code again) is gone by then.
+# To see how large the noise is, give the same build twice: -Exe old.exe,old.exe,new.exe
 # Report: a table, and out\perf\<time>.json (no user or computer name in it).
 param(
     [string[]]$Exe,
     [switch]$Preview,
     [ValidateRange(1, 50)][int]$Runs = 5,
     [ValidateRange(2, 20)][int]$Seconds = 15,
+    [ValidateSet('Open', 'Minimized', 'Tray')][string[]]$States = @('Open', 'Minimized', 'Tray'),
     [string]$OutFile,
     [string]$Compare
 )
@@ -80,16 +85,33 @@ function MeasureState([string]$path, [string]$state) {
         $a.Process.Refresh()
         $cpu = $a.Process.TotalProcessorTime.TotalMilliseconds
         $clock = [System.Diagnostics.Stopwatch]::StartNew()
-        Start-Sleep $Seconds
+        Start-Sleep -Milliseconds ($Seconds * 500)
         $a.Process.Refresh()
-        $used = $a.Process.TotalProcessorTime.TotalMilliseconds - $cpu
+        $midCpu = $a.Process.TotalProcessorTime.TotalMilliseconds
+        $midTime = $clock.Elapsed.TotalMilliseconds
+        Start-Sleep -Milliseconds ($Seconds * 500)
+        $a.Process.Refresh()
+        $endCpu = $a.Process.TotalProcessorTime.TotalMilliseconds
+        $endTime = $clock.Elapsed.TotalMilliseconds
         [pscustomobject]@{
-            CpuPercent = [math]::Round(100 * $used / $clock.Elapsed.TotalMilliseconds, 2)
+            CpuPercent = [math]::Round(100 * ($endCpu - $cpu) / $endTime, 2)
+            CpuLatePercent = [math]::Round(100 * ($endCpu - $midCpu) / ($endTime - $midTime), 2)
             WorkingSetMB = [math]::Round($a.Process.WorkingSet64 / 1MB, 1)
             PrivateMB = [math]::Round($a.Process.PrivateMemorySize64 / 1MB, 1)
         }
     }
     finally { Stop-App $a.Process }
+}
+# The average of the rounds, plus the single CPU values.
+function Combine($rounds) {
+    $rounds = @($rounds | Where-Object { $_ })
+    if (-not $rounds) { return $null }
+    $avg = { param($name) [math]::Round(($rounds | Measure-Object $name -Average).Average, 2) }
+    [pscustomobject]@{
+        CpuPercent = & $avg CpuPercent; CpuRounds = @($rounds | ForEach-Object CpuPercent)
+        CpuLatePercent = & $avg CpuLatePercent; CpuLateRounds = @($rounds | ForEach-Object CpuLatePercent)
+        WorkingSetMB = & $avg WorkingSetMB; PrivateMB = & $avg PrivateMB
+    }
 }
 function Median($v) { $s = @($v | Sort-Object); $n = $s.Count; if ($n % 2) { $s[($n - 1) / 2] } else { ($s[$n / 2 - 1] + $s[$n / 2]) / 2 } }
 
@@ -112,8 +134,11 @@ foreach ($path in $Exe) { Stop-App (Launch $path).Process }        # fills the u
 for ($n = 1; $n -le $Runs; $n++) {
     for ($i = 0; $i -lt $Exe.Count; $i++) { $a = Launch $Exe[$i]; Stop-App $a.Process; $results[$i].StartMs += $a.Ms }
 }
-foreach ($state in 'Open', 'Minimized', 'Tray') {
-    for ($i = 0; $i -lt $Exe.Count; $i++) { $results[$i].$state = MeasureState $Exe[$i] $state.ToLowerInvariant() }
+foreach ($state in $States) {
+    $rounds = @($Exe | ForEach-Object { , (New-Object System.Collections.ArrayList) })
+    $order = @(0..($Exe.Count - 1)) + @(($Exe.Count - 1)..0)
+    foreach ($i in $order) { $rounds[$i].Add((MeasureState $Exe[$i] $state.ToLowerInvariant())) | Out-Null }
+    for ($i = 0; $i -lt $Exe.Count; $i++) { $results[$i].$state = Combine $rounds[$i] }
 }
 foreach ($r in $results) { $r.StartMedianMs = Median $r.StartMs }
 
@@ -138,12 +163,14 @@ if ($Compare) {
 }
 $rows = @(
     @('First start (ms)', { param($r) $r.FirstStartMs }), @('Start, median (ms)', { param($r) $r.StartMedianMs }),
-    @('CPU open (% of a core)', { param($r) $r.Open.CpuPercent }), @('CPU minimized', { param($r) $r.Minimized.CpuPercent }),
-    @('CPU in tray', { param($r) $r.Tray.CpuPercent }),
+    @('CPU open (% of a core)', { param($r) $r.Open.CpuPercent }, { param($r) $r.Open.CpuRounds }),
+    @('CPU open, late', { param($r) $r.Open.CpuLatePercent }, { param($r) $r.Open.CpuLateRounds }),
+    @('CPU minimized', { param($r) $r.Minimized.CpuPercent }, { param($r) $r.Minimized.CpuRounds }),
+    @('CPU in tray', { param($r) $r.Tray.CpuPercent }, { param($r) $r.Tray.CpuRounds }),
     @('Memory open (MB)', { param($r) $r.Open.WorkingSetMB }), @('Private memory open (MB)', { param($r) $r.Open.PrivateMB }),
     @('Private memory in tray (MB)', { param($r) $r.Tray.PrivateMB }), @('File size (MB)', { param($r) $r.SizeMB })
 )
-Write-Host "`nEcholine app, $($report.Mode), $Runs starts, $Seconds s per state, Windows $os, $cpuName"
+Write-Host "`nEcholine app, $($report.Mode), $Runs starts, 2 x $Seconds s per state, Windows $os, $cpuName"
 Write-Host ('{0,-30}' -f 'Version') -NoNewline
 foreach ($c in $columns) { Write-Host ('{0,12}' -f $c.Version) -NoNewline }
 Write-Host $(if ($columns.Count -gt 1) { '{0,12}' -f 'change' } else { '' })
@@ -152,6 +179,13 @@ foreach ($row in $rows) {
     $line = '{0,-30}' -f $row[0]
     foreach ($x in $v) { $line += '{0,12}' -f $(if ($null -eq $x) { '-' } else { $x }) }
     if ($v.Count -gt 1 -and $v[0] -and $null -ne $v[-1]) { $line += '{0,11:+0;-0;0}%' -f (100 * ($v[-1] - $v[0]) / $v[0]) }
+    if ($row.Count -gt 2) {
+        # Rounds of one build that differ more than the builds do: the change means nothing.
+        $all = @($columns | ForEach-Object { , @(& $row[2] $_) })
+        $spread = ($all | ForEach-Object { $m = $_ | Measure-Object -Minimum -Maximum; $m.Maximum - $m.Minimum } | Measure-Object -Maximum).Maximum
+        $line += '   rounds ' + (($all | ForEach-Object { $_ -join '/' }) -join ', ')
+        if ($v.Count -gt 1 -and [math]::Abs($v[-1] - $v[0]) -le $spread) { $line += '  (not clear)' }
+    }
     Write-Host $line
 }
 Write-Host "`nSaved $OutFile"
