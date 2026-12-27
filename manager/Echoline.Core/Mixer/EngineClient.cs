@@ -24,7 +24,10 @@ public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, str
 }
 
 public sealed record EngineStatus(long Changes, int Rate, bool InternalClock, string? Problem,
-                                  IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices);
+                                  IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices,
+                                  IReadOnlyList<VirtualClient>? VirtualAsio = null);
+
+public sealed record VirtualClient(int Device, uint Pid, int Frames, int Delay, long Late);
 
 /// <summary>The commands of echoline-engine.exe that the app uses (docs/ROADMAP-MIXER.md, "Engine commands").</summary>
 public interface IEngine
@@ -79,7 +82,9 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
             r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
             r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
                 (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"],
-                (bool?)d["asio"] ?? false, (int?)d["asioRate"], (int?)d["asioFrames"])).ToList()));
+                (bool?)d["asio"] ?? false, (int?)d["asioRate"], (int?)d["asioFrames"])).ToList(),
+            r["virtualAsio"]?.AsArray().Select(c => new VirtualClient((int)c!["device"]!, (uint)c["pid"]!,
+                (int)c["frames"]!, (int)c["delay"]!, (long)c["late"]!)).ToList()));
     }
 
     public IReadOnlyList<EngineDevice> Devices()

@@ -24,3 +24,5 @@ pub mod take;
 pub mod tap;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(windows)]
+mod virtual_io;

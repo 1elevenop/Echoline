@@ -49,6 +49,8 @@
                         </Style>
                     </Ellipse.Style>
                 </Ellipse>
+                <TextBlock Text="{Binding VirtualSummary}" ToolTip="{Binding VirtualClients}" Style="{StaticResource T.Mono}"
+                           FontSize="11" Margin="8,0,0,0" VerticalAlignment="Center" />
                 <TextBlock Text="{Binding StateText}" Style="{StaticResource T.Mono}" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" />
                 <TextBlock Style="{StaticResource T.Mono}" FontSize="11.5" Margin="16,0,0,0" VerticalAlignment="Center"
                            Visibility="{Binding IsRunning, Converter={StaticResource Visible}}"

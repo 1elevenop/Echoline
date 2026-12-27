@@ -447,6 +447,8 @@ public sealed class MixerModel : Observable, IDisposable
     public bool IsRunning => State == MixerState.Running;
     /// <summary>The last problem, or empty.</summary>
     public string Message { get => _message; private set => Change(ref _message, value); }
+    public string VirtualSummary { get; private set; } = "";
+    public string VirtualClients { get; private set; } = "";
     public string StateText => State switch
     {
         MixerState.Running => $"{Rate / 1000.0:0.###} kHz" + (InternalClock ? "  ·  no A1 device" : ""),
@@ -544,6 +546,13 @@ public sealed class MixerModel : Observable, IDisposable
         _seen = all && quiet ? s.Changes : -1;
         Rate = s.Rate;
         InternalClock = s.InternalClock;
+        var clients = s.VirtualAsio ?? [];
+        VirtualSummary = clients.Count == 0 ? "" : $"Virtual ASIO · {clients.Count} connected · {clients.Sum(c => c.Late)} late";
+        VirtualClients = string.Join(Environment.NewLine, clients.Select(c =>
+            $"Virtual {c.Device} · PID {c.Pid} · {c.Frames} frames · {1000.0 * c.Delay / Math.Max(1, s.Rate):0.##} ms · {c.Late} late"))
+            + Environment.NewLine + "Route a strip to B1, B2 or B3 to send audio to the matching virtual input.";
+        Raise(nameof(VirtualSummary));
+        Raise(nameof(VirtualClients));
         Dropouts = s.Devices.Sum(d => d.Dropouts);
         Raise(nameof(Dropouts));
         if (s.Problem != null) Message = s.Problem;

@@ -131,6 +131,10 @@ impl Shared {
             *c = new;
             graph.mixer = mixer;
         }
+        #[cfg(windows)]
+        if let Some(v) = &mut graph.virtual_io {
+            v.configure(block, rate);
+        }
         self.internal_clock.store(internal, Relaxed);
         let (old_rate, old_block) = (self.rate.swap(rate, Relaxed), self.block.swap(block as u32, Relaxed));
         if (old_rate, old_block) != (rate, block as u32) {
@@ -142,6 +146,8 @@ impl Shared {
 pub struct Engine {
     shared: Arc<Shared>,
     file: Arc<SettingsFile>,
+    #[cfg(windows)]
+    virtual_ports: Option<crate::virtual_io::Ports>,
     recorder: Recorder,
     record_folder: Mutex<Option<PathBuf>>,
     threads: Vec<JoinHandle<()>>,
@@ -179,7 +185,24 @@ impl Engine {
             shared.dirty.store(true, Release);
         }
         let (graph, ends, recorder_end) = Graph::new(mixer);
+        #[cfg(windows)]
+        let (graph, virtual_ports) = {
+            let mut graph = graph;
+            match crate::virtual_io::Virtual::new() {
+                Ok(v) => {
+                    let ports = v.ports();
+                    graph.virtual_io = Some(v);
+                    (graph, Some(ports))
+                }
+                Err(e) => {
+                    *lock(&shared.problem) = Some(format!("Virtual ASIO unavailable: {e}"));
+                    (graph, None)
+                }
+            }
+        };
         let mut e = Self {
+            #[cfg(windows)]
+            virtual_ports,
             shared,
             file,
             recorder: Recorder::new(recorder_end),
@@ -333,6 +356,14 @@ impl Engine {
                 .map(|(i, l)| (slot_name(i), json!(l)))
                 .collect()
         };
+        #[cfg(windows)]
+        let clients = self
+            .virtual_ports
+            .as_ref()
+            .map(crate::virtual_io::status)
+            .unwrap_or(json!([]));
+        #[cfg(not(windows))]
+        let clients = json!([]);
         let mut recorder = self.recorder.status();
         recorder["folder"] = json!(self.recording_folder().map(|f| f.to_string_lossy().into_owned()));
         json!({
@@ -344,6 +375,7 @@ impl Engine {
             "frames": s.control().meters().frames(),
             "devices": devices,
             "problem": *lock(&s.problem),
+            "virtualAsio":clients,
             "recorder": recorder,
         })
     }
@@ -351,9 +383,15 @@ impl Engine {
     /// Does the slow work until somebody asks the engine to stop: sends settings that wait,
     /// saves about a second after a change, and calls `each` 50 times a second.
     pub fn housekeeping(&self, mut each: impl FnMut(&Shared)) {
+        #[cfg(windows)]
+        let mut previous = [(0, 0); echoline_asio_link::SLOTS];
         let mut last_save = Instant::now();
         while !self.shared.stopping() {
             std::thread::sleep(Duration::from_millis(20));
+            #[cfg(windows)]
+            if let Some(p) = &self.virtual_ports {
+                crate::virtual_io::reap(p, &mut previous);
+            }
             self.shared.control().flush();
             each(&self.shared);
             if last_save.elapsed() > Duration::from_secs(1) {

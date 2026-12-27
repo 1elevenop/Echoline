@@ -7,11 +7,21 @@ name = "echoline-asio-abi"
 version = "0.1.0"
 
 [[package]]
+name = "echoline-asio-driver"
+version = "0.1.0"
+dependencies = [
+ "echoline-asio-abi",
+ "echoline-asio-link",
+ "echoline-dsp",
+]
+
+[[package]]
 name = "echoline-asio-link"
 version = "0.1.0"
 dependencies = [
  "echoline-dsp",
  "echoline-testkit",
+ "windows",
 ]
 
 [[package]]
@@ -26,6 +36,7 @@ name = "echoline-engine"
 version = "0.1.0"
 dependencies = [
  "echoline-asio-abi",
+ "echoline-asio-link",
  "echoline-dsp",
  "echoline-io",
  "echoline-mixer",

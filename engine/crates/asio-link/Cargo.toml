@@ -14,3 +14,7 @@ echoline-testkit.workspace = true
 
 [lints]
 workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_Foundation","Win32_Security","Win32_System_Memory","Win32_System_Threading"]

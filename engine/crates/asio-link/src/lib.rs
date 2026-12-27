@@ -7,12 +7,12 @@
 
 use echoline_dsp::{CHANNELS, Frame};
 use std::sync::atomic::{
-    AtomicBool, AtomicU32, AtomicU64,
+    AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
 
 pub const SHM_MAGIC: u32 = 0x4543_4841; // "ECHA"
-pub const SHM_VERSION: u32 = 1;
+pub const SHM_VERSION: u32 = 3;
 /// Ring capacity in frames (power of 2). Covers up to >2048 engine blocks + 2048 DAW blocks.
 pub const CAP: usize = 16384;
 const MASK: usize = CAP - 1;
@@ -35,14 +35,14 @@ pub fn target_delay(max_engine_block: usize, daw_block: usize, max_load: f64) ->
     let d = daw_block.max(1);
     let load = max_load.clamp(0.0, 0.98);
     let compute = (d as f64 * load).ceil() as usize;
-    (d + 2 * e + compute).min(CAP - d.max(e) - 64)
+    (d + 2 * e + compute).min(CAP.saturating_sub(d.max(e) + 64))
 }
 
 #[repr(C)]
 pub struct ShmRing {
     pub write_pos: AtomicU64,
     pub read_pos: AtomicU64,
-    pub frames: [Frame; CAP],
+    frames: [[AtomicU32; CHANNELS]; CAP],
 }
 
 impl Default for ShmRing {
@@ -50,7 +50,7 @@ impl Default for ShmRing {
         Self {
             write_pos: AtomicU64::new(0),
             read_pos: AtomicU64::new(0),
-            frames: [[0.0; CHANNELS]; CAP],
+            frames: [const { [const { AtomicU32::new(0) }; CHANNELS] }; CAP],
         }
     }
 }
@@ -73,7 +73,7 @@ impl ShmRing {
     }
 
     /// Writes up to `src.len()` frames, dropping overflow if full. Returns frames written.
-    pub fn write(&mut self, src: &[Frame]) -> usize {
+    pub fn write(&self, src: &[Frame]) -> usize {
         let w = self.write_pos.load(Relaxed);
         let r = self.read_pos.load(Acquire);
         let used = (w.saturating_sub(r) as usize).min(CAP);
@@ -81,21 +81,23 @@ impl ShmRing {
         let n = src.len().min(space);
         for (i, frame) in src[..n].iter().enumerate() {
             let idx = (w as usize + i) & MASK;
-            self.frames[idx] = *frame;
+            for (sample, value) in self.frames[idx].iter().zip(frame) {
+                sample.store(value.to_bits(), Relaxed);
+            }
         }
-        self.write_pos.store(w + n as u64, Release);
+        self.write_pos.store(w.wrapping_add(n as u64), Release);
         n
     }
 
     /// Reads `dst.len()` frames. Returns how many real frames were read (`dst` tail is zeroed if
     /// fewer were available). Sanitizes non-finite samples from untrusted clients.
-    pub fn read(&mut self, dst: &mut [Frame]) -> usize {
+    pub fn read(&self, dst: &mut [Frame]) -> usize {
         let r = self.read_pos.load(Relaxed);
         let w = self.write_pos.load(Acquire);
         let avail = (w.saturating_sub(r) as usize).min(CAP);
         let n = dst.len().min(avail);
         for (i, out) in dst[..n].iter_mut().enumerate() {
-            let mut f = self.frames[(r as usize + i) & MASK];
+            let mut f = std::array::from_fn(|c| f32::from_bits(self.frames[(r as usize + i) & MASK][c].load(Relaxed)));
             for v in &mut f {
                 if !v.is_finite() {
                     *v = 0.0;
@@ -104,7 +106,7 @@ impl ShmRing {
             *out = f;
         }
         dst[n..].fill([0.0; CHANNELS]);
-        self.read_pos.store(r + n as u64, Release);
+        self.read_pos.store(r.wrapping_add(n as u64), Release);
         n
     }
 
@@ -113,15 +115,15 @@ impl ShmRing {
         let r = self.read_pos.load(Relaxed);
         let w = self.write_pos.load(Acquire);
         let avail = (w.saturating_sub(r) as usize).min(CAP);
-        self.read_pos.store(r + n.min(avail) as u64, Release);
+        self.read_pos.store(r.wrapping_add(n.min(avail) as u64), Release);
     }
 }
 
 /// Shared memory layout for one DAW client slot on one virtual ASIO device.
 #[repr(C)]
 pub struct ClientShm {
-    pub magic: u32,
-    pub version: u32,
+    pub magic: AtomicU32,
+    pub version: AtomicU32,
     /// One of [`slot_state`].
     pub state: AtomicU32,
     pub rate: AtomicU32,
@@ -129,6 +131,7 @@ pub struct ClientShm {
     pub daw_block: AtomicU32,
     /// Bumped by the engine when `rate` or `engine_block` changes, or on restart.
     pub generation: AtomicU64,
+    pub lease: AtomicU64,
     /// Process ID of the connected DAW, used by the engine to detect killed processes.
     pub client_pid: AtomicU32,
     /// Heartbeat bumped by the DAW while open; used to detect frozen clients.
@@ -143,13 +146,14 @@ pub struct ClientShm {
 impl Default for ClientShm {
     fn default() -> Self {
         Self {
-            magic: SHM_MAGIC,
-            version: SHM_VERSION,
+            magic: AtomicU32::new(SHM_MAGIC),
+            version: AtomicU32::new(SHM_VERSION),
             state: AtomicU32::new(slot_state::FREE),
             rate: AtomicU32::new(48000),
             engine_block: AtomicU32::new(480),
             daw_block: AtomicU32::new(0),
             generation: AtomicU64::new(0),
+            lease: AtomicU64::new(0),
             client_pid: AtomicU32::new(0),
             client_seq: AtomicU64::new(0),
             engine_seq: AtomicU64::new(0),
@@ -165,6 +169,7 @@ impl Default for ClientShm {
 pub struct EngineLink {
     armed: bool,
     target: usize,
+    sent: u64,
     last_daw_block: usize,
     last_engine_max: usize,
 }
@@ -180,6 +185,7 @@ impl EngineLink {
         Self {
             armed: false,
             target: 0,
+            sent: 0,
             last_daw_block: 0,
             last_engine_max: 0,
         }
@@ -188,6 +194,7 @@ impl EngineLink {
     pub fn reset(&mut self) {
         self.armed = false;
         self.target = 0;
+        self.sent = 0;
         self.last_daw_block = 0;
         self.last_engine_max = 0;
     }
@@ -196,7 +203,7 @@ impl EngineLink {
         self.target
     }
 
-    fn prepare(&mut self, shm: &mut ClientShm, max_engine_block: usize) -> Option<usize> {
+    fn prepare(&mut self, shm: &ClientShm, max_engine_block: usize) -> Option<usize> {
         match shm.state.load(Acquire) {
             slot_state::ACTIVE => {}
             slot_state::RECLAIM => {
@@ -207,6 +214,7 @@ impl EngineLink {
                 shm.late_blocks.store(0, Relaxed);
                 shm.to_daw.reset();
                 shm.from_daw.reset();
+                shm.lease.fetch_add(1, Release);
                 shm.state.store(slot_state::FREE, Release);
                 return None;
             }
@@ -225,14 +233,14 @@ impl EngineLink {
             self.last_daw_block = daw_block;
             self.last_engine_max = e_max;
             self.target = target_delay(e_max, daw_block, 0.90);
-            shm.delay_frames.store(self.target as u32, Relaxed);
+            shm.delay_frames.store(0, Relaxed);
             self.armed = false;
         }
         Some(daw_block)
     }
 
     /// Reads `out.len()` frames from the DAW into `out` (zeroing on startup/underrun).
-    pub fn read_from_daw(&mut self, shm: &mut ClientShm, out: &mut [Frame], max_engine_block: usize) -> bool {
+    pub fn read_from_daw(&mut self, shm: &ClientShm, out: &mut [Frame], max_engine_block: usize) -> bool {
         let e_max = max_engine_block.max(out.len());
         let Some(daw_block) = self.prepare(shm, e_max) else {
             out.fill([0.0; CHANNELS]);
@@ -245,6 +253,11 @@ impl EngineLink {
                 if avail > self.target + daw_block + e_max {
                     shm.from_daw.skip(avail - self.target);
                 }
+                // Both rings start at the same frame. At priming, measure the
+                // total A1-to-DAW-to-strip offset, including callback quantization.
+                let returned = shm.from_daw.read_pos.load(Relaxed);
+                shm.delay_frames
+                    .store(self.sent.saturating_sub(returned).min(CAP as u64) as u32, Release);
                 shm.from_daw.read(out);
             } else {
                 out.fill([0.0; CHANNELS]);
@@ -263,7 +276,7 @@ impl EngineLink {
     }
 
     /// Writes `bus_out` to the DAW and returns `true` when at least one `daw_block` is ready.
-    pub fn write_to_daw(&mut self, shm: &mut ClientShm, bus_out: &[Frame]) -> bool {
+    pub fn write_to_daw(&mut self, shm: &ClientShm, bus_out: &[Frame]) -> bool {
         if shm.state.load(Acquire) != slot_state::ACTIVE {
             return false;
         }
@@ -271,19 +284,16 @@ impl EngineLink {
         if daw_block == 0 {
             return false;
         }
-        shm.to_daw.write(bus_out);
+        if shm.to_daw.write(bus_out) != bus_out.len() {
+            shm.late_blocks.fetch_add(1, Relaxed);
+        }
+        self.sent = self.sent.saturating_add(bus_out.len() as u64);
         shm.engine_seq.fetch_add(1, Release);
         shm.to_daw.available() >= daw_block
     }
 
     /// Combined read + write step for simulations.
-    pub fn exchange(
-        &mut self,
-        shm: &mut ClientShm,
-        bus_out: &[Frame],
-        out: &mut [Frame],
-        max_engine_block: usize,
-    ) -> bool {
+    pub fn exchange(&mut self, shm: &ClientShm, bus_out: &[Frame], out: &mut [Frame], max_engine_block: usize) -> bool {
         let e_max = max_engine_block.max(bus_out.len());
         if !self.read_from_daw(shm, out, e_max) {
             return false;
@@ -294,7 +304,7 @@ impl EngineLink {
 
 /// DAW-side callback helper: reads one `daw_block` from `to_daw` (if ready) and writes `out`
 /// back to `from_daw`. Returns `false` if `to_daw` didn't have enough frames yet (underrun).
-pub fn daw_step(shm: &mut ClientShm, in_buf: &mut [Frame], out_buf: &[Frame]) -> bool {
+pub fn daw_step(shm: &ClientShm, in_buf: &mut [Frame], out_buf: &[Frame]) -> bool {
     let ok = shm.to_daw.available() >= in_buf.len();
     if ok {
         shm.to_daw.read(in_buf);
@@ -313,14 +323,14 @@ mod tests {
 
     #[test]
     fn non_finite_samples_and_corrupted_indices_stay_safe() {
-        let mut shm = Box::new(ClientShm::default());
+        let shm = Box::new(ClientShm::default());
         shm.state.store(slot_state::ACTIVE, Release);
         shm.daw_block.store(64, Release);
         // Write NaN / Inf into `from_daw`, then corrupt write_pos far ahead.
         let bad = [[f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.5, 0.0, 0.0, 0.0, 0.0]; 64];
         shm.from_daw.write(&bad);
         let mut out = [[9.0; 8]; 64];
-        let mut ring = ShmRing::default();
+        let ring = ShmRing::default();
         ring.write(&bad);
         ring.read(&mut out);
         assert_eq!(out[0], [0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0]);
@@ -333,7 +343,11 @@ mod tests {
         // Reclaim transitions to FREE and resets rings.
         shm.state.store(slot_state::RECLAIM, Release);
         let mut link = EngineLink::new();
-        assert!(!link.read_from_daw(&mut shm, &mut out, 64));
+        assert!(!link.read_from_daw(&shm, &mut out, 64));
         assert_eq!(shm.state.load(Acquire), slot_state::FREE);
     }
 }
+#[cfg(windows)]
+pub mod ipc;
+pub const CLASS_PREFIX: u32 = 0x87ec1200;
+pub const SLOTS: usize = 12;

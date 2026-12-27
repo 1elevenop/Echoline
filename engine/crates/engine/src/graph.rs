@@ -71,6 +71,8 @@ pub struct Graph {
     /// Buses A2-A5 and B1-B3. A1 (index 0) is the clock's own output.
     outputs: [Slot<LinkWriter>; BUSES],
     recorder: Slot<Tap>,
+    #[cfg(windows)]
+    pub virtual_io: Option<crate::virtual_io::Virtual>,
     from: Vec<Vec<Frame>>,
     to: Vec<Vec<Frame>>,
     scratch: Vec<f32>,
@@ -107,6 +109,8 @@ impl Graph {
                 inputs,
                 outputs,
                 recorder,
+                #[cfg(windows)]
+                virtual_io: None,
                 from: silent(),
                 to: silent(),
                 scratch: vec![0.0; PIECE],
@@ -127,12 +131,20 @@ impl Graph {
     /// Mixes `n <= PIECE` frames once `self.from[..][..n]` is filled, feeds the recorder tap,
     /// advances `time`, and sends to any connected link outputs.
     fn mix_and_send(&mut self, n: usize, time: &mut f64, rate: f64) {
+        #[cfg(windows)]
+        if let Some(v) = &mut self.virtual_io {
+            v.receive(&mut self.from, n);
+        }
         let input: [&[Frame]; STRIPS] = std::array::from_fn(|i| &self.from[i][..n]);
         let mut it = self.to.iter_mut();
         let mut output: [&mut [Frame]; BUSES] =
             std::array::from_fn(|_| &mut it.next().expect("one buffer per bus")[..n]);
         let taps = self.recorder.now.is_some().then_some(&mut self.taps);
         self.mixer.process_tapped(&input, &mut output, taps);
+        #[cfg(windows)]
+        if let Some(v) = &mut self.virtual_io {
+            v.send(&self.to, n);
+        }
         if let Some(tap) = &mut self.recorder.now {
             tap.push(&self.taps, &self.to, n, rate as u32);
         }
@@ -147,7 +159,15 @@ impl Graph {
     /// Mixes one block for A1. `time` is "now" on the clock's device. Never allocates or waits.
     pub fn process(&mut self, a1: &mut [Frame], mut time: f64, rate: f64) {
         self.update_slots();
-        for part in a1.chunks_mut(PIECE) {
+        #[cfg(windows)]
+        if let Some(v) = &mut self.virtual_io {
+            v.begin(a1.len(), rate as u32);
+        }
+        #[cfg(windows)]
+        let total = a1.len();
+        for (_index, part) in a1.chunks_mut(PIECE).enumerate() {
+            #[cfg(windows)]
+            let end_block = (_index + 1) * PIECE >= total;
             let n = part.len();
             for (slot, x) in self.inputs.iter_mut().zip(&mut self.from) {
                 match &mut slot.now {
@@ -157,6 +177,12 @@ impl Graph {
             }
             self.mix_and_send(n, &mut time, rate);
             part.copy_from_slice(&self.to[0][..n]);
+            #[cfg(windows)]
+            if let Some(v) = &self.virtual_io
+                && end_block
+            {
+                v.finish();
+            }
         }
     }
 
@@ -174,6 +200,10 @@ impl Graph {
         assert!(inputs.iter().all(|c| c.bytes.len() >= frames * c.sample.bytes()));
         assert!(outputs.iter().all(|c| c.bytes.len() >= frames * c.sample.bytes()));
         self.update_slots();
+        #[cfg(windows)]
+        if let Some(v) = &mut self.virtual_io {
+            v.begin(frames, rate as u32);
+        }
         let out_count = outputs.len().min(MAX_ASIO_CHANNELS);
         let mut at = 0;
         while at < frames {
@@ -237,6 +267,12 @@ impl Graph {
                 }
             }
             at += n;
+            #[cfg(windows)]
+            if let Some(v) = &self.virtual_io
+                && at == frames
+            {
+                v.finish();
+            }
         }
     }
 }

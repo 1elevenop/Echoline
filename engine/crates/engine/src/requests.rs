@@ -109,6 +109,9 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
                 Some(Value::Null) => None,
                 Some(_) => {
                     let c = DeviceChoice::from_json(&v)?;
+                    if c.asio && c.id.trim_start_matches('{').to_ascii_lowercase().starts_with("87ec120") {
+                        return Err("A virtual device follows A1 and cannot be its clock.".into());
+                    }
                     if c.asio && s != FIRST_BUS {
                         return Err("Only Bus[0] (A1) can use an ASIO device.".into());
                     }
@@ -172,6 +175,12 @@ fn devices() -> Result<Value, String> {
         .collect();
     let asio: Vec<Value> = list_asio()
         .into_iter()
+        .filter(|d| {
+            !d.clsid
+                .trim_start_matches('{')
+                .to_ascii_lowercase()
+                .starts_with("87ec120")
+        })
         .map(|d| json!({ "id": d.clsid, "name": d.name }))
         .collect();
     Ok(json!({ "devices": all, "asio": asio }))

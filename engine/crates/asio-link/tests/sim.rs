@@ -13,7 +13,7 @@ struct Case {
 }
 
 fn simulate(c: &Case) -> (u64, usize, usize, usize) {
-    let mut shm = Box::new(ClientShm::default());
+    let shm = Box::new(ClientShm::default());
     shm.state.store(slot_state::ACTIVE, Relaxed);
     shm.daw_block.store(c.d as u32, Relaxed);
     let e_max = *c.e_blocks.iter().max().unwrap();
@@ -46,7 +46,7 @@ fn simulate(c: &Case) -> (u64, usize, usize, usize) {
                 }
             }
             if shm.to_daw.available() >= c.d {
-                assert!(daw_step(&mut shm, &mut daw_in, &[]));
+                assert!(daw_step(&shm, &mut daw_in, &[]));
                 // Any block already waiting in `to_daw` starts right when the previous block finished.
                 let finish = daw_busy_until + c.d as f64 * c.load;
                 if finish <= now {
@@ -68,7 +68,7 @@ fn simulate(c: &Case) -> (u64, usize, usize, usize) {
             next_sent += 1;
         }
         let mut back = vec![[0.0f32; 8]; e];
-        let wake = link.exchange(&mut shm, &bus_out, &mut back, e_max);
+        let wake = link.exchange(&shm, &bus_out, &mut back, e_max);
 
         for (i, f) in back.iter().enumerate() {
             let v = f[0] as u64;
@@ -99,7 +99,7 @@ fn simulate(c: &Case) -> (u64, usize, usize, usize) {
 
         // If `to_daw` just crossed `c.d` at `now` and the DAW was idle, start the DAW now.
         if wake && daw_pending_out.is_none() && shm.to_daw.available() >= c.d {
-            assert!(daw_step(&mut shm, &mut daw_in, &[]));
+            assert!(daw_step(&shm, &mut daw_in, &[]));
             let finish = now.max(daw_busy_until) + c.d as f64 * c.load;
             daw_busy_until = finish;
             daw_pending_out = Some(daw_in.clone());
