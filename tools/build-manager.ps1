@@ -10,7 +10,8 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 }
 $sln = Join-Path $root 'manager\Echoline.sln'
 if (-not $NoTest) {
-    dotnet test $sln --nologo -v quiet
+    # The logger prints the reason of a failed test; -v quiet alone hides it.
+    dotnet test $sln --nologo -v quiet --logger 'console;verbosity=minimal'
     if ($LASTEXITCODE -ne 0) { throw "manager tests failed ($LASTEXITCODE)" }
 }
 $out = Join-Path $root 'out\tools'

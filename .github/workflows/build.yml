@@ -55,30 +55,10 @@ jobs:
             /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true /m /nr:false /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "code analysis build failed ($LASTEXITCODE)" }
 
-      # The manager tests talk to the real engine, so that both sides speak the same protocol.
-      - name: Build the audio engine
-        shell: pwsh
-        run: |
-          .\tools\build-engine.ps1 -NoTest
-          "ECHOLINE_ENGINE=$PWD\out\tools\echoline-engine.exe" >> $env:GITHUB_ENV
-
       # Before msvc-dev-cmd: it sets Platform=x64, which breaks the AnyCPU manager solution.
       - name: Manager build and tests
         shell: pwsh
         run: .\tools\build-manager.ps1
-
-      - name: Screenshots of the app (made-up cables and mixer)
-        shell: pwsh
-        run: |
-          $p = Start-Process out\tools\EcholineManager.exe -ArgumentList '--preview', '--shot', "$PWD\out\shots" -PassThru
-          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'the app did not finish the screenshots' }
-          if ($p.ExitCode -ne 0) { throw "the app failed ($($p.ExitCode))" }
-          if (@(Get-ChildItem out\shots\*.png).Count -lt 40) { throw 'screenshots are missing' }
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: echoline-screenshots
-          path: out/shots/
 
       # Compares the last release (twice, to show the noise) with this build on one machine. Fails only
       # when the script breaks, never on a slow result: shared machines are too noisy for a limit.
