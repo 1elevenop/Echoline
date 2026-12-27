@@ -129,8 +129,32 @@ fn no_switch_clicks() {
         ("Strip[5].EQGain1", 12.0, 5, 0.04),
         ("Strip[5].Pan_y", -0.5, 5, 0.01),
         ("Option.LimTypeOut[0]", 1.0, 0, 0.01),
+        ("Strip[0].Reverb", 0.0, 0, 0.02),
+        ("Strip[0].PostDelay", 0.0, 0, 0.02),
+        ("Bus[0].ReturnReverb", 0.0, 0, 0.02),
+        ("Fx.Reverb.On", 0.0, 0, 0.02),
+        ("Fx.Reverb.Preset", 3.0, 0, 0.02),
+        ("Fx.Reverb.PreDelay", 500.0, 0, 0.02),
+        ("Fx.Delay.On", 0.0, 0, 0.02),
+        ("Fx.Delay.Tap[0].Time", 33.0, 0, 0.02),
+        ("Fx.Delay.Tap[1].Pan", -1.0, 0, 0.02),
+        ("Option.InternalFx", 1.0, 0, 0.02),
     ] {
-        let (mut c, mut m) = new(&[]);
+        let fx = name.contains("Reverb") || name.contains("Delay") || name.contains("Internal");
+        let on: &[(&str, f32)] = &[
+            ("Strip[0].Reverb", 8.0),
+            ("Strip[0].Delay", 8.0),
+            ("Bus[0].ReturnReverb", 7.0),
+            ("Bus[0].ReturnDelay", 7.0),
+        ];
+        let (mut c, mut m) = new(if fx && strip == 0 && !name.starts_with("Bus[0].EQ") {
+            on
+        } else {
+            &[]
+        });
+        if fx {
+            render(&mut m, &[(strip, &x)], 480); // fill the delay lines
+        }
         let mut y = channel(&render(&mut m, &[(strip, &x)], 480)[0], 0);
         c.set_by_name(name, value).unwrap();
         y.extend(channel(&render(&mut m, &[(strip, &x)], 480)[0], 0));
@@ -249,4 +273,32 @@ fn the_queue_can_fill_up_without_losing_the_newest_value() {
     assert_eq!(c.flush(), 0);
     render(&mut m, &[(0, &x)], 480);
     assert!((tone_db(&render(&mut m, &[(0, &x)], 480)[0], 0, 500.0) + 26.0).abs() < 0.02);
+}
+
+#[test]
+fn effect_sends_and_returns() {
+    // One click. The delay returns it on A2 only, 250 and 500 ms later.
+    let mut x = vec![[0.0f32; 8]; 48000];
+    x[4800] = [0.5, 0.5, 0., 0., 0., 0., 0., 0.];
+    let set = [
+        ("Strip[1].Delay", 10.0),
+        ("Strip[1].A1", 0.0),
+        ("Bus[1].ReturnDelay", 10.0),
+        ("Strip[1].Gain", -60.0),
+    ];
+    let (mut c, mut m) = new(&set);
+    // Post fader, and the fader is down: nothing.
+    assert_eq!(peak(&channel(&render(&mut m, &[(1, &x)], 480)[1], 0)), 0.0);
+    c.set_by_name("Strip[1].PostDelay", 0.0).unwrap();
+    let silent = vec![[0.0f32; 8]; 480];
+    render(&mut m, &[(1, &silent)], 480);
+    let out = render(&mut m, &[(1, &x)], 480);
+    let y = channel(&out[1], 0);
+    assert!((y[4800 + 12000] - 0.5 * 0.7079).abs() < 1e-3 && (y[4800 + 24000] - 0.5 * 0.5012).abs() < 1e-3);
+    assert_eq!(peak(&channel(&out[0], 0)), 0.0);
+    // Another strip's solo silences the send.
+    c.set_by_name("Strip[0].Solo", 1.0).unwrap();
+    render(&mut m, &[(1, &silent)], 480);
+    render(&mut m, &[(1, &vec![[0.0f32; 8]; 48000])], 480);
+    assert_eq!(peak(&channel(&render(&mut m, &[(1, &x)], 480)[1], 0)), 0.0);
 }

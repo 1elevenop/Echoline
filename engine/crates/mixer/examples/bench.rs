@@ -14,7 +14,7 @@ fn main() {
     );
     for (label, full) in [
         ("8 strips to 8 buses", false),
-        ("+ all EQ, gate, comp, look-ahead", true),
+        ("+ all EQ, dynamics, reverb, delay", true),
     ] {
         for (rate, frames) in [(48000.0f32, 128usize), (96000.0, 128), (192000.0, 256)] {
             let (mut c, mut m) = create(State::default(), rate);
@@ -23,6 +23,8 @@ fn main() {
                 let v = match p {
                     P::StripBus => 1.0,
                     P::StripComp | P::StripGate if full => 5.0,
+                    P::SendReverb | P::SendDelay | P::ReturnReverb | P::ReturnDelay if full => 5.0,
+                    P::TapOn if full => 1.0,
                     P::StripEqOn | P::StripCellOn | P::BusEqOn | P::BusCellOn | P::LimTypeIn | P::LimTypeOut
                         if full =>
                     {

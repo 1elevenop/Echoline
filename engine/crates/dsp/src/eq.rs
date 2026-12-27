@@ -52,11 +52,11 @@ impl Default for Band {
 }
 
 /// b0, b1, b2, a1, a2 with a0 = 1.
-type Coefs = [f64; 5];
+pub(crate) type Coefs = [f64; 5];
 const PASS: Coefs = [1.0, 0.0, 0.0, 0.0, 0.0];
 
 /// The filter formulas of Robert Bristow-Johnson's "Audio EQ Cookbook".
-fn coefs(b: &Band, rate: f32) -> Coefs {
+pub(crate) fn coefs(b: &Band, rate: f32) -> Coefs {
     use FilterType::*;
     let gain_only = matches!(b.kind, Peak | LowShelf | HighShelf);
     if !b.on || (gain_only && b.gain_db == 0.0) {
@@ -113,6 +113,20 @@ fn coefs(b: &Band, rate: f32) -> Coefs {
         BandPass => (alpha, 0.0, -alpha, 1.0 + alpha, -2.0 * cos, 1.0 - alpha),
     };
     [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+}
+
+/// Passes every frequency at the same level and turns the phase like a pair of 4th-order
+/// Linkwitz-Riley filters at `freq` does together.
+pub(crate) fn all_pass(freq: f32, rate: f32) -> Coefs {
+    let b = Band {
+        on: true,
+        kind: FilterType::LowPass,
+        freq,
+        gain_db: 0.0,
+        q: FRAC_1_SQRT_2,
+    };
+    let [.., a1, a2] = coefs(&b, rate);
+    [a2, a1, 1.0, a1, a2]
 }
 
 /// The gain of a set of bands at one frequency, in dB (for the EQ graph and for tests).
@@ -174,7 +188,7 @@ impl<const L: usize> Filter<L> {
 /// A filter whose setting can change while it runs: the old and the new filter run side by side
 /// and the output fades between them. Moving the coefficients instead clicks on big changes.
 #[derive(Clone)]
-struct Stage<const L: usize> {
+pub(crate) struct Stage<const L: usize> {
     now: Filter<L>,
     to: Filter<L>,
     next: [[f64; L]; 5],
@@ -183,7 +197,7 @@ struct Stage<const L: usize> {
 }
 
 impl<const L: usize> Stage<L> {
-    fn new(rate: f32) -> Self {
+    pub(crate) fn new(rate: f32) -> Self {
         let f = Filter::new();
         Self {
             next: f.c,
@@ -195,13 +209,13 @@ impl<const L: usize> Stage<L> {
     }
 
     /// Takes effect at the next block, or after the running fade.
-    fn set(&mut self, channel: usize, c: &Coefs) {
+    pub(crate) fn set(&mut self, channel: usize, c: &Coefs) {
         for k in 0..5 {
             self.next[k][channel] = c[k];
         }
     }
 
-    fn process(&mut self, block: &mut [Frame]) {
+    pub(crate) fn process(&mut self, block: &mut [Frame]) {
         if self.left == 0 && self.now.c != self.next {
             // The new filter starts empty. The old one's state would not fit it: a jump from
             // 40 Hz to 12 kHz then rings far above full scale.

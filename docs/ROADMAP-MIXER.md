@@ -16,6 +16,7 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices (M11.3) |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
+| M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
 Next: M11.3 (WASAPI devices).
 
@@ -306,20 +307,21 @@ The manual prints "RL" as the first term of R in both mix-down formulas. That lo
 | Parameter | Range | Step |
 |---|---|---|
 | `Fx.Reverb.On`, `Fx.Reverb.AB` | on/off, A/B | 15.2 |
-| `Fx.Reverb.Preset` **E** | 0..29 (10 types x 3) | 15.2 |
+| `Fx.Reverb.Preset` **E** | 0..29: 10 types (booth, room, studio, chamber, plate, club, stage, hall, arena, cathedral) x small, medium, large | 15.2 |
 | `Fx.Reverb.Dry`, `Wet` **E** | -60..0 dB | 15.2 |
 | `Fx.Reverb.PreDelay` **E** | 0..1000 ms | 15.2 |
-| `Fx.Reverb.EarlyRef` **E** | 0..10 | 15.2 |
+| `Fx.Reverb.EarlyRef` **E** | 0..10, 5 = as in the preset | 15.2 |
 | `Fx.Reverb.Decay` **E** | 0.5..2.0 x preset time | 15.2 |
-| `Fx.Reverb.EQ[0-2].*` **E** | as strip EQ | 15.2 |
+| `Fx.Reverb.EQ[0-2].f`, `gain`, `q` **E** | low shelf, middle, high shelf; ranges as strip EQ | 15.2 |
 | `Fx.Delay.On`, `Fx.Delay.AB` | on/off, A/B | 15.3 |
 | `Fx.Delay.Dry`, `Wet`, `PreDelay` **E** | as reverb | 15.3 |
-| `Fx.Delay.Feedback` **E** | 0..95 % | 15.3 |
+| `Fx.Delay.Feedback` **E** | 0..95 %, divided by the sum of the tap levels, so that it always dies away | 15.3 |
 | `Fx.Delay.Tempo`, `TimeRatio`, `AutoFit` **E** | 30..300 BPM, 0.5..2, on/off | 15.3 |
 | `Fx.Delay.Tap[0-7].On`, `Time`, `Gain`, `Pan`, `LPF`, `HPF` **E** | 0..2000 ms, -60..0 dB, -1..+1, 20..20000 Hz | 15.3 |
-| `Fx.C5.On`, `Link`, `MakeUp`, `Gain` **E** | on/off, 0..2, on/off, -24..+24 dB | 15.4 |
-| `Fx.C5.Cross[0-3]` **E** | 20..20000 Hz | 15.4 |
-| `Fx.C5.Band[0-4].*` **E** | `Comp.*` ranges, plus Limit, Speed, Solo, Mute | 15.4 |
+| `Fx.C5.On`, `Link`, `MakeUp`, `Gain` **E** | on/off, 0 = none / 1 = same value / 2 = same amount, on/off, -24..+24 dB | 15.4 |
+| `Fx.C5.Cross[0-3]` **E** | 20..20000 Hz, kept in rising order | 15.4 |
+| `Fx.C5.Band[0-4].On`, `GainIn`, `GainOut`, `Ratio`, `Threshold`, `Attack`, `Release`, `Knee` **E** | as `Comp.*` | 15.4 |
+| `Fx.C5.Band[0-4].Limit`, `Speed`, `Solo`, `Mute` **E** | -40..0 dB, 0..10, on/off, on/off | 15.4 |
 
 ### Patch, Option, Recorder, VBAN, Command
 

@@ -1,6 +1,6 @@
 //! The settings of the whole mixer, with save and load as JSON.
 
-use crate::params::{self, Id, P, ParamError};
+use crate::params::{self, Id, Kind, P, ParamError};
 use crate::{BUSES, HARDWARE_STRIPS, STRIPS};
 use serde_json::{Map, Value, json};
 
@@ -12,8 +12,8 @@ const MAX_LABEL: usize = 64;
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     values: Vec<f32>,
-    /// The EQ memory that is not in use (A or B), at the ids of the EQ cells.
-    other_eq: Vec<f32>,
+    /// The A/B memories that are not in use, at the ids of the parameters that have one.
+    other: Vec<f32>,
     pub strip_labels: [String; STRIPS],
     pub bus_labels: [String; BUSES],
 }
@@ -45,28 +45,27 @@ impl std::fmt::Display for LoadError {
 }
 impl std::error::Error for LoadError {}
 
-fn is_eq_cell(p: P) -> bool {
+/// The A/B switch that a parameter belongs to: it exists twice, and the switch swaps the two.
+fn memory_of(p: P) -> Option<P> {
+    use P::*;
+    match p {
+        StripCellOn | StripCellType | StripCellF | StripCellGain | StripCellQ => Some(StripEqAb),
+        BusTrim | BusDelay | BusCellOn | BusCellType | BusCellF | BusCellGain | BusCellQ => Some(BusEqAb),
+        ReverbPreset | ReverbDry | ReverbWet | ReverbPre | ReverbEarly | ReverbDecay | ReverbEqF | ReverbEqGain
+        | ReverbEqQ => Some(ReverbAb),
+        DelayDry | DelayWet | DelayPre | DelayFeedback | DelayTempo | DelayRatio | TapOn | TapTime | TapGain
+        | TapPan | TapLowPass | TapHighPass => Some(DelayAb),
+        _ => None,
+    }
+}
+
+/// Settings of the 5-band compressor that "Link" moves together.
+fn is_linked(p: P) -> bool {
     use P::*;
     matches!(
         p,
-        StripCellOn
-            | StripCellType
-            | StripCellF
-            | StripCellGain
-            | StripCellQ
-            | BusTrim
-            | BusDelay
-            | BusCellOn
-            | BusCellType
-            | BusCellF
-            | BusCellGain
-            | BusCellQ
+        C5BandOn | C5GainIn | C5GainOut | C5Ratio | C5Threshold | C5Attack | C5Release | C5Knee | C5Limit | C5Speed
     )
-}
-
-fn is_strip_cell(p: P) -> bool {
-    use P::*;
-    matches!(p, StripCellOn | StripCellType | StripCellF | StripCellGain | StripCellQ)
 }
 
 impl Default for State {
@@ -75,7 +74,7 @@ impl Default for State {
             .map(|id| params::decode(id).0.family().default)
             .collect();
         let mut s = Self {
-            other_eq: values.clone(),
+            other: values.clone(),
             values,
             strip_labels: Default::default(),
             bus_labels: Default::default(),
@@ -91,9 +90,26 @@ impl Default for State {
                     for (k, f) in [60.0, 200.0, 600.0, 2000.0, 6000.0, 12000.0].into_iter().enumerate() {
                         let id = usize::from(p.id(&[i, c, k]));
                         s.values[id] = f;
-                        s.other_eq[id] = f;
+                        s.other[id] = f;
                     }
                 }
+            }
+        }
+        for (p, starts) in [
+            (P::ReverbEqF, &[150.0, 1000.0, 6000.0][..]),
+            (P::ReverbEqQ, &[0.707, 1.0, 0.707]),
+            (P::TapOn, &[1.0, 1.0]),
+            (
+                P::TapTime,
+                &[250.0, 500.0, 750.0, 1000.0, 1250.0, 1500.0, 1750.0, 2000.0],
+            ),
+            (P::TapGain, &[-3.0, -6.0, -9.0, -12.0, -15.0, -18.0, -21.0, -24.0]),
+            (P::C5Cross, &[100.0, 500.0, 2000.0, 7000.0]),
+        ] {
+            for (k, &v) in starts.iter().enumerate() {
+                let id = usize::from(p.id(&[k]));
+                s.values[id] = v;
+                s.other[id] = v;
             }
         }
         s
@@ -116,14 +132,36 @@ impl State {
         match p {
             P::StripComp => self.comp_knob(i, value, &mut changed),
             P::StripGate => self.gate_knob(i, value, &mut changed),
-            P::StripEqAb | P::BusEqAb if old != value => {
+            P::StripEqAb | P::BusEqAb | P::ReverbAb | P::DelayAb if old != value => {
+                let by_index = matches!(p, P::StripEqAb | P::BusEqAb);
                 for id in 0..self.values.len() as Id {
-                    let (cell, [j, ..]) = params::decode(id);
-                    if j == i && is_eq_cell(cell) && is_strip_cell(cell) == (p == P::StripEqAb) {
+                    let (q, [j, ..]) = params::decode(id);
+                    if memory_of(q) == Some(p) && (!by_index || j == i) {
                         let n = usize::from(id);
-                        let other = std::mem::replace(&mut self.other_eq[n], self.values[n]);
+                        let other = std::mem::replace(&mut self.other[n], self.values[n]);
                         self.put(id, other, &mut changed);
                     }
+                }
+            }
+            // A new tempo keeps the rhythm: every tap moves with it.
+            P::DelayTempo if self.get(P::DelayAutoFit.id(&[])) != 0.0 => {
+                for k in 0..8 {
+                    let id = P::TapTime.id(&[k]);
+                    let ms = self.get(id) * old / value;
+                    self.put(id, ms.min(P::TapTime.family().max), &mut changed);
+                }
+            }
+            p if is_linked(p) => {
+                let link = self.get(P::C5Link.id(&[]));
+                let f = p.family();
+                for k in (0..5).filter(|&k| k != i && link != 0.0) {
+                    let id = p.id(&[k]);
+                    let v = if link == 1.0 || f.kind == Kind::Bool {
+                        value
+                    } else {
+                        self.get(id) + value - old
+                    };
+                    self.put(id, v.clamp(f.min, f.max), &mut changed);
                 }
             }
             _ => {}
@@ -175,7 +213,7 @@ impl State {
         let new = Self::default();
         let diff = |values: &[f32], new: &[f32], cells_only: bool| -> Map<String, Value> {
             (0..values.len() as Id)
-                .filter(|&id| !cells_only || is_eq_cell(params::decode(id).0))
+                .filter(|&id| !cells_only || memory_of(params::decode(id).0).is_some())
                 .filter(|&id| values[usize::from(id)] != new[usize::from(id)])
                 .map(|id| (params::name(id), number(values[usize::from(id)])))
                 .collect()
@@ -199,7 +237,7 @@ impl State {
             "version": FILE_VERSION,
             "labels": labels,
             "params": diff(&self.values, &new.values, false),
-            "otherEq": diff(&self.other_eq, &new.other_eq, true),
+            "other": diff(&self.other, &new.other, true),
         });
         serde_json::to_string_pretty(&v).expect("plain JSON values")
     }
@@ -216,15 +254,15 @@ impl State {
             _ => return Err(LoadError::Bad("version".into())),
         }
         let mut s = Self::default();
-        for (key, cells_only) in [("params", false), ("otherEq", true)] {
+        for (key, cells_only) in [("params", false), ("other", true)] {
             for (name, value) in object(&v, key)? {
                 let id = params::find(name).ok_or_else(|| LoadError::Param(ParamError::Unknown(name.clone())))?;
-                if cells_only && !is_eq_cell(params::decode(id).0) {
+                if cells_only && !memory_of(params::decode(id).0).is_some() {
                     return Err(LoadError::Bad(name.clone()));
                 }
                 let x = value.as_f64().ok_or_else(|| LoadError::Bad(name.clone()))? as f32;
                 params::check(id, x).map_err(LoadError::Param)?;
-                let to = if cells_only { &mut s.other_eq } else { &mut s.values };
+                let to = if cells_only { &mut s.other } else { &mut s.values };
                 to[usize::from(id)] = x;
             }
         }
@@ -315,7 +353,7 @@ mod tests {
         assert!(err("{}").contains("not an Echoline"));
         let file = |version: u32, params: &str| {
             format!(
-                r#"{{"kind":"echoline-mixer","version":{version},"labels":{{}},"params":{{{params}}},"otherEq":{{}}}}"#
+                r#"{{"kind":"echoline-mixer","version":{version},"labels":{{}},"params":{{{params}}},"other":{{}}}}"#
             )
         };
         assert!(err(&file(2, "")).contains("newer Echoline"));
@@ -338,6 +376,44 @@ mod tests {
         assert_eq!(get(&s, "Strip[1].Gate.Threshold"), -20.0);
         set(&mut s, "Strip[1].Comp", 0.0);
         assert_eq!(get(&s, "Strip[1].Comp.Ratio"), 1.0);
+    }
+
+    #[test]
+    fn tempo_moves_the_taps_only_with_auto_fit() {
+        let mut s = State::default();
+        set(&mut s, "Fx.Delay.Tempo", 60.0);
+        assert_eq!(get(&s, "Fx.Delay.Tap[0].Time"), 500.0);
+        assert_eq!(get(&s, "Fx.Delay.Tap[7].Time"), 2000.0);
+        set(&mut s, "Fx.Delay.AutoFit", 0.0);
+        set(&mut s, "Fx.Delay.Tempo", 120.0);
+        assert_eq!(get(&s, "Fx.Delay.Tap[0].Time"), 500.0);
+    }
+
+    #[test]
+    fn linked_bands() {
+        let mut s = State::default();
+        set(&mut s, "Fx.C5.Band[1].Threshold", -30.0);
+        assert_eq!(get(&s, "Fx.C5.Band[0].Threshold"), -24.0);
+        set(&mut s, "Fx.C5.Link", 2.0);
+        set(&mut s, "Fx.C5.Band[1].Threshold", -10.0);
+        assert_eq!(get(&s, "Fx.C5.Band[0].Threshold"), -4.0);
+        set(&mut s, "Fx.C5.Link", 1.0);
+        set(&mut s, "Fx.C5.Band[4].Ratio", 5.0);
+        assert_eq!(get(&s, "Fx.C5.Band[0].Ratio"), 5.0);
+    }
+
+    #[test]
+    fn effect_memories() {
+        let mut s = State::default();
+        set(&mut s, "Fx.Reverb.Preset", 3.0);
+        set(&mut s, "Fx.Reverb.AB", 1.0);
+        assert_eq!(
+            (get(&s, "Fx.Reverb.Preset"), get(&s, "Fx.Delay.Tap[0].Time")),
+            (22.0, 250.0)
+        );
+        let mut s = State::from_json(&s.to_json()).unwrap();
+        set(&mut s, "Fx.Reverb.AB", 0.0);
+        assert_eq!(get(&s, "Fx.Reverb.Preset"), 3.0);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! The audio thread's half: strips, routing and buses.
 //!
 //! Strip:  input → gate → compressor → EQ → channel tools → limiter → fader and mute → buses
-//! Bus:    sum (or composite patch) → mode → EQ, trim, delay → mono/swap → fader and mute → limiter
+//! Effects: strip sends → reverb, and delay or 5-band compressor → bus returns
+//! Bus:    sum (or composite patch) + effect returns → mode → EQ, trim, delay → mono/swap → fader and mute → limiter
 //!
 //! Nothing here allocates, locks or calls the system after [`Mixer::new`].
 
@@ -11,8 +12,11 @@ use crate::state::State;
 use crate::{BUSES, HARDWARE_STRIPS, STRIPS};
 use echoline_dsp::dynamics::{CompSettings, Compressor, Gate, GateSettings, Limiter, LimiterKind};
 use echoline_dsp::eq::{Band, Eq, FilterType, ToneControl};
-use echoline_dsp::gain::{ChannelDelay, Ramp, db_to_gain, fader_to_gain};
+use echoline_dsp::gain::{ChannelDelay, Ramp, db_to_gain, fader_to_gain, knob_to_gain};
 use echoline_dsp::matrix::{self, BusMode, Matrix, MatrixStage};
+use echoline_dsp::multiband::{BandSettings, Multiband};
+use echoline_dsp::multitap::{DelaySettings, MultiTap, TapSettings};
+use echoline_dsp::reverb::Reverb;
 use echoline_dsp::{CHANNELS, Frame};
 use rtrb::Consumer;
 use std::sync::Arc;
@@ -47,6 +51,10 @@ struct Strip {
     send: [Ramp; BUSES],
     /// Fader and mute without a submix, for the meter and the post-fader patch.
     fader: Ramp,
+    /// Reverb and delay: the knob, "post fader", and the gains of the two ways.
+    fx_knob: [f32; 2],
+    fx_post: [bool; 2],
+    fx_send: [[Ramp; 2]; 2],
 }
 
 struct Bus {
@@ -61,11 +69,25 @@ struct Bus {
     gain: f32,
     mute: bool,
     limit_db: f32,
+    fx_return: [Ramp; 2],
+}
+
+/// The internal effects. The delay and the 5-band compressor share one send and return.
+struct Effects {
+    reverb: Reverb,
+    delay: MultiTap,
+    multiband: Multiband,
+    /// 0 = delay, 1 = compressor.
+    use_multiband: Ramp,
+    /// Inputs, then outputs, of this piece: reverb, delay or compressor.
+    block: [Block; 2],
+    spare: Block,
 }
 
 pub struct Mixer {
     strips: Vec<Strip>,
     buses: Vec<Bus>,
+    fx: Box<Effects>,
     /// Composite patch: 0 = the bus's own channel, 1.. = an input channel.
     patch: [usize; CHANNELS],
     post_patch: bool,
@@ -136,6 +158,9 @@ impl Mixer {
                 pan: (0.0, 0.0),
                 send: [Ramp::new(0.0, rate); BUSES],
                 fader: Ramp::new(0.0, rate),
+                fx_knob: [0.0; 2],
+                fx_post: [true; 2],
+                fx_send: [[Ramp::new(0.0, rate); 2]; 2],
             })
             .collect();
         let buses = (0..BUSES)
@@ -151,11 +176,20 @@ impl Mixer {
                 gain: 0.0,
                 mute: false,
                 limit_db: 0.0,
+                fx_return: [Ramp::new(0.0, rate); 2],
             })
             .collect();
         let mut m = Self {
             strips,
             buses,
+            fx: Box::new(Effects {
+                reverb: Reverb::new(rate),
+                delay: MultiTap::new(rate),
+                multiband: Multiband::new(rate),
+                use_multiband: Ramp::new(0.0, rate),
+                block: [SILENT; 2],
+                spare: SILENT,
+            }),
             patch: [0; CHANNELS],
             post_patch: false,
             out_limiter: true,
@@ -188,6 +222,7 @@ impl Mixer {
             for i in 0..STRIPS {
                 self.strip(i, &inputs[i][at..at + n]);
             }
+            self.effects(n);
             for b in 0..BUSES {
                 self.bus(b, &mut outputs[b][at..at + n]);
             }
@@ -227,6 +262,42 @@ impl Mixer {
         self.meters.put_strip_out(i, &peaks(y));
     }
 
+    fn effects(&mut self, n: usize) {
+        let fx = &mut *self.fx;
+        for (k, x) in fx.block.iter_mut().enumerate() {
+            x[..n].fill([0.0; CHANNELS]);
+            for (i, s) in self.strips[..HARDWARE_STRIPS].iter_mut().enumerate() {
+                s.fx_send[k][0].mix_into(&self.pre[i][..n], &mut x[..n]);
+                s.fx_send[k][1].mix_into(&self.post[i][..n], &mut x[..n]);
+            }
+        }
+        // The strip tools can fill all channels; the effects are stereo.
+        for f in fx.block.iter_mut().flat_map(|x| &mut x[..n]) {
+            f[2..].fill(0.0);
+        }
+        let [reverb, second] = &mut fx.block;
+        fx.reverb.process(&mut reverb[..n]);
+        let (x, y) = (&mut second[..n], &mut fx.spare[..n]);
+        if fx.use_multiband.is_off() {
+            fx.delay.process(x);
+        } else if fx.use_multiband.settled() {
+            fx.multiband.process(x);
+            // The delay's echoes must not wait inside it for the next switch.
+            y.fill([0.0; CHANNELS]);
+            fx.delay.process(y);
+        } else {
+            y.copy_from_slice(x);
+            fx.delay.process(x);
+            fx.multiband.process(y);
+            for (a, b) in x.iter_mut().zip(y) {
+                let k = fx.use_multiband.advance();
+                for c in 0..2 {
+                    a[c] += k * (b[c] - a[c]);
+                }
+            }
+        }
+    }
+
     fn bus(&mut self, b: usize, out: &mut [Frame]) {
         let n = out.len();
         let bus = &mut self.buses[b];
@@ -245,6 +316,9 @@ impl Mixer {
                     }
                 }
             }
+        }
+        for (ramp, x) in bus.fx_return.iter_mut().zip(&self.fx.block) {
+            ramp.mix_into(&x[..n], out);
         }
         bus.mode.process(out);
         bus.eq.process(out);
@@ -280,6 +354,13 @@ impl Mixer {
             let heard = !s.mute && (!solo || s.solo);
             let gain = if heard { fader_to_gain(s.gain) } else { 0.0 };
             s.fader.set(gain);
+            // A pre-fader send ignores the fader and mute, but not another strip's solo.
+            let audible = f32::from(u8::from(!solo || s.solo));
+            for k in 0..2 {
+                let g = knob_to_gain(s.fx_knob[k]);
+                s.fx_send[k][0].set(if s.fx_post[k] { 0.0 } else { g * audible });
+                s.fx_send[k][1].set(if s.fx_post[k] { g } else { 0.0 });
+            }
             for b in 0..BUSES {
                 s.send[b].set(if s.on_bus[b] {
                     gain * fader_to_gain(s.layer[b])
@@ -315,7 +396,74 @@ impl Mixer {
             P::StripMid => self.strips[i].tone.set(1, v),
             P::StripTreble => self.strips[i].tone.set(2, v),
             // The simple knobs and A/B act through the detailed settings (State::set).
-            P::StripComp | P::StripGate | P::StripEqAb | P::BusEqAb => {}
+            P::StripComp | P::StripGate | P::StripEqAb | P::BusEqAb | P::ReverbAb | P::DelayAb => {}
+            P::DelayTempo | P::DelayAutoFit | P::C5Link => {}
+            P::SendReverb => self.strips[i].fx_knob[0] = v,
+            P::SendDelay => self.strips[i].fx_knob[1] = v,
+            P::PostReverb => self.strips[i].fx_post[0] = on,
+            P::PostDelay => self.strips[i].fx_post[1] = on,
+            P::ReturnReverb => self.buses[i].fx_return[0].set(knob_to_gain(v)),
+            P::ReturnDelay => self.buses[i].fx_return[1].set(knob_to_gain(v)),
+            P::InternalFx => self.fx.use_multiband.set(v),
+            P::ReverbOn
+            | P::ReverbPreset
+            | P::ReverbDry
+            | P::ReverbWet
+            | P::ReverbPre
+            | P::ReverbEarly
+            | P::ReverbDecay
+            | P::ReverbEqF
+            | P::ReverbEqGain
+            | P::ReverbEqQ => {
+                let mut s = self.fx.reverb.settings();
+                match p {
+                    P::ReverbOn => s.on = on,
+                    P::ReverbPreset => s.preset = v as usize,
+                    P::ReverbDry => s.dry_db = v,
+                    P::ReverbWet => s.wet_db = v,
+                    P::ReverbPre => s.pre_ms = v,
+                    P::ReverbEarly => s.early = v,
+                    P::ReverbDecay => s.decay = v,
+                    P::ReverbEqF => s.eq[i].0 = v,
+                    P::ReverbEqGain => s.eq[i].1 = v,
+                    _ => s.eq[i].2 = v,
+                }
+                self.fx.reverb.set(s);
+            }
+            P::DelayOn => self.delay(|s| s.on = on),
+            P::DelayDry => self.delay(|s| s.dry_db = v),
+            P::DelayWet => self.delay(|s| s.wet_db = v),
+            P::DelayPre => self.delay(|s| s.pre_ms = v),
+            P::DelayFeedback => self.delay(|s| s.feedback = v),
+            P::DelayRatio => self.delay(|s| s.ratio = v),
+            P::TapOn => self.tap(i, |t| t.on = on),
+            P::TapTime => self.tap(i, |t| t.ms = v),
+            P::TapGain => self.tap(i, |t| t.gain_db = v),
+            P::TapPan => self.tap(i, |t| t.pan = v),
+            P::TapLowPass => self.tap(i, |t| t.low_pass = v),
+            P::TapHighPass => self.tap(i, |t| t.high_pass = v),
+            P::C5On | P::C5MakeUp | P::C5Gain | P::C5Cross => {
+                let mut s = self.fx.multiband.settings();
+                match p {
+                    P::C5On => s.on = on,
+                    P::C5MakeUp => s.make_up = on,
+                    P::C5Gain => s.gain_db = v,
+                    _ => s.cross[i] = v,
+                }
+                self.fx.multiband.set(s);
+            }
+            P::C5BandOn => self.c5(i, |b| b.on = on),
+            P::C5GainIn => self.c5(i, |b| b.comp.gain_in_db = v),
+            P::C5GainOut => self.c5(i, |b| b.comp.gain_out_db = v),
+            P::C5Ratio => self.c5(i, |b| b.comp.ratio = v),
+            P::C5Threshold => self.c5(i, |b| b.comp.threshold_db = v),
+            P::C5Attack => self.c5(i, |b| b.comp.attack_ms = v),
+            P::C5Release => self.c5(i, |b| b.comp.release_ms = v),
+            P::C5Knee => self.c5(i, |b| b.comp.knee = v),
+            P::C5Limit => self.c5(i, |b| b.limit_db = v),
+            P::C5Speed => self.c5(i, |b| b.speed = v),
+            P::C5Solo => self.c5(i, |b| b.solo = on),
+            P::C5Mute => self.c5(i, |b| b.mute = on),
             P::CompGainIn => self.comp(i, |s| s.gain_in_db = v),
             P::CompGainOut => self.comp(i, |s| s.gain_out_db = v),
             P::CompRatio => self.comp(i, |s| s.ratio = v),
@@ -382,6 +530,22 @@ impl Mixer {
             }
             s.tools.set(m.then(&matrix::pan_surround(s.pan.0, s.pan.1)));
         }
+    }
+
+    fn delay(&mut self, change: impl FnOnce(&mut DelaySettings)) {
+        let mut s = self.fx.delay.settings();
+        change(&mut s);
+        self.fx.delay.set(s);
+    }
+
+    fn tap(&mut self, k: usize, change: impl FnOnce(&mut TapSettings)) {
+        self.delay(|s| change(&mut s.taps[k]));
+    }
+
+    fn c5(&mut self, k: usize, change: impl FnOnce(&mut BandSettings)) {
+        let mut s = self.fx.multiband.settings();
+        change(&mut s.bands[k]);
+        self.fx.multiband.set(s);
     }
 
     fn comp(&mut self, i: usize, change: impl FnOnce(&mut CompSettings)) {

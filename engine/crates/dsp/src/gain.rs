@@ -64,6 +64,11 @@ impl Ramp {
         }
     }
 
+    /// Ends a running change at once. Only for paths that carry silence.
+    pub fn finish(&mut self) {
+        *self = self.restarted(self.target);
+    }
+
     pub fn settled(&self) -> bool {
         self.left == 0
     }
@@ -130,6 +135,88 @@ impl Ramp {
     }
 }
 
+/// Effect knobs go from 0 (silence) to 10 (full level). 5 is -12 dB.
+pub fn knob_to_gain(knob: f32) -> f32 {
+    (knob * 0.1).powi(2)
+}
+
+/// Where a delay line is read. A new position fades in, so a change does not click.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Tap {
+    now: usize,
+    to: usize,
+    next: usize,
+    fade: u32,
+}
+
+impl Tap {
+    pub fn set(&mut self, frames: usize) {
+        self.next = frames;
+    }
+
+    /// Jumps to the new position. Only while the line is silent.
+    pub fn finish(&mut self) {
+        self.now = self.next;
+        self.fade = 0;
+    }
+
+    /// `line[at]` is the newest value; `fade_frames` is the length of a change.
+    #[inline]
+    pub fn read(&mut self, line: &[[f32; 2]], at: usize, fade_frames: u32) -> [f32; 2] {
+        if self.fade == 0 && self.now != self.next {
+            self.fade = fade_frames;
+            self.to = self.next;
+        }
+        let get = |d: usize| line[if at >= d { at - d } else { at + line.len() - d }];
+        let old = get(self.now);
+        if self.fade == 0 {
+            return old;
+        }
+        let k = self.fade as f32 / fade_frames as f32;
+        let new = get(self.to);
+        self.fade -= 1;
+        if self.fade == 0 {
+            self.now = self.to;
+        }
+        [new[0] + k * (old[0] - new[0]), new[1] + k * (old[1] - new[1])]
+    }
+}
+
+/// Lets an effect stop working when it has been silent long enough to be empty.
+pub(crate) struct Sleep {
+    quiet: usize,
+    after: usize,
+}
+
+impl Sleep {
+    pub fn new(after: usize) -> Self {
+        Self {
+            quiet: usize::MAX / 2,
+            after,
+        }
+    }
+
+    fn silent(block: &[Frame], level: f32) -> bool {
+        block.iter().all(|f| f[0].abs() <= level && f[1].abs() <= level)
+    }
+
+    /// True when the effect may skip this block.
+    pub fn sleeps(&mut self, input: &[Frame]) -> bool {
+        if !Self::silent(input, 0.0) {
+            self.quiet = 0;
+        }
+        self.quiet > self.after
+    }
+
+    pub fn note_output(&mut self, output: &[Frame]) {
+        self.quiet = if Self::silent(output, 1e-6) {
+            self.quiet + output.len()
+        } else {
+            0
+        };
+    }
+}
+
 /// A delay per channel, up to a fixed maximum. A change fades from the old delay to the new one.
 pub struct ChannelDelay {
     line: Vec<Frame>,
@@ -157,6 +244,12 @@ impl ChannelDelay {
 
     pub fn set(&mut self, channel: usize, frames: usize) {
         self.next[channel] = frames.min(self.line.len() - 1);
+    }
+
+    /// Jumps to the new delays. Only while the line is silent.
+    pub fn finish(&mut self) {
+        self.now = self.next;
+        self.fade = [0; CHANNELS];
     }
 
     pub fn process(&mut self, block: &mut [Frame]) {

@@ -318,6 +318,12 @@ impl Limiter {
         }
     }
 
+    /// How fast the gain comes back after a peak. The default is 60 ms.
+    pub fn set_release(&mut self, ms: f32, rate: f32) {
+        self.release = pole(ms, rate);
+        self.ahead.release = self.release;
+    }
+
     pub fn latency_frames(&self) -> usize {
         if self.want == LimiterKind::LookAhead {
             self.ahead.len - 1

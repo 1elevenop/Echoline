@@ -20,3 +20,6 @@ pub mod dynamics;
 pub mod eq;
 pub mod gain;
 pub mod matrix;
+pub mod multiband;
+pub mod multitap;
+pub mod reverb;
