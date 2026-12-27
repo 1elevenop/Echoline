@@ -47,7 +47,9 @@ try {
     $r = Invoke-Command -Session $session -ArgumentList $cmd, $user {
         param($a, $u)
         Remove-Item C:\vcable\perf\result.json -ErrorAction SilentlyContinue
-        $t = & powershell -NoProfile -ExecutionPolicy Bypass -File C:\vcable\run-interactive.ps1 -Exe powershell.exe -Arguments $a -User $u 2>&1 | Out-String
+        # Called directly: Windows PowerShell loses the quotes in $a when it starts another powershell.exe.
+        Set-ExecutionPolicy -Scope Process Bypass -Force
+        $t = & C:\vcable\run-interactive.ps1 -Exe powershell.exe -Arguments $a -User $u 2>&1 | Out-String
         [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t; Done = (Test-Path C:\vcable\perf\result.json) }
     }
     Write-Host $r.Text

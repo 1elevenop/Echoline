@@ -3,13 +3,15 @@
 # A step that fails does not stop the others. Installs no driver on this PC.
 #
 #   .\tools\pc-checks.ps1            # everything
+#   .\tools\pc-checks.ps1 -OnlyVM    # build here, test only in the VM
 #   .\tools\pc-checks.ps1 -NoVM      # only this PC
 #
-# During the run, app windows open and close, and the sound device is taken for a few seconds.
-# The engine plays only silence. The VM must be signed in for its app speed step.
+# Without -OnlyVM, app windows open and close on this PC, and its sound device is taken for a few
+# seconds (the engine plays only silence). The VM steps "vm-engine" and "vm-app-speed" need somebody
+# signed in to the VM window.
 # Report: out\pc-report\summary.txt, and one log per step next to it.
 #Requires -RunAsAdministrator
-param([switch]$NoVM, [string]$VMName = 'VCable-Test')
+param([switch]$NoVM, [switch]$OnlyVM, [string]$VMName = 'VCable-Test')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'out\pc-report'
@@ -57,7 +59,7 @@ $engine = $false
 if (Get-Command cargo -ErrorAction SilentlyContinue) { $engine = Step 'build-engine' 30 '.\tools\build-engine.ps1' }
 else { Note 'build-engine   SKIPPED: Rust is not installed (winget install Rustlang.Rustup, then a new window)' }
 
-if ($engine) {
+if ($engine -and -not $OnlyVM) {
     $null = Step 'client-engine' 10 @'
 $env:ECHOLINE_ENGINE = (Resolve-Path out\tools\echoline-engine.exe).Path
 dotnet test manager\Echoline.Tests --nologo --filter "FullyQualifiedName~EngineClient"
@@ -69,7 +71,8 @@ cargo test -p echoline-engine --release --locked --test program sound -- --nocap
 '@
 }
 
-if (Get-Process EcholineManager -ErrorAction SilentlyContinue) { Note 'app-speed      SKIPPED: Echoline is open. Close it (tray icon > Exit) and run this again.' }
+if ($OnlyVM) { Note 'this PC        SKIPPED: -OnlyVM' }
+elseif (Get-Process EcholineManager -ErrorAction SilentlyContinue) { Note 'app-speed      SKIPPED: Echoline is open. Close it (tray icon > Exit) and run this again.' }
 elseif ($app -and $old) { $null = Step 'app-speed' 15 ".\tools\perf-baseline.ps1 -Exe '$old', '$old', '$new' -Preview; `$LASTEXITCODE = 0" }
 else { Note 'app-speed      SKIPPED: a build is missing' }
 
@@ -79,6 +82,7 @@ else {
     if (-not $vm) { Note "VM             SKIPPED: there is no VM named $VMName" }
     else {
         if ($vm.State -ne 'Running') { Start-VM -Name $VMName; Write-Host 'Starting the VM...'; Start-Sleep 90 }
+        if ($engine) { $null = Step 'vm-engine' 15 ".\tools\engine-in-vm.ps1 -VMName '$VMName'" }
         $null = Step 'vm-latency' 20 ".\tools\latency-in-vm.ps1 -VMName '$VMName'"
         $null = Step 'vm-latency-3ms' 20 ".\tools\latency-in-vm.ps1 -VMName '$VMName' -PeriodMs 3"
         if ($app -and $old) { $null = Step 'vm-app-speed' 25 ".\tools\perf-in-vm.ps1 -VMName '$VMName' -Exe '$old', '$new'; `$LASTEXITCODE = 0" }
@@ -86,8 +90,8 @@ else {
 }
 
 # The numbers, so that summary.txt alone tells the result.
-foreach ($name in 'sound', 'app-speed', 'vm-latency', 'vm-latency-3ms', 'vm-app-speed') {
+foreach ($name in 'sound', 'app-speed', 'vm-engine', 'vm-latency', 'vm-latency-3ms', 'vm-app-speed') {
     $log = Join-Path $out "$name.log"
-    if (Test-Path $log) { Note "`n---- $name"; Get-Content $log | Select-Object -Last 32 | ForEach-Object { Note $_ } }
+    if (Test-Path $log) { Note "`n---- $name"; Get-Content $log | Select-Object -Last 60 | ForEach-Object { Note $_ } }
 }
 Write-Host "`nDone. Report: $out\summary.txt"
