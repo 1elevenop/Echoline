@@ -50,10 +50,11 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "get" => &["name", "names"],
         "set" => &["name", "value"],
         "label" => &["slot", "text"],
-        "open" => &["slot", "id", "exclusive", "periodMs"],
+        "open" => &["slot", "id", "exclusive", "periodMs", "asio", "rate", "frames"],
         "load" => &["settings"],
         "record" => &["action"],
         "recorder" => &["folder"],
+        "asio" => &["action"],
         _ => return Err(format!("There is no command '{verb}'.")),
     };
     // A field we do not know is a mistake or from a newer app. Ignoring it would hide that.
@@ -106,7 +107,13 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
             let choice = match r.get("id") {
                 None => return Err("'id' must be a device id, or null for no device.".into()),
                 Some(Value::Null) => None,
-                Some(_) => Some(DeviceChoice::from_json(&v)?),
+                Some(_) => {
+                    let c = DeviceChoice::from_json(&v)?;
+                    if c.asio && s != FIRST_BUS {
+                        return Err("Only Bus[0] (A1) can use an ASIO device.".into());
+                    }
+                    Some(c)
+                }
             };
             e.choose(s, choice);
             Ok(Value::Null)
@@ -137,6 +144,13 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
             e.set_recording_folder(check_folder(folder)?);
             Ok(Value::Null)
         }
+        "asio" => {
+            match text(r, "action")? {
+                "panel" => e.asio_control_panel()?,
+                a => return Err(format!("There is no action '{a}'. Use panel.")),
+            }
+            Ok(Value::Null)
+        }
         "stop" => {
             e.ask_to_stop();
             Ok(Value::Null)
@@ -147,6 +161,7 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
 
 #[cfg(windows)]
 fn devices() -> Result<Value, String> {
+    use echoline_io::asio::win::list as list_asio;
     use echoline_io::wasapi::{Direction, com, list};
     let r = com()
         .and_then(|_com| list())
@@ -155,10 +170,47 @@ fn devices() -> Result<Value, String> {
         .into_iter()
         .map(|d| json!({ "id": d.id, "name": d.name, "input": d.direction == Direction::Input, "default": d.default }))
         .collect();
-    Ok(json!({ "devices": all }))
+    let asio: Vec<Value> = list_asio()
+        .into_iter()
+        .map(|d| json!({ "id": d.clsid, "name": d.name }))
+        .collect();
+    Ok(json!({ "devices": all, "asio": asio }))
 }
 
 #[cfg(not(windows))]
 fn devices() -> Result<Value, String> {
-    Ok(json!({ "devices": [] }))
+    Ok(json!({ "devices": [], "asio": [] }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_and_asio_commands_validate_inputs() {
+        let dir = std::env::temp_dir().join(format!("echoline-req-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (e, _) = Engine::start(&dir).unwrap();
+
+        let bad_slot = answer(&e, r#"{"verb":"open","slot":"Strip[0]","id":"{x}","asio":true}"#);
+        assert!(bad_slot.contains("\"ok\":false"), "{bad_slot}");
+
+        let panel = answer(&e, r#"{"verb":"asio","action":"panel"}"#);
+        assert!(panel.contains("\"ok\":false"), "{panel}");
+
+        let devs = answer(&e, r#"{"verb":"devices"}"#);
+        assert!(devs.contains("\"asio\":"), "{devs}");
+
+        let ok = answer(
+            &e,
+            r#"{"verb":"open","slot":"Bus[0]","id":"{x}","asio":true,"rate":96000,"frames":128}"#,
+        );
+        assert!(ok.contains("\"ok\":true"), "{ok}");
+        let bus0 = e.saved().devices[FIRST_BUS].clone().unwrap();
+        assert!(bus0.asio);
+        assert_eq!((bus0.rate, bus0.frames), (Some(96000), Some(128)));
+
+        drop(e);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

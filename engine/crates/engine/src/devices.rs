@@ -1,8 +1,10 @@
 //! The threads that run WASAPI devices.
 
+use crate::asio::{AsioConfig, run_asio_clock};
 use crate::config::{DeviceChoice, FIRST_BUS};
 use crate::core::{Shared, SlotStatus, lock, run_internal_clock};
 use crate::graph::{Graph, SlotEnd};
+use echoline_io::asio::win::open_com;
 use echoline_io::link::{LinkReader, LinkStats, LinkWriter, link};
 use echoline_io::wasapi::{AudioThread, Input, Options, Output};
 use std::sync::Arc;
@@ -122,6 +124,26 @@ pub fn clock_thread(s: &Shared, mut graph: Graph) {
             run_internal_clock(s, &mut graph, generation, None);
             continue;
         };
+        if choice.asio {
+            let _ = s.marker.mark(&choice.id);
+            let cfg = AsioConfig {
+                want_rate: choice.rate.map(f64::from),
+                want_frames: choice.frames,
+                ..Default::default()
+            };
+            let clsid = choice.id.clone();
+            let open = Box::new(move |r, f| unsafe { open_com(&clsid, std::ptr::null_mut(), r, f) });
+            let (returned, outcome) = run_asio_clock(s, graph, generation, open, cfg, Some(&s.asio));
+            graph = returned;
+            if outcome.clean_stop {
+                s.marker.clear();
+            }
+            if let Err(e) = outcome.result {
+                s.set_status(slot, &e);
+                run_internal_clock(s, &mut graph, generation, None);
+            }
+            continue;
+        }
         let r = (|| -> windows::core::Result<()> {
             let mut device = Output::open(&choice.id, &options(&choice))?;
             let rate = device.format().rate;

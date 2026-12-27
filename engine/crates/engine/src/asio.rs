@@ -368,7 +368,7 @@ fn stop_driver(
     local: &mut Option<Graph>,
     controller: Option<&AsioController>,
     stop_timeout: Duration,
-) {
+) -> bool {
     if let Some(c) = controller {
         c.set(None);
     }
@@ -394,6 +394,14 @@ fn stop_driver(
     if finished && let Some(t) = thread {
         let _ = t.join();
     }
+    finished
+}
+
+#[derive(Debug)]
+pub struct AsioOutcome {
+    /// False if `driver.stop` or `control_panel` hung so the thread had to be detached.
+    pub clean_stop: bool,
+    pub result: Result<(), String>,
 }
 
 /// Runs A1 on an ASIO driver until the choice changes, the engine stops, or the driver fails.
@@ -405,12 +413,20 @@ pub fn run_asio_clock(
     open: OpenDriver,
     cfg: AsioConfig,
     controller: Option<&AsioController>,
-) -> (Graph, Result<(), String>) {
+) -> (Graph, AsioOutcome) {
     let slot = FIRST_BUS;
     let me = &s.slots[slot];
     let wake = match Wake::new() {
         Ok(w) => w,
-        Err(e) => return (graph, Err(e.text)),
+        Err(e) => {
+            return (
+                graph,
+                AsioOutcome {
+                    clean_stop: true,
+                    result: Err(e.text),
+                },
+            );
+        }
     };
     let state = Arc::new(DriverState {
         graph: GraphSlot::new(),
@@ -428,7 +444,15 @@ pub fn run_asio_clock(
         .spawn(move || driver_thread(s_thread, open, cfg))
     {
         Ok(t) => Some(t),
-        Err(e) => return (graph, Err(format!("ASIO thread failed: {e}"))),
+        Err(e) => {
+            return (
+                graph,
+                AsioOutcome {
+                    clean_stop: true,
+                    result: Err(format!("ASIO thread failed: {e}")),
+                },
+            );
+        }
     };
     if let Some(c) = controller {
         c.set(Some(state.clone()));
@@ -439,8 +463,14 @@ pub fn run_asio_clock(
 
     loop {
         if !go_on() {
-            stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
-            return (local.unwrap(), Ok(()));
+            let clean_stop = stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
+            return (
+                local.unwrap(),
+                AsioOutcome {
+                    clean_stop,
+                    result: Ok(()),
+                },
+            );
         }
 
         // Wait briefly for the initial/reset open before falling back to internal-clock ticks.
@@ -461,12 +491,24 @@ pub fn run_asio_clock(
                 run_internal_clock(s, local.as_mut().unwrap(), generation, Some(cfg.poll));
             }
             Phase::Failed(err) => {
-                stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
-                return (local.unwrap(), Err(err));
+                let clean_stop = stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
+                return (
+                    local.unwrap(),
+                    AsioOutcome {
+                        clean_stop,
+                        result: Err(err),
+                    },
+                );
             }
             Phase::Stopped => {
-                stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
-                return (local.unwrap(), Ok(()));
+                let clean_stop = stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
+                return (
+                    local.unwrap(),
+                    AsioOutcome {
+                        clean_stop,
+                        result: Ok(()),
+                    },
+                );
             }
             Phase::Ready {
                 rate,
@@ -491,12 +533,24 @@ pub fn run_asio_clock(
                             break;
                         }
                         Phase::Failed(err) => {
-                            stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
-                            return (local.unwrap(), Err(err));
+                            let clean_stop = stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
+                            return (
+                                local.unwrap(),
+                                AsioOutcome {
+                                    clean_stop,
+                                    result: Err(err),
+                                },
+                            );
                         }
                         Phase::Stopped => {
-                            stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
-                            return (local.unwrap(), Ok(()));
+                            let clean_stop = stop_driver(&state, thread, &mut local, controller, cfg.stop_timeout);
+                            return (
+                                local.unwrap(),
+                                AsioOutcome {
+                                    clean_stop,
+                                    result: Ok(()),
+                                },
+                            );
                         }
                         Phase::Ready { .. } | Phase::Running { .. } => {}
                         Phase::Opening => {}
@@ -537,7 +591,7 @@ pub fn run_asio_clock(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{DeviceChoice, SLOTS, Saved};
+    use crate::config::{CrashMarker, DeviceChoice, SLOTS, Saved};
     use crate::graph::Graph;
     use echoline_asio_abi::{
         Asio, Bool, BufferInfo, Callbacks, ChannelInfo, ClockSource, Error, Guid, Split64, Vtable, error, sample_type,
@@ -836,15 +890,15 @@ mod tests {
         let mut devices: [Option<DeviceChoice>; SLOTS] = std::array::from_fn(|_| None);
         devices[FIRST_BUS] = Some(DeviceChoice {
             id: "fake-asio".into(),
-            exclusive: false,
-            period_ms: None,
+            asio: true,
+            ..Default::default()
         });
         let saved = Saved {
             state: State::default(),
             devices,
             record_folder: None,
         };
-        let (s, mixer) = Shared::new(saved, None);
+        let (s, mixer) = Shared::new(saved, None, CrashMarker::none());
         let (graph, _ends, _rec) = Graph::new(mixer);
         (s, graph)
     }
@@ -876,8 +930,8 @@ mod tests {
         let s2 = s.clone();
         let c2 = ctrl.clone();
         let t = std::thread::spawn(move || {
-            let (g, r) = run_asio_clock(&s2, graph, 0, make_open(c2, 64, 0.2), test_cfg(), None);
-            assert!(r.is_ok(), "{r:?}");
+            let (g, out) = run_asio_clock(&s2, graph, 0, make_open(c2, 64, 0.2), test_cfg(), None);
+            assert!(out.result.is_ok(), "{out:?}");
             g
         });
 
@@ -909,8 +963,8 @@ mod tests {
         wait_until(|| s.control().meters().frames() > before + 256);
 
         s.stop.store(true, Release);
-        let (_g, r) = t.join().unwrap();
-        assert!(r.is_ok(), "{r:?}");
+        let (_g, out) = t.join().unwrap();
+        assert!(out.result.is_ok(), "{out:?}");
     }
 
     #[test]
@@ -934,8 +988,8 @@ mod tests {
         });
 
         s.stop.store(true, Release);
-        let (_g, r) = t.join().unwrap();
-        assert!(r.is_ok(), "{r:?}");
+        let (_g, out) = t.join().unwrap();
+        assert!(out.result.is_ok(), "{out:?}");
     }
 
     #[test]
@@ -950,8 +1004,9 @@ mod tests {
         wait_until(|| !s.internal_clock.load(Relaxed));
         let started = Instant::now();
         s.slots[FIRST_BUS].generation.fetch_add(1, Release);
-        let (_g, r) = t.join().unwrap();
-        assert!(r.is_ok(), "{r:?}");
+        let (_g, out) = t.join().unwrap();
+        assert!(out.result.is_ok(), "{out:?}");
+        assert!(!out.clean_stop);
         assert!(started.elapsed() < Duration::from_millis(500));
         ctrl.release_all();
     }
@@ -980,9 +1035,37 @@ mod tests {
         // Exiting/switching A1 still completes immediately without waiting for control_panel.
         let started = Instant::now();
         s.stop.store(true, Release);
-        let (_g, r) = t.join().unwrap();
-        assert!(r.is_ok(), "{r:?}");
+        let (_g, out) = t.join().unwrap();
+        assert!(out.result.is_ok(), "{out:?}");
         assert!(started.elapsed() < Duration::from_millis(500));
         ctrl.release_all();
+    }
+
+    #[test]
+    fn failed_asio_driver_does_not_restart_in_a_loop() {
+        let opens = Arc::new(AtomicUsize::new(0));
+        let o2 = opens.clone();
+        let (s, mut graph) = test_shared();
+        let s2 = s.clone();
+        let t = std::thread::spawn(move || {
+            let open: OpenDriver = Box::new(move |_, _| {
+                o2.fetch_add(1, Relaxed);
+                Err(AsioError {
+                    code: None,
+                    text: "driver refused".into(),
+                })
+            });
+            let (g, out) = run_asio_clock(&s2, graph, 0, open, test_cfg(), None);
+            graph = g;
+            assert!(out.clean_stop);
+            assert!(out.result.is_err());
+            run_internal_clock(&s2, &mut graph, 0, None);
+            graph
+        });
+
+        std::thread::sleep(Duration::from_millis(120));
+        assert_eq!(opens.load(Relaxed), 1);
+        s.stop.store(true, Release);
+        let _g = t.join().unwrap();
     }
 }
