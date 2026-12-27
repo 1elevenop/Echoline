@@ -22,7 +22,7 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.10 | Built: "Listen to this bus on A1" (`Bus[].Monitor`, not saved), delay per output, buffer size per device (3-20 ms), setting "Faders jump to the mouse" | Real devices |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | `tools/installer-in-vm.ps1` in the VM |
 | M11.12 | Ran in the VM on 2026-12-27 (`676cf77`): sound passes through the engine and both cables in all 4 modes, but with dropouts | The dropouts: see below |
-| M13.1 | File writers built (`engine/crates/record`) | Disk thread |
+| M13.1, M13.3 | Built: writers, disk thread with a 10 s buffer, arm switches, start/stop/pause, one file per track or one mixed file ([design](superpowers/specs/2026-12-27-m13-recorder-design.md)). Commands only: `record` and `recorder`. | Real devices, the panel (M13.6) |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
@@ -401,10 +401,10 @@ The manual prints "RL" as the first term of R in both mix-down formulas. That lo
 | `Recorder.gain` | -60..+12 dB | 13.5 |
 | `Recorder.A1`..`B3` (player to bus) | on/off | 13.5 |
 | `Recorder.mode.Loop`, `mode.PlayOnLoad` | on/off | 13.5 |
-| `Recorder.mode.recbus`, `mode.MultiTrack` | on/off | 13.3 |
-| `Recorder.ArmStrip(i)`, `Recorder.ArmBus(i)` | on/off | 13.3 |
+| `Recorder.mode.MultiTrack` | on = one file per track, off = one mixed file. `mode.recbus` is not needed: arm the bus. | 13.3 |
+| `Recorder.ArmStrip[i]`, `Recorder.ArmBus[i]` | on/off | 13.3 |
 | `Recorder.FileType` | WAV, AIFF, BWF, MP3 | 13.1, 13.2 |
-| `Recorder.bitResolution` | 8, 16, 24, 32 (float) | 13.1 |
+| `Recorder.bitResolution` | 16, 24, 32 (float) | 13.1 |
 | `Recorder.Channel` | 1..8 | 13.1 |
 | `Recorder.samplerate` | as `Option.sr` | 13.4 |
 | `Recorder.kbps` | 32..320 | 13.2 |

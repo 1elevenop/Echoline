@@ -1,8 +1,9 @@
-//! What the clock thread runs: device inputs → mixer → device outputs.
+//! What the clock thread runs: device inputs → mixer → device outputs and the recorder.
 
+use crate::tap::Tap;
 use echoline_dsp::{CHANNELS, Frame};
 use echoline_io::link::{LinkReader, LinkWriter};
-use echoline_mixer::{BUSES, Mixer, STRIPS};
+use echoline_mixer::{BUSES, Mixer, STRIPS, Taps};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// Longest piece mixed at once.
@@ -53,8 +54,13 @@ impl<T> Slot<T> {
 impl<T> SlotEnd<T> {
     /// Puts a link into the graph, or takes the present one out. False when the graph does not run.
     pub fn send(&mut self, link: Option<T>) -> bool {
-        while self.old.pop().is_ok() {}
+        self.collect();
         self.new.push(link.map(Box::new)).is_ok()
+    }
+
+    /// Frees what came back from the audio thread.
+    pub fn collect(&mut self) {
+        while self.old.pop().is_ok() {}
     }
 }
 
@@ -63,8 +69,10 @@ pub struct Graph {
     inputs: [Slot<LinkReader>; STRIPS],
     /// Buses A2-A5 and B1-B3. A1 (index 0) is the clock's own output.
     outputs: [Slot<LinkWriter>; BUSES],
+    recorder: Slot<Tap>,
     from: Vec<Vec<Frame>>,
     to: Vec<Vec<Frame>>,
+    taps: Taps,
 }
 
 pub struct GraphEnds {
@@ -73,7 +81,8 @@ pub struct GraphEnds {
 }
 
 impl Graph {
-    pub fn new(mixer: Mixer) -> (Self, GraphEnds) {
+    pub fn new(mixer: Mixer) -> (Self, GraphEnds, SlotEnd<Tap>) {
+        let (recorder, recorder_end) = slot();
         let mut ends = GraphEnds {
             inputs: vec![],
             outputs: vec![],
@@ -94,10 +103,13 @@ impl Graph {
                 mixer,
                 inputs,
                 outputs,
+                recorder,
                 from: silent(),
                 to: silent(),
+                taps: Taps::new(PIECE),
             },
             ends,
+            recorder_end,
         )
     }
 
@@ -105,6 +117,7 @@ impl Graph {
     pub fn process(&mut self, a1: &mut [Frame], time: f64, rate: f64) {
         self.inputs.iter_mut().for_each(Slot::update);
         self.outputs.iter_mut().for_each(Slot::update);
+        self.recorder.update();
         let mut time = time;
         for part in a1.chunks_mut(PIECE) {
             let n = part.len();
@@ -118,8 +131,12 @@ impl Graph {
             let mut it = self.to.iter_mut();
             let mut output: [&mut [Frame]; BUSES] =
                 std::array::from_fn(|_| &mut it.next().expect("one buffer per bus")[..n]);
-            self.mixer.process(&input, &mut output);
+            let taps = self.recorder.now.is_some().then_some(&mut self.taps);
+            self.mixer.process_tapped(&input, &mut output, taps);
             part.copy_from_slice(output[0]);
+            if let Some(tap) = &mut self.recorder.now {
+                tap.push(&self.taps, &self.to, n, rate as u32);
+            }
             time += n as f64 / rate;
             for (slot, x) in self.outputs.iter_mut().zip(&self.to) {
                 if let Some(link) = &mut slot.now {
@@ -146,7 +163,7 @@ mod tests {
         let (mut c, mixer) = create(State::default(), 48000.0);
         c.set_by_name("Strip[2].A3", 1.0).unwrap();
         c.set_by_name("Bus[2].Gain", -6.0).unwrap();
-        let (mut g, mut ends) = Graph::new(mixer);
+        let (mut g, mut ends, _recorder) = Graph::new(mixer);
         let (mut mic, r) = link(rate, rate, 600);
         let (w, mut phones) = link(rate, 44100.0, 900);
         assert!(ends.inputs[2].send(Some(r)));
@@ -172,5 +189,38 @@ mod tests {
         no_alloc(|| g.process(&mut out, 9.0, rate));
         assert_eq!(peak(&channel(&out[..], 0)), 0.0);
         assert_eq!(ends.inputs[2].old.slots(), 1);
+    }
+
+    #[test]
+    fn the_recorder_gets_what_plays() {
+        let rate = 48000.0;
+        let (mut c, mixer) = create(State::default(), 48000.0);
+        c.set_by_name("Strip[0].A2", 1.0).unwrap();
+        c.set_by_name("Bus[1].Gain", -6.0).unwrap();
+        let (mut g, mut ends, mut recorder) = Graph::new(mixer);
+        let (mut mic, r) = link(rate, rate, 1800);
+        assert!(ends.inputs[0].send(Some(r)));
+        let (tap, mut reader) = crate::tap::tap(vec![0, 8, 9], 2, 48000);
+        assert!(recorder.send(Some(tap)));
+        let x = on_channels(&sine(1000.0, 0.25, rate, 24000), &[0, 1]);
+        let (mut a1, mut got) = (vec![], vec![vec![]; 3]);
+        for (k, block) in x.as_chunks::<1200>().0.iter().enumerate() {
+            let t = (k + 1) as f64 * 0.025;
+            mic.write(block, t);
+            let mut out = [[0.0; 8]; 1200];
+            no_alloc(|| g.process(&mut out, t, rate));
+            a1.extend(out);
+        }
+        while reader.next(&mut got).is_some() {}
+        assert_eq!(got[1], a1);
+        let level = |x: &[Frame]| tone(&channel(&x[12000..], 1), 1000.0, rate);
+        assert!((level(&got[0]) - 0.25).abs() < 0.001);
+        assert!((level(&got[2]) - 0.1253).abs() < 0.001);
+
+        assert!(recorder.send(None));
+        no_alloc(|| g.process(&mut [[0.0; 8]; 480], 9.0, rate));
+        assert!(!reader.ended());
+        recorder.collect();
+        assert!(reader.ended());
     }
 }

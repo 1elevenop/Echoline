@@ -13,6 +13,7 @@ echoline-asio-abi = { path = "crates/asio-abi" }
 echoline-dsp = { path = "crates/dsp" }
 echoline-io = { path = "crates/io" }
 echoline-mixer = { path = "crates/mixer" }
+echoline-record = { path = "crates/record" }
 echoline-testkit = { path = "crates/testkit" }
 windows = "0.101"
 

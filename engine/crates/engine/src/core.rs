@@ -2,13 +2,14 @@
 
 use crate::config::{DeviceChoice, FIRST_BUS, SLOTS, Saved, SettingsFile, slot_name};
 use crate::graph::{Graph, GraphEnds};
+use crate::recorder::{Recorder, default_folder};
 use echoline_dsp::Frame;
 use echoline_io::link::LinkStats;
 use echoline_io::time::now;
 use echoline_mixer::{Controller, Mixer, create};
 use serde_json::{Value, json};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::*};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{JoinHandle, Thread};
@@ -113,6 +114,7 @@ impl Shared {
         Saved {
             state,
             devices: std::array::from_fn(|i| lock(&self.slots[i].choice).clone()),
+            record_folder: None, // `Engine::saved` knows it
         }
     }
 
@@ -135,6 +137,8 @@ impl Shared {
 pub struct Engine {
     shared: Arc<Shared>,
     file: Arc<SettingsFile>,
+    recorder: Recorder,
+    record_folder: Mutex<Option<PathBuf>>,
     threads: Vec<JoinHandle<()>>,
     /// The threads to wake when a device choice changes, by slot.
     wake: Vec<Thread>,
@@ -144,12 +148,15 @@ impl Engine {
     /// Starts with the settings in `folder`. The text is a warning about a damaged file.
     pub fn start(folder: &Path) -> io::Result<(Self, Option<String>)> {
         let file = Arc::new(SettingsFile::new(folder));
-        let (saved, warning) = file.load();
+        let (mut saved, warning) = file.load();
+        let record_folder = Mutex::new(saved.record_folder.take());
         let (shared, mixer) = Shared::new(saved, warning.clone());
-        let (graph, ends) = Graph::new(mixer);
+        let (graph, ends, recorder_end) = Graph::new(mixer);
         let mut e = Self {
             shared,
             file,
+            recorder: Recorder::new(recorder_end),
+            record_folder,
             threads: vec![],
             wake: vec![],
         };
@@ -219,6 +226,7 @@ impl Engine {
             .control()
             .load(&saved.state.to_json())
             .map_err(|e| e.to_string())?;
+        *lock(&self.record_folder) = saved.record_folder;
         for (slot, d) in saved.devices.into_iter().enumerate() {
             if *lock(&self.shared.slots[slot].choice) != d {
                 self.choose(slot, d);
@@ -229,7 +237,33 @@ impl Engine {
     }
 
     pub fn saved(&self) -> Saved {
-        self.shared.saved()
+        Saved {
+            record_folder: lock(&self.record_folder).clone(),
+            ..self.shared.saved()
+        }
+    }
+
+    /// Records what is armed.
+    pub fn start_recording(&self) -> Result<(), String> {
+        let folder = self
+            .recording_folder()
+            .ok_or("Windows names no Music folder. Choose a folder for recordings.")?;
+        let state = self.shared.control().state().clone();
+        self.recorder.start(&state, self.shared.rate.load(Relaxed), &folder)
+    }
+
+    pub fn recorder(&self) -> &Recorder {
+        &self.recorder
+    }
+
+    fn recording_folder(&self) -> Option<PathBuf> {
+        lock(&self.record_folder).clone().or_else(default_folder)
+    }
+
+    /// The folder for the next recordings; `None` = the default one.
+    pub fn set_recording_folder(&self, folder: Option<PathBuf>) {
+        *lock(&self.record_folder) = folder;
+        self.shared.touch();
     }
 
     pub fn status(&self) -> Value {
@@ -258,6 +292,8 @@ impl Engine {
                 .map(|(i, l)| (slot_name(i), json!(l)))
                 .collect()
         };
+        let mut recorder = self.recorder.status();
+        recorder["folder"] = json!(self.recording_folder().map(|f| f.to_string_lossy().into_owned()));
         json!({
             "changes": s.changes.load(Acquire),
             "labels": labels,
@@ -267,6 +303,7 @@ impl Engine {
             "frames": s.control().meters().frames(),
             "devices": devices,
             "problem": *lock(&s.problem),
+            "recorder": recorder,
         })
     }
 
@@ -287,7 +324,7 @@ impl Engine {
 
     fn save_if_changed(&self) {
         if self.shared.dirty.swap(false, AcqRel) {
-            let r = self.file.save(&self.shared.saved());
+            let r = self.file.save(&self.saved());
             let text = r.as_ref().err().map(|e| format!("Cannot save the settings: {e}"));
             if text.is_some() {
                 self.shared.dirty.store(true, Release); // try again
@@ -304,6 +341,8 @@ impl Engine {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        // While the clock still runs, so that nothing at the end is missing.
+        let _ = self.recorder.stop();
         self.ask_to_stop();
         for t in self.threads.drain(..) {
             let _ = t.join();
@@ -357,6 +396,7 @@ mod tests {
         Saved {
             state: State::default(),
             devices,
+            record_folder: None,
         }
     }
 
@@ -371,7 +411,7 @@ mod tests {
     #[test]
     fn a1_that_fails_leaves_its_rate_and_block_so_nothing_restarts() {
         let (s, mixer) = Shared::new(saved(Some("x")), None);
-        let (mut graph, _ends) = Graph::new(mixer);
+        let (mut graph, _ends, _recorder) = Graph::new(mixer);
         s.set_clock(&mut graph, 44100, 1323, false);
         assert_eq!(clock(&s), (44100, 1323, false));
         let epoch = s.epoch.load(Acquire);
@@ -386,7 +426,7 @@ mod tests {
     #[test]
     fn without_a_choice_for_a1_the_clock_is_the_normal_one() {
         let (s, mixer) = Shared::new(saved(None), None);
-        let (mut graph, _ends) = Graph::new(mixer);
+        let (mut graph, _ends, _recorder) = Graph::new(mixer);
         s.set_clock(&mut graph, 44100, 1323, false);
         run_internal_clock(&s, &mut graph, 0, Some(Duration::from_millis(20)));
         assert_eq!(clock(&s), (INTERNAL_RATE, INTERNAL_BLOCK as u32, true));

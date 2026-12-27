@@ -14,7 +14,7 @@ pub mod state;
 
 pub use control::{Controller, create};
 pub use meters::Meters;
-pub use mix::Mixer;
+pub use mix::{Mixer, Taps};
 pub use params::P;
 pub use state::State;
 

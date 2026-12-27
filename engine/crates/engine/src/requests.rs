@@ -1,8 +1,10 @@
-//! Commands: one JSON object in, one JSON object out. No command takes a file path.
+//! Commands: one JSON object in, one JSON object out. Only `recorder` takes a path, the folder for
+//! new recordings; no command reads, changes or deletes an existing file.
 
 use crate::VERSION;
 use crate::config::{DeviceChoice, FIRST_BUS, Saved, find_slot};
 use crate::core::Engine;
+use crate::recorder::check_folder;
 use serde_json::{Map, Value, json};
 
 /// Longest request, in bytes. A full settings file fits.
@@ -50,6 +52,8 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "label" => &["slot", "text"],
         "open" => &["slot", "id", "exclusive", "periodMs"],
         "load" => &["settings"],
+        "record" => &["action"],
+        "recorder" => &["folder"],
         _ => return Err(format!("There is no command '{verb}'.")),
     };
     // A field we do not know is a mistake or from a newer app. Ignoring it would hide that.
@@ -114,6 +118,23 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "load" => {
             let settings = r.get("settings").ok_or("'settings' is missing.")?;
             e.load(Saved::from_json(&settings.to_string())?)?;
+            Ok(Value::Null)
+        }
+        "record" => {
+            match text(r, "action")? {
+                "start" => e.start_recording()?,
+                "stop" => e.recorder().stop()?,
+                "pause" => e.recorder().pause(true)?,
+                "resume" => e.recorder().pause(false)?,
+                a => return Err(format!("There is no action '{a}'. Use start, stop, pause or resume.")),
+            }
+            Ok(Value::Null)
+        }
+        "recorder" => {
+            let folder = r
+                .get("folder")
+                .ok_or("'folder' must be a path, or null for the default folder.")?;
+            e.set_recording_folder(check_folder(folder)?);
             Ok(Value::Null)
         }
         "stop" => {

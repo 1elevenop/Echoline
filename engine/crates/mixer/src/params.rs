@@ -170,6 +170,16 @@ families! {
     LimTypeIn: "Option.LimTypeIn[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     LimTypeOut: "Option.LimTypeOut[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     OutLimiter: "Option.OutLimiter", 0, &[], Bool, 0.0, 1.0, 1.0, "";
+    // The recorder reads these at its next start.
+    RecArmStrip: "Recorder.ArmStrip[]", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    RecArmBus: "Recorder.ArmBus[]", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    // 0 = WAV, 1 = BWF, 2 = AIFF.
+    RecFileType: "Recorder.FileType", 0, &[], Int, 0.0, 2.0, 0.0, "";
+    // 16, 24 or 32 (floating point).
+    RecBits: "Recorder.bitResolution", 0, &[], Int, 16.0, 32.0, 24.0, "bit";
+    RecChannels: "Recorder.Channel", 0, &[], Int, 1.0, 8.0, 2.0, "";
+    /// On: one file per armed strip and bus. Off: all of them mixed into one file.
+    RecMultiTrack: "Recorder.mode.MultiTrack", 0, &[], Bool, 0.0, 1.0, 1.0, "";
 }
 
 pub const BUS_NAMES: [&str; 8] = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];

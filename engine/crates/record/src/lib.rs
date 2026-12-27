@@ -58,6 +58,19 @@ pub struct Spec {
 /// AIFF and plain WAV sizes are 32-bit.
 const MAX_32: u64 = u32::MAX as u64;
 
+impl Spec {
+    /// The longest file of this kind, in frames. WAV and BWF have no limit in practice.
+    pub fn max_frames(&self) -> u64 {
+        match self.container {
+            Container::Wav | Container::Bwf => u64::MAX,
+            Container::Aiff => {
+                let header = aiff_header(self, 0).len() as u64;
+                (MAX_32 - header - 8) / (self.channels * self.depth.bytes()) as u64
+            }
+        }
+    }
+}
+
 /// Writes one file. Call [`Writer::finish`] at the end. After a crash the file is complete up to
 /// the last [`Writer::save_header`].
 pub struct Writer<W: Write + Seek> {
@@ -92,6 +105,10 @@ impl<W: Write + Seek> Writer<W> {
             data_len: 0,
             wav_limit: MAX_32 - data_start - 8,
         })
+    }
+
+    pub fn get_ref(&self) -> &W {
+        &self.out
     }
 
     pub fn frames(&self) -> u64 {
@@ -458,6 +475,16 @@ mod tests {
         assert_eq!(&b[at + 256..at + 264], b"Echoline");
         assert_eq!(&b[at + 320..at + 338], b"2026-12-2711:23:24");
         assert_eq!(b[at + 338..at + 346], 1_968_192_000u64.to_le_bytes());
+    }
+
+    #[test]
+    fn the_longest_aiff_is_just_accepted() {
+        let s = spec(Container::Aiff, Depth::Int24, 2);
+        let mut w = Writer::new(Cursor::new(vec![]), s.clone()).unwrap();
+        w.data_len = (s.max_frames() - 1) * 6;
+        w.write(&audio(1)).unwrap();
+        assert!(w.write(&audio(1)).is_err());
+        assert_eq!(spec(Container::Bwf, Depth::Int24, 2).max_frames(), u64::MAX);
     }
 
     #[test]

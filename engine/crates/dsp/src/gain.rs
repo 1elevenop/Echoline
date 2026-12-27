@@ -246,6 +246,11 @@ impl ChannelDelay {
         self.next[channel] = frames.min(self.line.len() - 1);
     }
 
+    /// Removes the stored sound.
+    pub fn clear(&mut self) {
+        self.line.fill([0.0; CHANNELS]);
+    }
+
     /// Jumps to the new delays. Only while the line is silent.
     pub fn finish(&mut self) {
         self.now = self.next;
