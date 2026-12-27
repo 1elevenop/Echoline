@@ -15,12 +15,15 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.1, M11.2 | Built (`engine/crates/mixer`) | Used by the engine process from M11.6 on |
 | M11.3 | Built (`engine/crates/io/src/wasapi.rs`): shared mode with the shortest period, exclusive mode | Any real device: CI has none, and the virtual sound card "Scream" hangs there during installation (tried once, 2026-12-27). Then delay and unplugging. |
 | M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices |
-| M11.5, M11.6 | Built (`engine/crates/engine`): internal clock, reconnecting, command pipe, levels page, settings file | The app does not use it yet (M11.8); not in the installer (M11.11) |
+| M11.5, M11.6 | Built (`engine/crates/engine`): internal clock, reconnecting, command pipe, levels page, settings file | Not in the installer (M11.11) |
+| M11.7 | Built (`Echoline.Core/Mixer/MixCables.cs`, button "Set up app inputs"), tested with a fake service | The six real cables in the VM, with real apps |
+| M11.8 | Built (`Echoline.Gui/Mixer/`, `Echoline.Core/Mixer/`): 8 inputs above 8 buses, details at the side. CI runs the client against the real engine and saves screenshots. | The user's opinion on the look; use with real sound |
+| M11.12 | Script built: `tools/engine-in-vm.ps1` (not run yet) | Run it in the VM |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
-Next: M11.7 (the mix cables) and M11.8 (the mixer page).
+Next: run `tools\pc-checks.ps1 -OnlyVM`, then M11.9 (app volumes on strips) and M11.11 (installer).
 
 ## Decisions by the user (2026-12-27)
 

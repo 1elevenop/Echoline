@@ -13,6 +13,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Clock simulation | in `tests\`: `cl /nologo /W4 /WX /O2 /I..\driver\Source\Inc cable_sim_test.c` then `cable_sim_test.exe [minutes] [rate] [frameBytes] [...]` |
 | Manager build + tests | `.\tools\build-manager.ps1` (xunit tests, then publishes `out\tools\echoline.exe` and `EcholineManager.exe`) |
 | One manager test | `dotnet test manager\Echoline.Tests --filter "FullyQualifiedName~MeterBallisticsTests"` |
+| Manager on Linux | Microsoft's .NET 8 SDK (Ubuntu's has no WPF): `dotnet build Echoline.Gui -p:EnableWindowsTargeting=true` compiles the app; the mixer tests run too (`--filter "FullyQualifiedName~Mix"`) |
+| Screenshots | `EcholineManager.exe --preview --shot <folder>`; CI artifact `echoline-screenshots` |
 | VM tester | `.\tools\build-tester.ps1` (builds `echoline_test.exe` from `tests\vm\echoline_test.cpp`) |
 | VM bundle | `.\tools\make-vm-bundle.ps1 [-Configuration Debug] [-NoBuild]`, then `.\tools\copy-bundle-to-vm.ps1` |
 | Release installer | `.\tools\make-release.ps1 [-NoBuild]` → `out\Echoline-1.0.0\` + zip |
@@ -39,7 +41,7 @@ Full design and milestones: [docs/ROADMAP.md](docs/ROADMAP.md). The mixer (M10-M
 
 ## Layout
 - `driver/`: fork of `microsoft/Windows-driver-samples/audio/simpleaudiosample` (upstream commit recorded in the File map below). Solution `SimpleAudioSample.sln`, `x64` (Debug for the VM, Release for packaging).
-- `manager/`: `Echoline.sln` (C# .NET 8): `Echoline.Core` (P/Invoke SetupAPI/newdev/CfgMgr32, KS properties), `echoline-cli`, `Echoline.Gui` (WPF), `Echoline.Tests` (xunit).
+- `manager/`: `Echoline.sln` (C# .NET 8): `Echoline.Core` (P/Invoke SetupAPI/newdev/CfgMgr32, KS properties; `Mixer/`: engine client and the page's logic `MixerModel`), `echoline-cli`, `Echoline.Gui` (WPF; `Mixer/` = the mixer page, shown only when `echoline-engine.exe` is next to the app), `Echoline.Tests` (xunit).
 - `engine/`: Rust workspace of the mixer. `crates/dsp` (EQ, dynamics, matrices, delay), `mixer` (parameter table `params.rs`, `State`, `Controller`/`Mixer`), `io` (`wasapi`, `format`, `link`: two device clocks; ASIO later), `engine` (the program `echoline-engine.exe`: `graph` = what the clock thread runs, `devices` = one thread per device, `core` = settings and threads, `requests`/`pipe` = commands, `levels`), `record` (WAV/BWF/AIFF), `testkit` (tests only).
 - `tests/`: host C tests of the pure-C cable core (`ring_test.c`, `cable_sim_test.c`); `tests/vm/echoline_test.cpp` is the WASAPI tester that runs in the VM.
 - `tools/`: host scripts (`*-in-vm.ps1` drive the VM over PowerShell Direct), `tools/vm/` (run **inside** the VM), `tools/installer/` (release Install/Uninstall), `tools/vmsetup/` (unattended VM).
