@@ -17,5 +17,6 @@ pub mod pipe;
 pub mod requests;
 #[cfg(windows)]
 mod security;
+pub mod tap;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
