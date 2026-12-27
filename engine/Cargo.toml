@@ -9,6 +9,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [workspace.dependencies]
+echoline-asio-abi = { path = "crates/asio-abi" }
 echoline-dsp = { path = "crates/dsp" }
 echoline-io = { path = "crates/io" }
 echoline-mixer = { path = "crates/mixer" }

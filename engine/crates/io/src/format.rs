@@ -10,6 +10,9 @@ pub enum Sample {
     Int24,
     /// 24 bits (or 32) in the upper part of 4 bytes.
     Int32,
+    Float64,
+    /// This many bits (16 to 24) in the lower part of 4 bytes.
+    Int32Low(u8),
 }
 
 impl Sample {
@@ -17,7 +20,38 @@ impl Sample {
         match self {
             Self::Int16 => 2,
             Self::Int24 => 3,
-            Self::Float32 | Self::Int32 => 4,
+            Self::Float32 | Self::Int32 | Self::Int32Low(_) => 4,
+            Self::Float64 => 8,
+        }
+    }
+
+    fn get(self, s: &[u8]) -> f32 {
+        let int32 = || i32::from_le_bytes([s[0], s[1], s[2], s[3]]);
+        match self {
+            Self::Float32 => f32::from_le_bytes([s[0], s[1], s[2], s[3]]),
+            Self::Int16 => f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0,
+            Self::Int24 => (i32::from_le_bytes([0, s[0], s[1], s[2]]) as f64 / 2f64.powi(31)) as f32,
+            Self::Int32 => (int32() as f64 / 2f64.powi(31)) as f32,
+            Self::Float64 => f64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]) as f32,
+            // The shift drops the upper bits, which some drivers do not fill with the sign.
+            Self::Int32Low(bits) => ((int32() << (32 - bits)) as f64 / 2f64.powi(31)) as f32,
+        }
+    }
+
+    /// Integers stop at their limits, and NaN becomes 0.
+    fn put(self, x: f32, s: &mut [u8]) {
+        let int = |bits: u8| {
+            let top = f64::from(1u32 << (bits - 1));
+            (f64::from(x) * top).round().clamp(-top, top - 1.0) as i32
+        };
+        match self {
+            Self::Float32 => s.copy_from_slice(&x.to_le_bytes()),
+            Self::Int16 => s.copy_from_slice(&(int(16) as i16).to_le_bytes()),
+            Self::Int24 => s.copy_from_slice(&int(24).to_le_bytes()[..3]),
+            // Whole 24-bit steps: many devices take only the upper 24 bits.
+            Self::Int32 => s.copy_from_slice(&(int(24) << 8).to_le_bytes()),
+            Self::Float64 => s.copy_from_slice(&f64::from(x).to_le_bytes()),
+            Self::Int32Low(bits) => s.copy_from_slice(&int(bits).to_le_bytes()),
         }
     }
 }
@@ -41,12 +75,7 @@ pub fn decode(f: &Format, bytes: &[u8], out: &mut [Frame]) {
     for (frame, b) in out.iter_mut().zip(bytes.chunks_exact(f.frame_bytes())) {
         *frame = [0.0; CHANNELS];
         for (x, s) in frame.iter_mut().zip(b.chunks_exact(size)) {
-            *x = match f.sample {
-                Sample::Float32 => f32::from_le_bytes([s[0], s[1], s[2], s[3]]),
-                Sample::Int16 => f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0,
-                Sample::Int24 => (i32::from_le_bytes([0, s[0], s[1], s[2]]) as f64 / 2f64.powi(31)) as f32,
-                Sample::Int32 => (i32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64 / 2f64.powi(31)) as f32,
-            };
+            *x = f.sample.get(s);
         }
         if f.channels == 1 {
             frame[1] = frame[0];
@@ -64,21 +93,24 @@ pub fn encode(f: &Format, frames: &[Frame], bytes: &mut [u8]) {
                 (_, 0..CHANNELS) => frame[c],
                 _ => 0.0,
             };
-            // "as" stops at the limits of the integer; NaN becomes 0.
-            match f.sample {
-                Sample::Float32 => s.copy_from_slice(&x.to_le_bytes()),
-                Sample::Int16 => s.copy_from_slice(&((x * 32768.0).round() as i16).to_le_bytes()),
-                Sample::Int24 => {
-                    let v = ((f64::from(x) * 8_388_608.0).round() as i32).clamp(-8_388_608, 8_388_607);
-                    s.copy_from_slice(&v.to_le_bytes()[..3]);
-                }
-                Sample::Int32 => {
-                    // Whole 24-bit steps: many devices take only the upper 24 bits.
-                    let v = ((f64::from(x) * 8_388_608.0).round() as i32).clamp(-8_388_608, 8_388_607);
-                    s.copy_from_slice(&(v << 8).to_le_bytes());
-                }
-            }
+            f.sample.put(x, s);
         }
+    }
+}
+
+/// Reads one channel of a device that keeps its channels apart (ASIO) into channel `c` of the
+/// frames. A value that is not a number becomes 0: a filter would keep it forever.
+pub fn read_channel(sample: Sample, bytes: &[u8], out: &mut [Frame], c: usize) {
+    for (frame, s) in out.iter_mut().zip(bytes.chunks_exact(sample.bytes())) {
+        let x = sample.get(s);
+        frame[c] = if x.is_finite() { x } else { 0.0 };
+    }
+}
+
+/// Writes one channel of a device that keeps its channels apart.
+pub fn write_channel(sample: Sample, x: &[f32], bytes: &mut [u8]) {
+    for (&x, s) in x.iter().zip(bytes.chunks_exact_mut(sample.bytes())) {
+        sample.put(if x.is_finite() { x } else { 0.0 }, s);
     }
 }
 
@@ -114,6 +146,56 @@ mod tests {
                 }
             }
         }
+    }
+
+    const ALL: [(Sample, f32); 9] = [
+        (Sample::Float32, 0.0),
+        (Sample::Float64, 0.0),
+        (Sample::Int16, 1.6e-5),
+        (Sample::Int24, 1e-7),
+        (Sample::Int32, 1e-7),
+        (Sample::Int32Low(16), 1.6e-5),
+        (Sample::Int32Low(18), 4e-6),
+        (Sample::Int32Low(20), 1e-6),
+        (Sample::Int32Low(24), 1e-7),
+    ];
+
+    #[test]
+    fn single_channels_survive_a_round_trip_and_leave_the_others_alone() {
+        let x = noise(8, 0.99, 800);
+        for (sample, error) in ALL {
+            let mut b = vec![0xAA; sample.bytes() * x.len()];
+            write_channel(sample, &x, &mut b);
+            let mut y = vec![[9.0; 8]; x.len()];
+            read_channel(sample, &b, &mut y, 5);
+            for (a, b) in x.iter().zip(&y) {
+                assert!((b[5] - a).abs() <= error, "{sample:?}: {} {a}", b[5]);
+                assert_eq!((b[4], b[6]), (9.0, 9.0));
+            }
+        }
+    }
+
+    #[test]
+    fn single_channels_stop_at_the_limits() {
+        for (sample, error) in ALL {
+            let mut b = vec![0xAA; sample.bytes() * 5];
+            write_channel(sample, &[4.0, -4.0, f32::NAN, f32::INFINITY, -1.0], &mut b);
+            let mut y = [[9.0; 8]; 5];
+            read_channel(sample, &b, &mut y, 0);
+            let y = y.map(|f| f[0]);
+            if matches!(sample, Sample::Float32 | Sample::Float64) {
+                assert_eq!(y, [4.0, -4.0, 0.0, 0.0, -1.0], "{sample:?}");
+            } else {
+                assert!(y[0] <= 1.0 && y[0] >= 1.0 - 2.0 * error, "{sample:?}: {}", y[0]);
+                assert_eq!(y[1..], [-1.0, 0.0, 0.0, -1.0], "{sample:?}");
+            }
+        }
+        let mut y = [[9.0; 8]];
+        read_channel(Sample::Float32, &f32::NAN.to_le_bytes(), &mut y, 0);
+        assert_eq!(y[0][0], 0.0);
+        // -1 in 24 bits, with zeros in place of the sign above it.
+        read_channel(Sample::Int32Low(24), &0x0080_0000i32.to_le_bytes(), &mut y, 0);
+        assert_eq!(y[0][0], -1.0);
     }
 
     #[test]

@@ -10,8 +10,8 @@ Detailed plan for M12 of [ROADMAP-MIXER.md](ROADMAP-MIXER.md). Approved by the u
 
 | Part | State |
 |---|---|
-| 1. Licence and definitions | Waits for the user's OK to download the official SDK 2.3.5 and read it |
-| 2. ASIO device as A1 | First step written: the engine keeps A1's rate and block when A1 fails |
+| 1. Licence and definitions | Done 2026-12-27. The trademark line and logo in the app come with step 2.8. |
+| 2. ASIO device as A1 | Steps 1-3 done and tested without a device: rate kept, channel formats, buffer size, block clock (`io/src/asio/`) |
 | 3-5 | Not started |
 
 ## Decisions
@@ -21,15 +21,15 @@ Detailed plan for M12 of [ROADMAP-MIXER.md](ROADMAP-MIXER.md). Approved by the u
 | Licence | The SDK's GPLv3 option. Our own Rust definitions, marked as derived from the SDK. | `asio-sys` / `cpal`: host only, download the SDK during the build. SDK headers with bindgen: need LLVM. |
 | Where vendor drivers run | Inside the engine. After a crash, that driver is not opened again until the user chooses it. | A helper process: safer, but more work and perhaps more delay |
 | ASIO devices | One at a time, on A1 only. Strips and A2-A5 use its channels through the patch. | The roadmap's `Device.asio` for strips and all A buses: needs several master clocks or resamplers |
-| Device names | "Echoline Virtual 1", "2", "3". Steinberg does not allow "ASIO" in product names. | |
+| Device names | "Echoline Virtual 1", "2", "3" | A name with "ASIO": the SDK's README forbids it, its Usage Guidelines (section 6) allow "X for ASIO" with the logo beside it |
 | DAW sample rate | Must be A1's rate | Conversion per DAW, perhaps later |
 | Engine not running | The DAW stays open with silence and connects when the engine starts | Refuse to open; start the engine from the DAW |
 | Test DAW | REAPER, unless the user has another one | |
 
 ## Part 1: licence and definitions
-1. Read the official SDK 2.3.5: licence, usage guidelines, `asio.h`, `iasiodrv.h`. So far only an unofficial copy of 2.3.4 was read. **Stop and ask the user if the GPLv3 option or the name rules differ.**
-2. Write the notices: `NOTICE.md`, the About page, the SDK's licence text in the package. Never copy `combase.*`, `dllentry.cpp` or `wxdebug.h` (Microsoft, no licence found).
-3. New crate `engine/crates/asio-abi` (GPL-3.0-only): interface table, structures, constants. Tests: every size and offset, and the order of the methods. No build script may download anything.
+1. Read the official SDK 2.3.5 (`ASIO-SDK_2.3.5_2026-12-10.zip`, SHA-256 `ef5c3d2d6ce0ee83adfd90dad9fc1c77a7e0e82e46218312ff610919503d8da6`). **Result:** its own licence or GPL version 3, our choice. Where we use the name ASIO, the Usage Guidelines ask for: the ® sign on first use, the line "ASIO is a registered trademark of Steinberg Media Technologies GmbH.", and the unaltered ASIO Compatible Logo on web pages, in documents, and in each dialog that turns ASIO on. The logo files are not GPL as far as we know: keep them apart and say so.
+2. Write the notices: `NOTICE.md` (done), the About page (step 2.8), README and release page (part 5). Never copy `combase.*`, `dllentry.cpp` or `wxdebug.h` (Microsoft, no licence found).
+3. New crate `engine/crates/asio-abi` (GPL-3.0-only): interface table, structures, constants. Tests: every size and offset, and the order of the methods, compared once with a C++ program built from the SDK headers. No build script may download anything.
 
 ## Part 2: ASIO device as A1
 

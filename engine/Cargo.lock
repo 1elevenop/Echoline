@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "echoline-asio-abi"
+version = "0.1.0"
+
+[[package]]
 name = "echoline-dsp"
 version = "0.1.0"
 dependencies = [
@@ -26,6 +30,7 @@ dependencies = [
 name = "echoline-io"
 version = "0.1.0"
 dependencies = [
+ "echoline-asio-abi",
  "echoline-dsp",
  "echoline-testkit",
  "rtrb",
