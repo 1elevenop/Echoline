@@ -77,6 +77,7 @@ try {
             Start-Sleep -Milliseconds 50
         }
         $after = Ask @{ verb = 'status' }
+        Check 'the test sound plays' (-not $player.HasExited) $(if ($player.HasExited) { "echoline_test ended, see $Dir\engine-player.txt" })
         if ($run.Period) {
             $ms = 1000 * $after.block / $after.rate
             Check 'buffer size' ([math]::Abs($ms - $run.Period) -lt 1) ("{0:0.0} ms, wanted {1}" -f $ms, $run.Period)

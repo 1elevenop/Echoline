@@ -27,7 +27,9 @@ $rc = 1
 try {
     foreach ($f in $files) { Copy-Item -ToSession $session -Path $f -Destination "C:\vcable\$(Split-Path $f -Leaf)" -Force }
     foreach ($c in 'Eng A', 'Eng B') {
-        $r = Invoke-Command -Session $session -ArgumentList $c { param($c) $t = & C:\vcable\echoline.exe add $c --rate 48000 --bits 32 --ch 8 2>&1 | Out-String; [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t } }
+        # The tester plays into Eng A next to the engine (shared mode), and does that only on 16-bit cables.
+        $format = if ($c -eq 'Eng A') { '--bits', '16', '--ch', '2' } else { '--bits', '32', '--ch', '8' }
+        $r = Invoke-Command -Session $session -ArgumentList $c, $format { param($c, $f) $t = & C:\vcable\echoline.exe add $c --rate 48000 @f 2>&1 | Out-String; [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t } }
         if ($r.Rc -notin 0, 3) { throw "Adding '$c' failed: $($r.Text)" }
         $added += $c
         if ($c -eq 'Eng A' -and $r.Text -match '\((ROOT\\[^)]+)\)') { $id = $Matches[1] }
