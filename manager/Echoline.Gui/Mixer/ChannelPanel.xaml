@@ -44,18 +44,36 @@
                     <ComboBox ItemsSource="{Binding DeviceItems}" SelectedItem="{Binding Device}" DisplayMemberPath="Name"
                               AutomationProperties.Name="Device" />
                     <TextBlock Text="{Binding DeviceDetail}" Style="{StaticResource T.Muted}" FontSize="11.5" Margin="2,5,0,0" />
-                    <Grid Margin="0,6,0,0">
-                        <TextBlock Text="Only the mixer uses it" Style="{StaticResource SwitchRow}"
-                                   ToolTip="Exclusive mode: less delay, but no other program can use the device." />
-                        <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Exclusive}" HorizontalAlignment="Right"
-                                  AutomationProperties.Name="Only the mixer uses the device" />
-                    </Grid>
-                    <Grid Margin="0,8,0,0">
-                        <TextBlock Text="Buffer" Style="{StaticResource SwitchRow}"
-                                   ToolTip="Longer = more delay, but fewer dropouts on a busy PC. Windows can use a shorter one than you choose." />
-                        <ComboBox ItemsSource="{Binding BufferChoices}" SelectedIndex="{Binding BufferIndex}" HorizontalAlignment="Right" Width="120"
-                                  AutomationProperties.Name="Buffer size" />
-                    </Grid>
+                    <StackPanel Visibility="{Binding IsWasapiDevice, Converter={StaticResource Visible}}">
+                        <Grid Margin="0,6,0,0">
+                            <TextBlock Text="Only the mixer uses it" Style="{StaticResource SwitchRow}"
+                                       ToolTip="Exclusive mode: less delay, but no other program can use the device." />
+                            <CheckBox Style="{StaticResource Switch}" IsChecked="{Binding Exclusive}" HorizontalAlignment="Right"
+                                      AutomationProperties.Name="Only the mixer uses the device" />
+                        </Grid>
+                        <Grid Margin="0,8,0,0">
+                            <TextBlock Text="Buffer" Style="{StaticResource SwitchRow}"
+                                       ToolTip="Longer = more delay, but fewer dropouts on a busy PC. Windows can use a shorter one than you choose." />
+                            <ComboBox ItemsSource="{Binding BufferChoices}" SelectedIndex="{Binding BufferIndex}" HorizontalAlignment="Right" Width="120"
+                                      AutomationProperties.Name="Buffer size" />
+                        </Grid>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding IsAsioDevice, Converter={StaticResource Visible}}">
+                        <Grid Margin="0,8,0,0">
+                            <TextBlock Text="Sample rate" Style="{StaticResource SwitchRow}" />
+                            <ComboBox ItemsSource="{Binding AsioRateChoices}" SelectedIndex="{Binding AsioRateIndex}" HorizontalAlignment="Right" Width="130"
+                                      AutomationProperties.Name="ASIO sample rate" />
+                        </Grid>
+                        <Grid Margin="0,8,0,0">
+                            <TextBlock Text="Buffer" Style="{StaticResource SwitchRow}" />
+                            <ComboBox ItemsSource="{Binding AsioBufferChoices}" SelectedIndex="{Binding AsioBufferIndex}" HorizontalAlignment="Right" Width="130"
+                                      AutomationProperties.Name="ASIO buffer size" />
+                        </Grid>
+                        <Button Style="{StaticResource Button.Ghost}" Content="Driver settings..." Margin="0,8,0,0"
+                                Click="AsioPanel_Click" AutomationProperties.Name="ASIO driver settings" />
+                        <TextBlock Text="ASIO® is a registered trademark of Steinberg Media Technologies GmbH."
+                                   Style="{StaticResource T.Muted}" FontSize="10.5" TextWrapping="Wrap" Margin="2,8,0,0" />
+                    </StackPanel>
 
                     <!-- microphone or line input -->
                     <StackPanel Visibility="{Binding IsHardware, Converter={StaticResource Visible}}">

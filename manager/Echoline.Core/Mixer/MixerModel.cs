@@ -68,7 +68,7 @@ public sealed class Param(string name, double start, Action<Param> changed) : Ob
 public sealed record BusParam(string Bus, Param Param);
 
 /// <summary>An entry in a device list. A null id is "No device".</summary>
-public sealed record DeviceItem(string? Id, string Name)
+public sealed record DeviceItem(string? Id, string Name, bool IsAsio = false)
 {
     /// <summary>The text in a closed list, and for screen readers.</summary>
     public override string ToString() => Name;
@@ -117,6 +117,7 @@ public sealed class Channel : Observable
     private DeviceItem _device = MixerModel.NoDevice;
     private readonly List<Param> _delays = [];
     private double? _periodMs;
+    private int? _asioRate, _asioFrames;
     private bool _exclusive, _selected;
     private SlotState? _state;
 
@@ -285,6 +286,47 @@ public sealed class Channel : Observable
         }
     }
 
+    public bool IsAsioDevice => _device.IsAsio;
+    public bool IsWasapiDevice => !_device.IsAsio;
+
+    private static readonly int?[] AsioRates = [null, 44100, 48000, 88200, 96000, 176400, 192000];
+    public static readonly string[] AsioRateNames = ["Driver default", "44.1 kHz", "48 kHz", "88.2 kHz", "96 kHz", "176.4 kHz", "192 kHz"];
+    public IReadOnlyList<string> AsioRateChoices => AsioRateNames;
+
+    public int AsioRateIndex
+    {
+        get => Array.IndexOf(AsioRates, _asioRate);
+        set
+        {
+            if (value < 0 || value == AsioRateIndex) return;
+            _asioRate = AsioRates[value];
+            Raise();
+            if (_device.Id != null && _device.IsAsio) Reopen();
+        }
+    }
+
+    private static readonly int?[] AsioBuffers = [null, 32, 64, 96, 128, 192, 256, 384, 512, 1024, 2048];
+    public static readonly string[] AsioBufferNames =
+        ["Driver default", "32 frames", "64 frames", "96 frames", "128 frames", "192 frames", "256 frames", "384 frames", "512 frames", "1024 frames", "2048 frames"];
+    public IReadOnlyList<string> AsioBufferChoices => AsioBufferNames;
+
+    public int AsioBufferIndex
+    {
+        get => Array.IndexOf(AsioBuffers, _asioFrames);
+        set
+        {
+            if (value < 0 || value == AsioBufferIndex) return;
+            _asioFrames = AsioBuffers[value];
+            Raise();
+            if (_device.Id != null && _device.IsAsio) Reopen();
+        }
+    }
+
+    public void OpenAsioPanel()
+    {
+        if (_device.Id != null && _device.IsAsio) _model.Do(e => e.OpenAsioPanel());
+    }
+
     /// <summary>Under the channel's name: the device, or that there is none.</summary>
     public string DeviceText => _device.Id == null ? "No device" : _device.Name;
     public bool HasDeviceProblem => _device.Id != null && _state is { IsRunning: false } s && s.DeviceId == _device.Id;
@@ -296,15 +338,15 @@ public sealed class Channel : Observable
 
     private void Reopen()
     {
-        var (id, exclusive, period) = (_device.Id, _exclusive, _periodMs);
+        var (id, exclusive, period, asio, rate, frames) = (_device.Id, _exclusive, _periodMs, _device.IsAsio, _asioRate, _asioFrames);
         _state = null;
         RaiseDevice();
-        _model.Do(e => e.Open(Slot, id, exclusive, period));
+        _model.Do(e => e.Open(Slot, id, exclusive, period, asio, rate, frames));
     }
 
     private void RaiseDevice()
     {
-        foreach (var p in new[] { nameof(Device), nameof(DeviceText), nameof(DeviceDetail), nameof(HasDeviceProblem) }) Raise(p);
+        foreach (var p in new[] { nameof(Device), nameof(DeviceText), nameof(DeviceDetail), nameof(HasDeviceProblem), nameof(IsAsioDevice), nameof(IsWasapiDevice) }) Raise(p);
     }
 
     internal void Take(EngineStatus s, IReadOnlyList<DeviceItem> items, bool labels)
@@ -316,10 +358,11 @@ public sealed class Channel : Observable
         }
         _state = s.Devices.FirstOrDefault(d => d.Slot == Slot);
         string? id = _state?.DeviceId;
-        var item = items.FirstOrDefault(i => i.Id == id);
+        bool asio = _state?.IsAsio ?? false;
+        var item = items.FirstOrDefault(i => i.Id == id && i.IsAsio == asio);
         if (item == null)       // unplugged: keep it in the list, or it would look like "No device"
         {
-            item = new DeviceItem(id, _device.Id == id ? _device.Name : "Device not connected");
+            item = new DeviceItem(id, _device.Id == id && _device.IsAsio == asio ? _device.Name : "Device not connected", asio);
             items = [.. items, item];
         }
         if (!items.SequenceEqual(DeviceItems))
@@ -329,7 +372,12 @@ public sealed class Channel : Observable
         }
         _device = item;
         Change(ref _exclusive, _state?.Exclusive ?? _exclusive, nameof(Exclusive));
-        if (_state != null) Change(ref _periodMs, _state.PeriodMs, nameof(BufferIndex));
+        if (_state != null)
+        {
+            Change(ref _periodMs, _state.PeriodMs, nameof(BufferIndex));
+            Change(ref _asioRate, _state.AsioRate, nameof(AsioRateIndex));
+            Change(ref _asioFrames, _state.AsioFrames, nameof(AsioBufferIndex));
+        }
         RaiseDevice();
     }
 }
@@ -463,9 +511,10 @@ public sealed class MixerModel : Observable, IDisposable
         if (quiet)
         {
             List<DeviceItem> Items(bool input) =>
-                [NoDevice, .. devices.Where(d => d.IsInput == input).Select(d => new DeviceItem(d.Id, d.Name))];
+                [NoDevice, .. devices.Where(d => !d.IsAsio && d.IsInput == input).Select(d => new DeviceItem(d.Id, d.Name))];
             var (inputs, outputs) = (Items(true), Items(false));
-            foreach (var c in Channels) c.Take(s, c.IsBus ? outputs : inputs, labels: values != null);
+            List<DeviceItem> a1Outputs = [.. outputs, .. devices.Where(d => d.IsAsio).Select(d => new DeviceItem(d.Id, d.Name, true))];
+            foreach (var c in Channels) c.Take(s, c == Buses[0] ? a1Outputs : c.IsBus ? outputs : inputs, labels: values != null);
         }
         // Something was skipped: read again next time.
         _seen = all && quiet ? s.Changes : -1;

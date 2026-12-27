@@ -554,8 +554,8 @@
                                     <Run Text=" does the same from a command prompt: list, add, set, remove and restart cables." />
                                 </TextBlock>
                                 <ui:Caps Text="Credits" HorizontalAlignment="Left" Margin="0,24,0,8" />
-                                <TextBlock Style="{StaticResource T.Muted}" FontSize="13" LineHeight="21"
-                                           Text="Manrope and JetBrains Mono typefaces (SIL Open Font License 1.1). Lucide icons (ISC license)." />
+                                <TextBlock Style="{StaticResource T.Muted}" FontSize="13" LineHeight="21" TextWrapping="Wrap"
+                                           Text="Manrope and JetBrains Mono typefaces (SIL Open Font License 1.1). Lucide icons (ISC license). ASIO® is a registered trademark of Steinberg Media Technologies GmbH." />
                             </StackPanel>
                         </Border>
                     </Grid>

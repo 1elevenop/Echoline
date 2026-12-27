@@ -26,6 +26,7 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
         new("mic", "Microphone (USB Audio)", true, true), new("line", "Line in (USB Audio)", true, false), new("in1", "Output (Mix In 1)", true, false),
         new("in2", "Output (Mix In 2)", true, false), new("phones", "Headphones (USB Audio)", false, true), new("spk", "Speakers (Realtek)", false, false),
         new("out1", "Input (Mix Out 1)", false, false), new("out2", "Input (Mix Out 2)", false, false),
+        new("asio-demo", "Audio Interface (ASIO)", false, false, IsAsio: true),
     ];
     private readonly object _gate = new();
     private long _changes = 1;
@@ -54,15 +55,18 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
 
     public void Set(string name, double value) { lock (_gate) { _values[name] = value; _changes++; } }
     public void Label(string slot, string text) { lock (_gate) { _labels[slot] = text; _changes++; } }
-    public void Open(string slot, string? id, bool exclusive, double? periodMs = null)
+    public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null)
     {
         lock (_gate)
         {
-            if (id == null) _open.Remove(slot);
-            else _open[slot] = new(slot, id, exclusive, "running", periodMs is double ms ? ms + 2.3 : 5.3, 0, periodMs);
+            if (deviceId == null) _open.Remove(slot);
+            else _open[slot] = new(slot, deviceId, exclusive, "running",
+                asio ? (frames ?? 128) * 1000.0 / (rate ?? 48000) : (periodMs is double ms ? ms + 2.3 : 5.3),
+                0, periodMs, asio, rate, frames);
             _changes++;
         }
     }
+    public void OpenAsioPanel() { }
     public void Stop() { }
 
     public IReadOnlyList<AppVolume> Read(string cable) { lock (_gate) return cable == "Mix In 1" ? [.. _apps.Values] : []; }
