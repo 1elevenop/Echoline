@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Echoline.Core;
 using Echoline.Gui.Controls;
@@ -10,20 +11,23 @@ using Echoline.Gui.Controls;
 namespace Echoline.Gui;
 
 /// <summary>
-/// Cables, Settings and About. Levels are polled 20 times a second; the list, states and counters
-/// every 2 seconds, and the apps on each cable every 2 seconds on a worker thread. Device changes
-/// run on a worker thread too (they can take seconds).
+/// Cables, Settings and About. Levels are polled 20 times a second; the counters and (on a worker
+/// thread) the apps on each cable every 2 seconds. The cable list is read again when Windows says a
+/// device changed, and every 10 seconds in case a message is missed. A hidden or minimized window
+/// polls nothing. Device changes run on a worker thread too (they can take seconds).
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<CableRow> _rows = [];
     private readonly DispatcherTimer _meterTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly DispatcherTimer _listTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    /// <summary>Runs once, shortly after the last of a burst of device messages.</summary>
+    private readonly DispatcherTimer _deviceTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly DispatcherTimer _spinTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastPoll, _lastSecond;
-    private bool _busy, _scanning, _loadingSettings;
-    private int _spin;
+    private bool _busy, _scanning, _loadingSettings, _polling;
+    private int _spin, _ticks;
 
     /// <summary>Set by the app when the user picks Exit in the tray, so closing really closes.</summary>
     public bool ReallyClose { get; set; }
@@ -49,17 +53,59 @@ public partial class MainWindow : Window
         LoadSettingsUi();
 
         _meterTimer.Tick += (_, _) => PollMeters();
-        _listTimer.Tick += (_, _) => { if (!_busy) Reload(); ScanApps(); };
+        _listTimer.Tick += (_, _) =>
+        {
+            // A cable that just started may not answer yet: keep trying until its meters work.
+            if (!_busy && (++_ticks % 5 == 0 || _rows.Any(r => r.WaitsForMonitor))) Reload();
+            else foreach (var r in _rows) r.RefreshCounters();
+            ScanApps();
+        };
+        _deviceTimer.Tick += (_, _) => { _deviceTimer.Stop(); if (_polling && !_busy) Reload(); };
         _spinTimer.Tick += (_, _) => StatusSpinner.Text = "[" + @"-\|/"[_spin++ % 4] + "]";
-        SourceInitialized += (_, _) => ThemeManager.ApplyTitleBar(this);
+        SourceInitialized += (_, _) =>
+        {
+            ThemeManager.ApplyTitleBar(this);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(OnMessage);
+        };
         Loaded += (_, _) =>
         {
             PreviewBadge.Visibility = Preview ? Visibility.Visible : Visibility.Collapsed;
-            Reload();
+            UpdatePolling();
+        };
+        IsVisibleChanged += (_, _) => UpdatePolling();
+        StateChanged += (_, _) => UpdatePolling();
+    }
+
+    /// <summary>Polls only while somebody can see the window; catches up at once when it is shown again.</summary>
+    private void UpdatePolling()
+    {
+        bool seen = IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+        if (seen == _polling) return;
+        _polling = seen;
+        if (seen)
+        {
+            _lastPoll = 0;
+            if (!_busy) Reload();
             ScanApps();
             _meterTimer.Start();
             _listTimer.Start();
-        };
+        }
+        else
+        {
+            _meterTimer.Stop();
+            _listTimer.Stop();
+        }
+    }
+
+    /// <summary>Windows sends WM_DEVICECHANGE / DBT_DEVNODES_CHANGED to every window when a device comes, goes or changes.</summary>
+    private IntPtr OnMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == 0x0219 && wParam == 7)
+        {
+            _deviceTimer.Stop();
+            _deviceTimer.Start();
+        }
+        return IntPtr.Zero;
     }
 
     /// <summary>Starts at a size that fits the screen (1366x768 laptops included).</summary>
@@ -80,6 +126,7 @@ public partial class MainWindow : Window
         }
         _meterTimer.Stop();
         _listTimer.Stop();
+        _deviceTimer.Stop();
         foreach (var r in _rows) r.Dispose();
         base.OnClosing(e);
         if (!ReallyClose) Dispatcher.BeginInvoke(() => ((App)Application.Current).Quit());   // tray off: closing quits
@@ -91,7 +138,6 @@ public partial class MainWindow : Window
         double now = _clock.Elapsed.TotalSeconds;
         double dt = _lastPoll == 0 ? 0.05 : now - _lastPoll;
         _lastPoll = now;
-        if (!IsVisible) return;      // hidden in the tray: no polling work
         foreach (var r in _rows) r.PollLevels(dt);
         if (now - _lastSecond >= 1)
         {
@@ -169,7 +215,7 @@ public partial class MainWindow : Window
     /// <summary>Finds the apps on each cable's Input and Output, off the UI thread.</summary>
     private async void ScanApps()
     {
-        if (Preview || _scanning || !IsVisible) return;
+        if (Preview || _scanning || !_polling) return;
         _scanning = true;
         var targets = _rows.Where(r => r.IsRunning).Select(r => (Row: r, r.Name)).ToList();
         try

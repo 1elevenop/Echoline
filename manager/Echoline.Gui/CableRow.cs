@@ -205,6 +205,15 @@ public sealed class CableRow : Notifier, IDisposable
         UpdateUptime();
     }
 
+    /// <summary>The cable runs, but its meters and counters could not be opened yet.</summary>
+    public bool WaitsForMonitor => !_preview && IsRunning && _monitor == null;
+
+    /// <summary>Reads the glitch counters again; the rest of the row changes only with the device.</summary>
+    public void RefreshCounters()
+    {
+        if (!_preview && _monitor != null) ReadCounters();
+    }
+
     public void PollLevels(double elapsed)
     {
         float[]? peaks = null;
