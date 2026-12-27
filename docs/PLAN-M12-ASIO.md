@@ -11,7 +11,7 @@ Detailed plan for M12 of [ROADMAP-MIXER.md](ROADMAP-MIXER.md). Approved by the u
 | Part | State |
 |---|---|
 | 1. Licence and definitions | Done 2026-12-27. The trademark line and logo in the app come with step 2.8. |
-| 2. ASIO device as A1 | Steps 1-4 done and tested without a device: rate kept, channel formats, buffer size, block clock (`io/src/asio/`), direct channel I/O (`engine/src/graph.rs`) |
+| 2. ASIO device as A1 | Steps 1-5 done and tested without a device: rate kept, channel formats, buffer size, block clock (`io/src/asio/`), direct channel I/O (`engine/src/graph.rs`), callback slots and session (`io/src/asio/session.rs`) |
 | 3-5 | Not started |
 
 ## Decisions

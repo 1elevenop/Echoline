@@ -2,6 +2,7 @@
 //! Technologies GmbH.
 
 pub mod beat;
+pub mod session;
 
 use crate::format::Sample;
 use echoline_asio_abi::sample_type as t;
