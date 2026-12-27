@@ -7,6 +7,14 @@ name = "echoline-asio-abi"
 version = "0.1.0"
 
 [[package]]
+name = "echoline-asio-link"
+version = "0.1.0"
+dependencies = [
+ "echoline-dsp",
+ "echoline-testkit",
+]
+
+[[package]]
 name = "echoline-dsp"
 version = "0.1.0"
 dependencies = [
