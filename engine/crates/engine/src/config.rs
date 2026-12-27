@@ -1,5 +1,6 @@
 //! Which device belongs to which strip and bus, and the settings file.
 
+use crate::recorder::check_folder;
 use echoline_mixer::State;
 use serde_json::{Map, Value, json};
 use std::fs::{self, File};
@@ -70,6 +71,8 @@ impl DeviceChoice {
 pub struct Saved {
     pub state: State,
     pub devices: Devices,
+    /// Where the recorder puts its files; `None` = the default folder.
+    pub record_folder: Option<PathBuf>,
 }
 
 impl Saved {
@@ -81,7 +84,10 @@ impl Saved {
             .enumerate()
             .filter_map(|(i, d)| d.as_ref().map(|d| (slot_name(i), d.to_json())))
             .collect();
-        let v = json!({ "kind": FILE_KIND, "version": FILE_VERSION, "devices": devices, "mixer": mixer });
+        let mut v = json!({ "kind": FILE_KIND, "version": FILE_VERSION, "devices": devices, "mixer": mixer });
+        if let Some(f) = &self.record_folder {
+            v["recorder"] = json!({ "folder": f.to_string_lossy() });
+        }
         serde_json::to_string_pretty(&v).expect("plain JSON values")
     }
 
@@ -100,7 +106,15 @@ impl Saved {
         }
         let mixer = v.get("mixer").ok_or("The settings file has no mixer settings.")?;
         let state = State::from_json(&mixer.to_string()).map_err(|e| e.to_string())?;
-        Ok(Self { state, devices })
+        let record_folder = match v.pointer("/recorder/folder") {
+            Some(f) => check_folder(f)?,
+            None => None,
+        };
+        Ok(Self {
+            state,
+            devices,
+            record_folder,
+        })
     }
 }
 

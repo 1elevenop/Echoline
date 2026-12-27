@@ -127,7 +127,7 @@ pub struct Take {
     tracks: Vec<Track>,
     files: Vec<PathBuf>,
     /// Longest file in frames.
-    limit: u64,
+    pub(crate) limit: u64,
     /// Frames in each track, over all its files.
     frames: u64,
     /// The rate that comes in when it is not the files' rate, and one converter per file.
@@ -186,6 +186,12 @@ impl Take {
         spec.production.description = base.into();
         spec.production.start_frame += self.frames;
         Writer::new(BufWriter::with_capacity(BUFFER, file), spec)
+    }
+
+    /// Makes the next file fail.
+    #[cfg(test)]
+    pub(crate) fn break_folder(&mut self) {
+        self.folder.push("gone");
     }
 
     pub fn files(&self) -> &[PathBuf] {

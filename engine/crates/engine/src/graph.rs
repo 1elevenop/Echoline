@@ -78,16 +78,14 @@ pub struct Graph {
 pub struct GraphEnds {
     pub inputs: Vec<SlotEnd<LinkReader>>,
     pub outputs: Vec<SlotEnd<LinkWriter>>,
-    pub recorder: SlotEnd<Tap>,
 }
 
 impl Graph {
-    pub fn new(mixer: Mixer) -> (Self, GraphEnds) {
+    pub fn new(mixer: Mixer) -> (Self, GraphEnds, SlotEnd<Tap>) {
         let (recorder, recorder_end) = slot();
         let mut ends = GraphEnds {
             inputs: vec![],
             outputs: vec![],
-            recorder: recorder_end,
         };
         let inputs = std::array::from_fn(|_| {
             let (s, e) = slot();
@@ -111,6 +109,7 @@ impl Graph {
                 taps: Taps::new(PIECE),
             },
             ends,
+            recorder_end,
         )
     }
 
@@ -164,7 +163,7 @@ mod tests {
         let (mut c, mixer) = create(State::default(), 48000.0);
         c.set_by_name("Strip[2].A3", 1.0).unwrap();
         c.set_by_name("Bus[2].Gain", -6.0).unwrap();
-        let (mut g, mut ends) = Graph::new(mixer);
+        let (mut g, mut ends, _recorder) = Graph::new(mixer);
         let (mut mic, r) = link(rate, rate, 600);
         let (w, mut phones) = link(rate, 44100.0, 900);
         assert!(ends.inputs[2].send(Some(r)));
@@ -198,11 +197,11 @@ mod tests {
         let (mut c, mixer) = create(State::default(), 48000.0);
         c.set_by_name("Strip[0].A2", 1.0).unwrap();
         c.set_by_name("Bus[1].Gain", -6.0).unwrap();
-        let (mut g, mut ends) = Graph::new(mixer);
+        let (mut g, mut ends, mut recorder) = Graph::new(mixer);
         let (mut mic, r) = link(rate, rate, 1800);
         assert!(ends.inputs[0].send(Some(r)));
         let (tap, mut reader) = crate::tap::tap(vec![0, 8, 9], 2, 48000);
-        assert!(ends.recorder.send(Some(tap)));
+        assert!(recorder.send(Some(tap)));
         let x = on_channels(&sine(1000.0, 0.25, rate, 24000), &[0, 1]);
         let (mut a1, mut got) = (vec![], vec![vec![]; 3]);
         for (k, block) in x.as_chunks::<1200>().0.iter().enumerate() {
@@ -218,10 +217,10 @@ mod tests {
         assert!((level(&got[0]) - 0.25).abs() < 0.001);
         assert!((level(&got[2]) - 0.1253).abs() < 0.001);
 
-        assert!(ends.recorder.send(None));
+        assert!(recorder.send(None));
         no_alloc(|| g.process(&mut [[0.0; 8]; 480], 9.0, rate));
         assert!(!reader.ended());
-        ends.recorder.collect();
+        recorder.collect();
         assert!(reader.ended());
     }
 }

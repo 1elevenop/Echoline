@@ -139,6 +139,10 @@ impl TapReader {
         Some(block)
     }
 
+    pub fn tracks(&self) -> usize {
+        self.tracks
+    }
+
     /// The audio thread's end is gone, so nothing new will come.
     pub fn ended(&self) -> bool {
         self.blocks.is_abandoned()
