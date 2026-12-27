@@ -1,7 +1,7 @@
 //! The whole mixer, rendered offline.
 
 use echoline_mixer::params::{self, Kind};
-use echoline_mixer::{BUSES, Controller, Mixer, STRIPS, State, create};
+use echoline_mixer::{BUSES, Controller, Mixer, STRIPS, State, Taps, create};
 use echoline_testkit::*;
 
 #[global_allocator]
@@ -191,6 +191,61 @@ fn a1_plays_only_the_bus_that_somebody_listens_to() {
     c.set_by_name("Bus[1].Monitor", 0.0).unwrap();
     render(&mut m, both, 480);
     assert_eq!(level(&render(&mut m, both, 480), 0, 500.0), -26.0);
+}
+
+/// Mixes `x` on strip 0 and gives A1's output and what the recorder gets.
+fn tapped(m: &mut Mixer, x: &[Frame]) -> (Vec<Frame>, Taps) {
+    let silent = vec![[0.0; 8]; x.len()];
+    let input: [&[Frame]; STRIPS] = std::array::from_fn(|i| if i == 0 { x } else { &silent });
+    let mut out = vec![silent.clone(); BUSES];
+    let mut it = out.iter_mut();
+    let mut o: [&mut [Frame]; BUSES] = std::array::from_fn(|_| &mut it.next().unwrap()[..]);
+    let mut taps = Taps::new(x.len());
+    no_alloc(|| m.process_tapped(&input, &mut o, Some(&mut taps)));
+    (out.swap_remove(0), taps)
+}
+
+#[test]
+fn the_recorder_gets_strips_before_the_fader() {
+    let x = on_channels(&sine(1000.0, 0.1, RATE, 24000), &[0, 1]);
+    let (_, mut m) = new(&[
+        ("Strip[0].Gain", -20.0),
+        ("Strip[0].Mute", 1.0),
+        ("Strip[0].EQ.on", 1.0),
+        ("Strip[0].EQ.channel[0].cell[3].f", 1000.0),
+        ("Strip[0].EQ.channel[0].cell[3].gain", 6.0),
+        ("Strip[0].EQ.channel[0].cell[3].on", 1.0),
+    ]);
+    let (a1, taps) = tapped(&mut m, &x);
+    assert_eq!(a1[23999], [0.0; 8]);
+    assert!((tone_db(&taps.strips[0], 0, 1000.0) + 14.0).abs() < 0.1);
+    assert!((tone_db(&taps.strips[0], 1, 1000.0) + 20.0).abs() < 0.1);
+}
+
+#[test]
+fn the_recorder_gets_a1_as_it_sounds_without_listening() {
+    let x = on_channels(&sine(500.0, 0.3, RATE, 24000), &[0, 1]);
+    let settings = [
+        ("Recorder.ArmBus[0]", 1.0),
+        ("Bus[0].Gain", -6.0),
+        ("Bus[0].Limit", -18.0),
+        ("Bus[0].EQ.channel[1].Delay", 12.0),
+        ("Bus[0].EQ.channel[0].Trim", 3.0),
+        ("Bus[0].Mono", 2.0),
+        ("Option.LimTypeOut[0]", 1.0),
+    ];
+    let (mut c, mut m) = new(&settings);
+    let (a1, taps) = tapped(&mut m, &x);
+    assert!(peak(&channel(&a1, 0)) > 0.05);
+    assert_eq!(taps.a1, a1);
+
+    // A1 now plays the empty A2, and the recording goes on as before.
+    let (_, mut same) = new(&settings);
+    tapped(&mut same, &x);
+    c.set_by_name("Bus[1].Monitor", 1.0).unwrap();
+    let (a1, taps) = tapped(&mut m, &x);
+    assert!(peak(&channel(&a1[12000..], 0)) < 1e-6);
+    assert_eq!(taps.a1, tapped(&mut same, &x).1.a1);
 }
 
 #[test]
