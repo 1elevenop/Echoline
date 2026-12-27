@@ -13,8 +13,11 @@ pub mod core;
 mod devices;
 pub mod graph;
 pub mod levels;
+pub mod mp3;
 #[cfg(windows)]
 pub mod pipe;
+pub mod player;
+pub mod player_mf;
 pub mod recorder;
 pub mod requests;
 #[cfg(windows)]

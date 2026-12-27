@@ -46,13 +46,15 @@
                 </TextBlock.Style>
             </TextBlock>
 
-            <!-- mute and solo; a bus has mono instead of solo -->
+            <!-- mute, solo and arm; a bus hides solo -->
             <UniformGrid DockPanel.Dock="Bottom" Rows="1" Margin="-1,3,-1,-1">
                 <ToggleButton Style="{DynamicResource Mini.Mute}" IsChecked="{Binding Mute.On}" Content="M" ToolTip="Mute"
                               AutomationProperties.Name="{Binding Label, StringFormat={}{0}: mute}" />
                 <ToggleButton Style="{DynamicResource Mini.Solo}" IsChecked="{Binding Solo.On, FallbackValue=False}" Content="S" ToolTip="Solo: hear only this"
                               Visibility="{Binding IsBus, Converter={StaticResource Hidden}}"
                               AutomationProperties.Name="{Binding Label, StringFormat={}{0}: solo}" />
+                <ToggleButton Style="{DynamicResource Mini.Rec}" IsChecked="{Binding Arm.On}" Content="R" ToolTip="Arm for recording"
+                              AutomationProperties.Name="{Binding Label, StringFormat={}{0}: arm for recording}" />
             </UniformGrid>
 
             <!-- which buses the strip plays on -->

@@ -16,11 +16,13 @@ internal sealed class FakeEngine : IEngine
     public Dictionary<string, string> Labels { get; } = [];
     public Dictionary<string, SlotState> Slots { get; } = [];
     public List<EngineDevice> List { get; } = [new("mic", "Mic", true, true), new("spk", "Speakers", false, true)];
+    public RecorderState Recorder { get; set; } = RecorderState.Empty;
+    public PlayerState Player { get; set; } = PlayerState.Empty;
     public long Changes = 1;
     public bool Gone, Slow;
 
     private void Check() { if (Gone) throw new EngineUnavailableException("gone"); }
-    public EngineStatus Status() { Check(); return new(Changes, 48000, false, null, new Dictionary<string, string>(Labels), [.. Slots.Values]); }
+    public EngineStatus Status() { Check(); return new(Changes, 48000, false, null, new Dictionary<string, string>(Labels), [.. Slots.Values], Recorder, Player); }
     public IReadOnlyList<EngineDevice> Devices() { Check(); return List; }
     public double[] Get(IReadOnlyList<string> names) { Check(); Log.Enqueue("get"); return names.Select(n => Values.GetValueOrDefault(n)).ToArray(); }
     public void Set(string name, double value) { Check(); Log.Enqueue($"set {name} {value}"); if (Slow) return; Values[name] = value; Changes++; }
@@ -32,6 +34,27 @@ internal sealed class FakeEngine : IEngine
         if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, exclusive, "running", 5, 0, periodMs);
         Changes++;
     }
+    public void Record(string action)
+    {
+        Check();
+        Log.Enqueue($"record {action}");
+        Recorder = Recorder with { State = action is "start" or "resume" ? "recording" : action == "pause" ? "paused" : "stopped" };
+    }
+    public void SetRecordingFolder(string? folder) { Check(); Log.Enqueue($"recorder folder {folder ?? "-"}"); Recorder = Recorder with { Folder = folder }; }
+    public void SetRecordingPrefix(string? prefix) { Check(); Log.Enqueue($"recorder prefix {prefix ?? "-"}"); Recorder = Recorder with { Prefix = prefix }; }
+    public void LoadPlayer(string? file)
+    {
+        Check();
+        Log.Enqueue($"player file {file ?? "-"}");
+        Player = Player with { File = file, State = file == null ? "empty" : "stopped", Position = 0, Duration = file == null ? 0 : 120 };
+    }
+    public void PlayerAction(string action)
+    {
+        Check();
+        Log.Enqueue($"player action {action}");
+        Player = Player with { State = action is "play" or "resume" or "replay" ? "playing" : action == "pause" ? "paused" : "stopped" };
+    }
+    public void PlayerSeek(string time) { Check(); Log.Enqueue($"player goto {time}"); }
     public void Stop() { Log.Enqueue("stop"); }
 }
 
@@ -75,9 +98,9 @@ public class MixerModelTests
     {
         var e = new FakeEngine();
         using var m = Make(e);
-        var names = m.Channels.SelectMany(c => c.AllParams).Select(p => p.Name).ToList();
+        var names = m.AllParams.Select(p => p.Name).ToList();
         Assert.Equal(names.Count, names.Distinct().Count());
-        Assert.True(names.Count > 250);
+        Assert.True(names.Count > 270);
         await m.StartAsync();
         await m.RefreshAsync();
         await m.RefreshAsync();
@@ -511,10 +534,14 @@ public class EngineClientTests
             Assert.True(m.InternalClock);
             // What the page shows before it knows better must be what a new engine has.
             var fresh = new MixerModel(new FakeEngine(), new NoLevels(), () => { }, a => a());
-            Assert.Equal(fresh.Channels.SelectMany(x => x.AllParams).Select(p => (p.Name, p.Value)),
-                         m.Channels.SelectMany(x => x.AllParams).Select(p => (p.Name, p.Value)));
+            Assert.Equal(fresh.AllParams.Select(p => (p.Name, p.Value)),
+                         m.AllParams.Select(p => (p.Name, p.Value)));
             // Every parameter that the page can change is accepted by the engine.
-            foreach (var p in m.Channels.SelectMany(x => x.AllParams)) c.Set(p.Name, p.Value);
+            foreach (var p in m.AllParams) c.Set(p.Name, p.Value);
+
+            c.SetRecordingPrefix("Live");
+            Assert.Equal("Live", c.Status().Recorder?.Prefix);
+            c.SetRecordingPrefix(null);
 
             m.Strips[0].Gain.Value = -7.5;
             m.Buses[1].Mode!.Index = 1;
@@ -543,5 +570,49 @@ public class EngineClientTests
             try { c.Stop(); } catch (EngineException) { }
             try { Directory.Delete(folder, true); } catch (IOException) { }
         }
+    }
+
+    [Fact]
+    public async Task Recorder_and_player_model_sync_and_send_commands()
+    {
+        var e = new FakeEngine();
+        e.Values["Recorder.FileType"] = 3;
+        e.Values["Recorder.kbps"] = 256;
+        e.Values["Recorder.Channel"] = 1;
+        e.Values["Recorder.samplerate"] = 44100;
+        e.Values["Recorder.ArmStrip[0]"] = 1;
+        e.Values["Recorder.B1"] = 1;
+        e.Recorder = new("recording", 65.0, 2, ["take.mp3"], @"C:\Rec", "Gig", null);
+        e.Player = new("playing", @"C:\Music\song.mp3", 12.5, 90.0, null);
+
+        using var m = new MixerModel(e, new NoLevels(), () => { }, a => a());
+        await m.StartAsync();
+
+        Assert.True(m.Strips[0].Arm.On);
+        Assert.True(m.Recorder.IsMp3);
+        Assert.False(m.Recorder.IsPcm);
+        Assert.Equal(1, m.Recorder.SampleRateIndex);
+        Assert.Equal(0, m.Recorder.ChannelsIndex);
+        Assert.Equal("00:01:05", m.Recorder.TimeText);
+        Assert.Equal("2 frames lost", m.Recorder.LostText);
+        Assert.Equal("Gig", m.Recorder.Prefix);
+        Assert.Equal("song.mp3", m.Recorder.FileName);
+        Assert.Equal("00:12 / 01:30", m.Recorder.PlayerTimeText);
+        Assert.True(m.Recorder.PlayerBuses[5].Param.On);
+
+        m.Recorder.RecordOrPause();
+        m.Recorder.StopRecording();
+        m.Recorder.SetPrefix("Set 2");
+        m.Recorder.LoadFile(@"C:\Music\next.wav");
+        Assert.True(SpinWait.SpinUntil(() => e.Log.Contains(@"player file C:\Music\next.wav"), 5000), "timed out");
+        await m.RefreshAsync();
+        m.Recorder.PlayOrPause();
+        m.Recorder.Seek(30.5);
+        Assert.True(SpinWait.SpinUntil(() => e.Log.Contains("player goto 30.5"), 5000), "timed out");
+        Assert.Contains("record pause", e.Log);
+        Assert.Contains("record stop", e.Log);
+        Assert.Contains("recorder prefix Set 2", e.Log);
+        Assert.Contains(@"player file C:\Music\next.wav", e.Log);
+        Assert.Contains("player action play", e.Log);
     }
 }

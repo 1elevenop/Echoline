@@ -79,10 +79,11 @@ impl Default for State {
             strip_labels: Default::default(),
             bus_labels: Default::default(),
         };
-        // A new mixer makes sound: every strip plays on the main output.
+        // A new mixer makes sound: every strip and the player play on the main output.
         for i in 0..STRIPS {
             s.values[usize::from(P::StripBus.id(&[i, 0]))] = 1.0;
         }
+        s.values[usize::from(P::RecBus.id(&[0]))] = 1.0;
         // Six useful starting points across the hearing range.
         for (p, n, channels) in [(P::StripCellF, HARDWARE_STRIPS, 2), (P::BusCellF, BUSES, 8)] {
             for i in 0..n {

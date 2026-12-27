@@ -195,11 +195,12 @@ public partial class App : Application
                 w.Height = height;
                 content.Width = width - 16;
                 content.Height = height - 39;
-                foreach (var page in new[] { "Cables", "Mixer", "Mixer-input", "Mixer-app", "Mixer-bus", "Settings", "About", "End" })
+                foreach (var page in new[] { "Cables", "Mixer", "Mixer-input", "Mixer-app", "Mixer-bus", "Mixer-recorder", "Settings", "About", "End" })
                 {
                     w.ShowPage(page == "End" ? "Cables" : page.Split('-')[0]);
                     if (page == "End") w.ScrollCablesToEnd();
                     w.ShowMixerChannel(page switch { "Mixer-input" => 0, "Mixer-app" => 5, "Mixer-bus" => 9, _ => -1 });
+                    w.ShowMixerRecorder(page == "Mixer-recorder");
                     await Task.Delay(500);
                     Save(w, content, Path.Combine(dir, $"{theme.ToLowerInvariant()}-{page.ToLowerInvariant()}-{width}x{height}.png"));
                 }

@@ -34,6 +34,7 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Text="Mixer" Style="{StaticResource T.H1}" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="20,6,12,0" VerticalAlignment="Center">
@@ -59,14 +60,33 @@
                     <TextBlock Margin="8,0" TextTrimming="CharacterEllipsis"><Run Text="A1 plays only " /><Run Text="{Binding Listening.Label, Mode=OneWay}" /></TextBlock>
                 </ToggleButton>
             </StackPanel>
-            <Button Grid.Column="2" x:Name="SetUpButton" Style="{StaticResource Button.Ghost}" Click="SetUp_Click" Margin="0,0,16,0"
+            <ToggleButton Grid.Column="2" x:Name="RecorderButton" Style="{StaticResource Button.Base}" Click="Recorder_Click" Margin="0,0,10,0"
+                          IsEnabled="{Binding IsRunning}" Background="Transparent" BorderBrush="{DynamicResource Line.Strong}"
+                          Foreground="{DynamicResource Text.Primary}" ToolTip="Recorder and player">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{DynamicResource Text.Faint}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Recorder.IsRecording}" Value="True">
+                                        <Setter Property="Fill" Value="{DynamicResource Bad}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="Recorder" VerticalAlignment="Center" />
+                </StackPanel>
+            </ToggleButton>
+            <Button Grid.Column="3" x:Name="SetUpButton" Style="{StaticResource Button.Ghost}" Click="SetUp_Click" Margin="0,0,16,0"
                     IsEnabled="{Binding IsRunning}" ToolTip="Adds cables that apps can play into and record from">
                 <StackPanel Orientation="Horizontal">
                     <ui:Icon Data="{StaticResource Icon.Cable}" Size="15" />
                     <TextBlock Text="Set up app inputs" Margin="8,0,0,0" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-            <CheckBox Grid.Column="3" x:Name="PowerSwitch" Style="{StaticResource Switch}" Click="Power_Click" VerticalAlignment="Center"
+            <CheckBox Grid.Column="4" x:Name="PowerSwitch" Style="{StaticResource Switch}" Click="Power_Click" VerticalAlignment="Center"
                       IsChecked="{Binding IsRunning, Mode=OneWay}" ToolTip="Mixer on or off" AutomationProperties.Name="Mixer on" />
         </Grid>
 
@@ -109,5 +129,6 @@
         </Border>
 
         <m:ChannelPanel x:Name="Panel" Grid.Row="2" Width="276" Margin="10,0,2,0" Visibility="Collapsed" />
+        <m:RecorderPanel x:Name="Recorder" Grid.Row="2" Width="292" Margin="10,0,2,0" Visibility="Collapsed" />
     </Grid>
 </UserControl>

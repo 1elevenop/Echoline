@@ -14,6 +14,7 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
         ["Strip[1].Gain"] = -8.5, ["Strip[1].A2"] = 1, ["Strip[2].Mute"] = 1, ["Strip[5].Gain"] = -12, ["Strip[5].B2"] = 1,
         ["Strip[6].Gain"] = -6, ["Strip[6].A1"] = 0, ["Strip[6].A2"] = 1, ["Strip[6].B2"] = 1, ["Strip[7].Solo"] = 0,
         ["Bus[0].Gain"] = -2, ["Bus[1].Gain"] = -10, ["Bus[1].mode"] = 1, ["Bus[5].Limit"] = -1, ["Bus[0].ReturnReverb"] = 5, ["Bus[5].Monitor"] = 1,
+        ["Recorder.ArmStrip[0]"] = 1, ["Recorder.ArmBus[0]"] = 1, ["Recorder.gain"] = -4,
     };
     private readonly Dictionary<string, string> _labels = new()
     {
@@ -30,6 +31,11 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
     private readonly object _gate = new();
     private long _changes = 1;
     private double _t;
+    private string _recState = "stopped", _playState = "playing";
+    private string? _recFolder = @"C:\Users\Demo\Music\Echoline", _recPrefix = "Rehearsal";
+    private string? _playFile = @"C:\Users\Demo\Music\Backing Track.wav";
+    private double _recSeconds, _playPos = 42.3;
+    private const double PlayDuration = 195.0;
 
     public PreviewEngine()
     {
@@ -41,14 +47,26 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
 
     public EngineStatus Status()
     {
-        lock (_gate) return new(_changes, 48000, false, null, new Dictionary<string, string>(_labels), [.. _open.Values]);
+        lock (_gate)
+        {
+            var rec = new RecorderState(_recState, _recSeconds, 0, [], _recFolder, _recPrefix, null);
+            var play = new PlayerState(_playState, _playFile, _playPos, _playFile == null ? 0 : PlayDuration, null);
+            return new(_changes, 48000, false, null, new Dictionary<string, string>(_labels), [.. _open.Values], rec, play);
+        }
     }
     public IReadOnlyList<EngineDevice> Devices() => _devices;
 
     public double[] Get(IReadOnlyList<string> names)
     {
-        double Default(string n) => n.EndsWith(".A1") || n.EndsWith(".PostReverb") || n.EndsWith(".PostDelay") ? 1
-            : n.StartsWith("Strip") && n.EndsWith(".Limit") ? 12 : 0;
+        double Default(string n) => n switch
+        {
+            _ when n.EndsWith(".A1") || n.EndsWith(".PostReverb") || n.EndsWith(".PostDelay") || n == "Recorder.mode.MultiTrack" => 1,
+            _ when n.StartsWith("Strip") && n.EndsWith(".Limit") => 12,
+            "Recorder.bitResolution" => 24,
+            "Recorder.Channel" => 2,
+            "Recorder.kbps" => 192,
+            _ => 0,
+        };
         lock (_gate) return names.Select(n => _values.TryGetValue(n, out double v) ? v : Default(n)).ToArray();
     }
 
@@ -63,6 +81,43 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
             _changes++;
         }
     }
+    public void Record(string action)
+    {
+        lock (_gate)
+        {
+            _recState = action switch { "start" or "resume" => "recording", "pause" => "paused", _ => "stopped" };
+            if (action == "start") _recSeconds = 0;
+        }
+    }
+    public void SetRecordingFolder(string? folder) { lock (_gate) _recFolder = folder ?? @"C:\Users\Demo\Music\Echoline"; }
+    public void SetRecordingPrefix(string? prefix) { lock (_gate) _recPrefix = prefix; }
+    public void LoadPlayer(string? file) { lock (_gate) { _playFile = file; _playPos = 0; _playState = file == null ? "empty" : "stopped"; } }
+    public void PlayerAction(string action)
+    {
+        lock (_gate)
+        {
+            switch (action)
+            {
+                case "play" or "resume" or "replay":
+                    _playState = _playFile == null ? "empty" : "playing";
+                    break;
+                case "pause":
+                    _playState = "paused";
+                    break;
+                case "stop":
+                    _playState = _playFile == null ? "empty" : "stopped";
+                    _playPos = 0;
+                    break;
+                case "rew":
+                    _playPos = Math.Max(0, _playPos - 5);
+                    break;
+                case "ff":
+                    _playPos = Math.Min(PlayDuration, _playPos + 5);
+                    break;
+            }
+        }
+    }
+    public void PlayerSeek(string time) { lock (_gate) if (double.TryParse(time, out double s)) _playPos = Math.Clamp(s, 0, PlayDuration); }
     public void Stop() { }
 
     public IReadOnlyList<AppVolume> Read(string cable) { lock (_gate) return cable == "Mix In 1" ? [.. _apps.Values] : []; }
@@ -72,6 +127,11 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
     public bool Read(LevelsSnapshot to)
     {
         _t += 0.033;
+        lock (_gate)
+        {
+            if (_recState == "recording") _recSeconds += 0.033;
+            if (_playState == "playing") _playPos = (_playPos + 0.033) % PlayDuration;
+        }
         float Move(int i, double loud) => (float)(loud * (0.55 + 0.45 * Math.Sin(_t * (2.1 + i * 0.37) + i) * Math.Sin(_t * 0.6 + i * 2)));
         Array.Clear(to.StripOut);
         Array.Clear(to.Bus);

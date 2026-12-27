@@ -171,3 +171,149 @@ fn the_folder_is_checked_and_saved() {
     ok(&e, json!({"verb": "recorder", "folder": null}));
     assert!(status(&e)["folder"].as_str().unwrap().ends_with("Echoline"));
 }
+
+#[test]
+fn prefix_sample_rate_prerecord_and_stop_timer_work() {
+    let dir = Folder::new("options");
+    let e = engine(&dir);
+    set(&e, "Recorder.ArmBus[0]", 1.0);
+
+    // Invalid prefix and invalid sample rate are rejected.
+    assert_eq!(ask(&e, json!({"verb": "recorder", "prefix": "..." }))["ok"], false);
+    set(&e, "Recorder.samplerate", 12345.0);
+    assert!(record(&e, "start")["error"].as_str().unwrap().contains("Sample rate"));
+
+    // Valid prefix survives an engine restart and shapes file names.
+    ok(&e, json!({"verb": "recorder", "prefix": "Show 1"}));
+    assert_eq!(status(&e)["prefix"], "Show 1");
+    drop(e);
+    let (e, warning) = Engine::start(&dir.0).unwrap();
+    assert_eq!(warning, None);
+    assert_eq!(status(&e)["prefix"], "Show 1");
+
+    // 48 kHz mix recorded to a 44.1 kHz file, auto-stopped at 1 s, with 1 s pre-roll.
+    set(&e, "Recorder.samplerate", 44100.0);
+    set(&e, "Recorder.PreRecord", 1.0);
+    set(&e, "Recorder.StopAfter", 1.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(record(&e, "start")["ok"], true);
+    let end = Instant::now() + Duration::from_secs(5);
+    while status(&e)["state"] == "recording" {
+        assert!(Instant::now() < end, "{}", status(&e));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(status(&e)["seconds"], 1.0);
+    let f = files(&status(&e));
+    assert!(f[0].file_name().unwrap().to_str().unwrap().starts_with("Show 1 "));
+    let b = std::fs::read(&f[0]).unwrap();
+    let fmt = b.windows(4).position(|w| w == b"fmt ").unwrap() + 8;
+    assert_eq!(u32::from_le_bytes(b[fmt + 4..fmt + 8].try_into().unwrap()), 44100);
+    let at = b.windows(4).position(|w| w == b"data").unwrap() + 4;
+    let len = u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+    assert_eq!(len, 44100 * 6);
+
+    ok(&e, json!({"verb": "recorder", "prefix": null}));
+    assert_eq!(status(&e)["prefix"], Value::Null);
+}
+
+#[cfg(windows)]
+#[test]
+fn mp3_recording_and_limits_work() {
+    let dir = Folder::new("mp3");
+    let e = engine(&dir);
+    set(&e, "Recorder.ArmBus[0]", 1.0);
+    set(&e, "Recorder.FileType", 3.0);
+
+    // MP3 rejects >2 channels and explicit rates >48 kHz.
+    set(&e, "Recorder.Channel", 4.0);
+    assert!(
+        record(&e, "start")["error"]
+            .as_str()
+            .unwrap()
+            .contains("1 or 2 channels")
+    );
+    set(&e, "Recorder.Channel", 2.0);
+    set(&e, "Recorder.samplerate", 96000.0);
+    assert!(
+        record(&e, "start")["error"]
+            .as_str()
+            .unwrap()
+            .contains("44100 or 48000 Hz")
+    );
+
+    set(&e, "Recorder.samplerate", 0.0);
+    set(&e, "Recorder.kbps", 192.0);
+    assert_eq!(record(&e, "start")["ok"], true);
+    wait_for(&e, 0.3);
+    assert_eq!(record(&e, "stop")["ok"], true);
+    let s = status(&e);
+    assert_eq!((&s["state"], &s["problem"]), (&json!("stopped"), &Value::Null));
+    let f = files(&s);
+    assert_eq!(f.len(), 1);
+    assert!(f[0].extension().is_some_and(|x| x == "mp3"));
+    let b = std::fs::read(&f[0]).unwrap();
+    assert!(b.len() > 1000, "MP3 too small: {}", b.len());
+}
+
+#[test]
+fn eight_tracks_record_continuously_with_no_lost_frame() {
+    use echoline_engine::graph::Graph;
+    use echoline_engine::recorder::Recorder;
+    use echoline_mixer::{State, create};
+
+    // 8 tracks (strips 0..4 + buses 0..2), 48 kHz 16-bit stereo.
+    // The long run writes 11 GB. Pace the simulated clock so a fast CPU cannot
+    // turn this continuity check into an unbounded disk throughput benchmark.
+    let seconds: u64 = if std::env::var_os("ECHOLINE_ENDURANCE_TEST").is_some() {
+        7200
+    } else {
+        60
+    };
+    let dir = Folder::new("eight-tracks");
+    let (mut c, mixer) = create(State::default(), 48000.0);
+    for i in 0..5 {
+        c.set_by_name(&format!("Recorder.ArmStrip[{i}]"), 1.0).unwrap();
+    }
+    for i in 0..3 {
+        c.set_by_name(&format!("Recorder.ArmBus[{i}]"), 1.0).unwrap();
+    }
+    c.set_by_name("Recorder.bitResolution", 16.0).unwrap();
+    c.set_by_name("Recorder.StopAfter", seconds as f32).unwrap();
+
+    let (mut graph, _ends, end, _) = Graph::new(mixer);
+    let rec = Recorder::new(end);
+    let state = c.state().clone();
+    std::fs::create_dir_all(dir.takes()).unwrap();
+    rec.start(&state, 48000, &dir.takes(), None).unwrap();
+
+    let want_frames = seconds * 48000;
+    let start = Instant::now();
+    let mut pushed = 0u64;
+    let mut block = [[0.0f32; 8]; 480];
+    while pushed < want_frames + 4800 {
+        graph.process(&mut block, pushed as f64 / 48000.0, 48000.0);
+        pushed += 480;
+        if pushed.is_multiple_of(4800) {
+            if rec.status()["state"] != "recording" {
+                break;
+            }
+            // At most 20x playback speed, in 100 ms batches.
+            let deadline = Duration::from_secs_f64(pushed as f64 / (48000.0 * 20.0));
+            std::thread::sleep(deadline.saturating_sub(start.elapsed()));
+        }
+    }
+    rec.stop().unwrap();
+    let s = rec.status();
+    assert_eq!(
+        (&s["state"], &s["lost"], &s["problem"]),
+        (&json!("stopped"), &json!(0), &Value::Null)
+    );
+    let f = files(&s);
+    assert_eq!(f.len(), 8);
+    for path in &f {
+        let file = std::fs::File::open(path).unwrap();
+        let reader = echoline_record::Reader::open(file).unwrap();
+        assert_eq!(reader.frames(), want_frames, "{}", path.display());
+        assert_eq!((reader.channels(), reader.rate()), (2, 48000));
+    }
+}

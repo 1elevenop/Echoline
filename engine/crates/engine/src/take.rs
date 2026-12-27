@@ -1,5 +1,6 @@
 //! The files of one recording. Runs on the disk thread.
 
+use crate::mp3::Mp3Writer;
 use echoline_dsp::{CHANNELS, Frame};
 use echoline_io::sinc::Sinc;
 use echoline_record::{Container, Production, Spec, Writer};
@@ -48,6 +49,54 @@ impl Moment {
     pub fn stamp(&self) -> String {
         format!("{} {}", self.date, self.time.replace(':', "-"))
     }
+
+    /// Moves the time backward by `seconds`, stepping across midnight if needed.
+    pub fn shift_back(&self, seconds: u32) -> Self {
+        if seconds == 0 {
+            return self.clone();
+        }
+        let (mut y, mut m, mut d) = parse_date(&self.date).unwrap_or((2000, 1, 1));
+        let mut s = self.seconds_since_midnight;
+        let days = seconds / 86400;
+        let rem = seconds % 86400;
+        for _ in 0..days {
+            (y, m, d) = prev_day(y, m, d);
+        }
+        if rem > s {
+            (y, m, d) = prev_day(y, m, d);
+            s = s + 86400 - rem;
+        } else {
+            s -= rem;
+        }
+        Self {
+            date: format!("{y:04}-{m:02}-{d:02}"),
+            time: format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
+            seconds_since_midnight: s,
+        }
+    }
+}
+
+fn parse_date(date: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = date.split('-');
+    let y = parts.next()?.parse().ok()?;
+    let m = parts.next()?.parse().ok()?;
+    let d = parts.next()?.parse().ok()?;
+    Some((y, m, d))
+}
+
+fn prev_day(y: u32, m: u32, d: u32) -> (u32, u32, u32) {
+    if d > 1 {
+        return (y, m, d - 1);
+    }
+    let (py, pm) = if m == 1 { (y.saturating_sub(1), 12) } else { (y, m - 1) };
+    let leap = py.is_multiple_of(4) && (!py.is_multiple_of(100) || py.is_multiple_of(400));
+    let days = match pm {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        _ => 28,
+    };
+    (py, pm, days)
 }
 
 /// A label as part of a file name: Windows does not allow every character.
@@ -81,10 +130,87 @@ fn create_new(folder: &Path, base: &str, extension: &str) -> io::Result<(PathBuf
     ))
 }
 
+#[derive(Clone, Debug)]
+pub enum Target {
+    Pcm(Spec),
+    Mp3 { rate: u32, channels: usize, kbps: u32 },
+}
+
+impl Target {
+    pub fn rate(&self) -> u32 {
+        match self {
+            Self::Pcm(s) => s.rate,
+            Self::Mp3 { rate, .. } => *rate,
+        }
+    }
+
+    pub fn channels(&self) -> usize {
+        match self {
+            Self::Pcm(s) => s.channels,
+            Self::Mp3 { channels, .. } => *channels,
+        }
+    }
+
+    fn extension(&self) -> &'static str {
+        match self {
+            Self::Pcm(s) => match s.container {
+                Container::Aiff => "aiff",
+                Container::Wav | Container::Bwf => "wav",
+            },
+            Self::Mp3 { .. } => "mp3",
+        }
+    }
+
+    fn max_frames(&self) -> u64 {
+        match self {
+            Self::Pcm(s) => s.max_frames(),
+            Self::Mp3 { .. } => u64::MAX,
+        }
+    }
+}
+
+enum FileWriter {
+    Pcm(Writer<BufWriter<File>>),
+    Mp3(Mp3Writer),
+}
+
+impl FileWriter {
+    fn frames(&self) -> u64 {
+        match self {
+            Self::Pcm(w) => w.frames(),
+            Self::Mp3(w) => w.frames(),
+        }
+    }
+
+    fn write(&mut self, block: &[Frame]) -> io::Result<()> {
+        match self {
+            Self::Pcm(w) => w.write(block),
+            Self::Mp3(w) => w.write(block),
+        }
+    }
+
+    fn save(&mut self) -> io::Result<()> {
+        match self {
+            Self::Pcm(w) => {
+                w.save_header()?;
+                w.get_ref().get_ref().sync_data()
+            }
+            Self::Mp3(_) => Ok(()),
+        }
+    }
+
+    fn finish(self) -> io::Result<()> {
+        match self {
+            Self::Pcm(w) => close(w),
+            Self::Mp3(w) => w.finish(),
+        }
+    }
+}
+
 struct Track {
     /// File name without number and extension.
     base: String,
-    writer: Writer<BufWriter<File>>,
+    writer: FileWriter,
 }
 
 /// Changes the sample rate of one track.
@@ -121,15 +247,21 @@ impl Convert {
 
 pub struct Take {
     folder: PathBuf,
-    spec: Spec,
+    target: Target,
+    start: Moment,
     /// The labels go into one file, not into one each.
     mixed: bool,
     tracks: Vec<Track>,
     files: Vec<PathBuf>,
     /// Longest file in frames.
     pub(crate) limit: u64,
+    /// A slow disk: extra time for each block.
+    #[cfg(test)]
+    pub(crate) delay: std::time::Duration,
     /// Frames in each track, over all its files.
     frames: u64,
+    /// Optional stop limit in file frames.
+    stop_at: Option<u64>,
     /// The rate that comes in when it is not the files' rate, and one converter per file.
     convert: Option<(u32, Vec<Convert>)>,
 }
@@ -137,29 +269,37 @@ pub struct Take {
 impl Take {
     /// Creates the files: one per name, or a single one named "Mix". If one cannot be created,
     /// none stays.
-    pub fn create(folder: &Path, start: &Moment, names: &[String], mixed: bool, spec: &Spec) -> io::Result<Self> {
+    pub fn create(
+        folder: &Path,
+        prefix: Option<&str>,
+        start: &Moment,
+        names: &[String],
+        mixed: bool,
+        target: &Target,
+    ) -> io::Result<Self> {
         fs::create_dir_all(folder)?;
-        let mut spec = spec.clone();
-        spec.production = Production {
-            description: String::new(),
-            originator: "Echoline".into(),
-            date: start.date.clone(),
-            time: start.time.clone(),
-            start_frame: u64::from(start.seconds_since_midnight) * u64::from(spec.rate),
-        };
         let mut take = Self {
             folder: folder.into(),
-            limit: spec.max_frames(),
-            spec,
+            limit: target.max_frames(),
+            target: target.clone(),
+            start: start.clone(),
+            #[cfg(test)]
+            delay: Default::default(),
             mixed,
             tracks: vec![],
             files: vec![],
             frames: 0,
+            stop_at: None,
             convert: None,
+        };
+        let prefix = prefix.map(file_label).filter(|p| !p.is_empty());
+        let stem = match &prefix {
+            Some(p) => format!("{p} {}", start.stamp()),
+            None => start.stamp(),
         };
         let mix = ["Mix".to_string()];
         for name in if mixed { &mix[..] } else { names } {
-            let base = format!("{} {}", start.stamp(), name);
+            let base = format!("{stem} {name}");
             match take.new_file(&base) {
                 Ok(writer) => take.tracks.push(Track { base, writer }),
                 Err(e) => {
@@ -175,17 +315,29 @@ impl Take {
         Ok(take)
     }
 
-    fn new_file(&mut self, base: &str) -> io::Result<Writer<BufWriter<File>>> {
-        let extension = match self.spec.container {
-            Container::Aiff => "aiff",
-            Container::Wav | Container::Bwf => "wav",
-        };
-        let (path, file) = create_new(&self.folder, base, extension)?;
-        self.files.push(path);
-        let mut spec = self.spec.clone();
-        spec.production.description = base.into();
-        spec.production.start_frame += self.frames;
-        Writer::new(BufWriter::with_capacity(BUFFER, file), spec)
+    fn new_file(&mut self, base: &str) -> io::Result<FileWriter> {
+        let (path, file) = create_new(&self.folder, base, self.target.extension())?;
+        self.files.push(path.clone());
+        match &self.target {
+            Target::Pcm(spec) => {
+                let mut spec = spec.clone();
+                spec.production = Production {
+                    description: base.into(),
+                    originator: "Echoline".into(),
+                    date: self.start.date.clone(),
+                    time: self.start.time.clone(),
+                    start_frame: u64::from(self.start.seconds_since_midnight) * u64::from(spec.rate) + self.frames,
+                };
+                Ok(FileWriter::Pcm(Writer::new(
+                    BufWriter::with_capacity(BUFFER, file),
+                    spec,
+                )?))
+            }
+            Target::Mp3 { rate, channels, kbps } => {
+                drop(file);
+                Ok(FileWriter::Mp3(Mp3Writer::new(&path, *rate, *channels, *kbps)?))
+            }
+        }
     }
 
     /// Makes the next file fail.
@@ -202,8 +354,22 @@ impl Take {
         self.frames
     }
 
+    pub fn rate(&self) -> u32 {
+        self.target.rate()
+    }
+
+    pub fn set_stop_after(&mut self, seconds: u64) {
+        self.stop_at = (seconds > 0).then(|| seconds * u64::from(self.target.rate()));
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.stop_at.is_some_and(|limit| self.frames >= limit)
+    }
+
     /// Adds sound: one equally long block per source. The blocks are used as work space.
     pub fn write(&mut self, blocks: &mut [Vec<Frame>], rate: u32) -> io::Result<()> {
+        #[cfg(test)]
+        std::thread::sleep(self.delay);
         if self.mixed {
             let (sum, others) = blocks.split_first_mut().expect("at least one source");
             for x in others {
@@ -214,18 +380,19 @@ impl Take {
                 }
             }
         }
-        if self.spec.channels == 1 {
+        if self.target.channels() == 1 {
             for f in blocks.iter_mut().flatten() {
                 f[0] = 0.5 * (f[0] + f[1]);
             }
         }
         let blocks = &blocks[..self.tracks.len()];
-        if rate == self.spec.rate {
+        let target_rate = self.target.rate();
+        if rate == target_rate {
             self.convert = None;
             return self.put(blocks);
         }
         if self.convert.as_ref().is_none_or(|c| c.0 != rate) {
-            let new = || Convert::new(rate, self.spec.rate);
+            let new = || Convert::new(rate, target_rate);
             self.convert = Some((rate, self.tracks.iter().map(|_| new()).collect()));
         }
         let (_, converters) = self.convert.as_mut().expect("made above");
@@ -235,7 +402,7 @@ impl Take {
 
     /// Adds silence for sound that was lost, so that everything after it is at the right time.
     pub fn silence(&mut self, frames: u64, rate: u32) -> io::Result<()> {
-        let mut left = frames * u64::from(self.spec.rate) / u64::from(rate);
+        let mut left = frames * u64::from(self.target.rate()) / u64::from(rate);
         while left > 0 {
             let n = left.min(4096);
             self.put(&vec![vec![[0.0; CHANNELS]; n as usize]; self.tracks.len()])?;
@@ -245,7 +412,10 @@ impl Take {
     }
 
     fn put(&mut self, blocks: &[Vec<Frame>]) -> io::Result<()> {
-        let total = blocks[0].len();
+        let mut total = blocks[0].len();
+        if let Some(limit) = self.stop_at {
+            total = total.min(limit.saturating_sub(self.frames) as usize);
+        }
         let mut at = 0;
         while at < total {
             let mut room = self.limit - self.tracks[0].writer.frames();
@@ -253,7 +423,7 @@ impl Take {
                 for t in 0..self.tracks.len() {
                     let base = self.tracks[t].base.clone();
                     let new = self.new_file(&base)?;
-                    close(std::mem::replace(&mut self.tracks[t].writer, new))?;
+                    std::mem::replace(&mut self.tracks[t].writer, new).finish()?;
                 }
                 room = self.limit;
             }
@@ -270,15 +440,14 @@ impl Take {
     /// Makes everything so far safe against a crash or power loss.
     pub fn save(&mut self) -> io::Result<()> {
         for t in &mut self.tracks {
-            t.writer.save_header()?;
-            t.writer.get_ref().get_ref().sync_data()?;
+            t.writer.save()?;
         }
         Ok(())
     }
 
     /// Completes all files, also after an error in one of them. Gives the first error.
     pub fn finish(self) -> io::Result<()> {
-        let results: Vec<_> = self.tracks.into_iter().map(|t| close(t.writer)).collect();
+        let results: Vec<_> = self.tracks.into_iter().map(|t| t.writer.finish()).collect();
         results.into_iter().collect()
     }
 }
@@ -316,14 +485,14 @@ mod tests {
         }
     }
 
-    fn spec(container: Container, channels: usize) -> Spec {
-        Spec {
+    fn spec(container: Container, channels: usize) -> Target {
+        Target::Pcm(Spec {
             container,
             depth: Depth::Float32,
             channels,
             rate: 48000,
             production: Production::default(),
-        }
+        })
     }
 
     fn start() -> Moment {
@@ -379,6 +548,7 @@ mod tests {
         let (a, b) = (sound(1, 1000), sound(2, 1000));
         let mut t = Take::create(
             &dir.0,
+            None,
             &start(),
             &names(&["Mic", "A1"]),
             false,
@@ -408,7 +578,15 @@ mod tests {
     fn mixed_and_mono() {
         let dir = Folder::new("mixed");
         let (a, b) = (sound(1, 500), sound(2, 500));
-        let mut t = Take::create(&dir.0, &start(), &names(&["x", "y"]), true, &spec(Container::Wav, 1)).unwrap();
+        let mut t = Take::create(
+            &dir.0,
+            None,
+            &start(),
+            &names(&["x", "y"]),
+            true,
+            &spec(Container::Wav, 1),
+        )
+        .unwrap();
         t.write(&mut [a.clone(), b.clone()], 48000).unwrap();
         let f = t.files()[0].clone();
         t.finish().unwrap();
@@ -424,6 +602,7 @@ mod tests {
         let x = sound(3, 1000);
         let mut t = Take::create(
             &dir.0,
+            None,
             &start(),
             &names(&["A1", "B1"]),
             false,
@@ -447,7 +626,7 @@ mod tests {
     #[test]
     fn another_rate_keeps_pitch_and_length() {
         let dir = Folder::new("rate");
-        let mut t = Take::create(&dir.0, &start(), &names(&["A1"]), false, &spec(Container::Wav, 2)).unwrap();
+        let mut t = Take::create(&dir.0, None, &start(), &names(&["A1"]), false, &spec(Container::Wav, 2)).unwrap();
         for rate in [44100u32, 48000, 96000] {
             let x = on_channels(&sine(1000.0, 0.5, rate.into(), rate as usize), &[0, 1]);
             for part in x.chunks(441) {
@@ -478,6 +657,7 @@ mod tests {
         // Two tracks with the same label also get different files.
         let t = Take::create(
             &dir.0,
+            None,
             &start(),
             &names(&["Mic", "Mic"]),
             false,
@@ -500,7 +680,7 @@ mod tests {
     fn a_failed_start_leaves_no_files() {
         let dir = Folder::new("failed");
         let bad = names(&["Mic", "no/such/folder"]);
-        assert!(Take::create(&dir.0, &start(), &bad, false, &spec(Container::Wav, 2)).is_err());
+        assert!(Take::create(&dir.0, None, &start(), &bad, false, &spec(Container::Wav, 2)).is_err());
         assert!(dir.names().is_empty());
     }
 
@@ -521,9 +701,55 @@ mod tests {
     fn a_saved_file_is_complete_without_finish() {
         let dir = Folder::new("saved");
         let x = sound(4, 700);
-        let mut t = Take::create(&dir.0, &start(), &names(&["Mic"]), false, &spec(Container::Bwf, 2)).unwrap();
+        let mut t = Take::create(
+            &dir.0,
+            None,
+            &start(),
+            &names(&["Mic"]),
+            false,
+            &spec(Container::Bwf, 2),
+        )
+        .unwrap();
         t.write(&mut [x.clone()], 48000).unwrap();
         t.save().unwrap();
         assert_eq!(read(&t.files()[0]), flat(&x, 2));
+    }
+
+    #[test]
+    fn prefix_and_stop_limit_work() {
+        let dir = Folder::new("prefix");
+        let x = sound(5, 1000);
+        let mut t = Take::create(
+            &dir.0,
+            Some("Set: 1."),
+            &start(),
+            &names(&["Mic"]),
+            false,
+            &spec(Container::Wav, 2),
+        )
+        .unwrap();
+        t.set_stop_after(0);
+        assert!(!t.stopped());
+        t.limit = 5000;
+        t.stop_at = Some(350);
+        t.write(&mut [x], 48000).unwrap();
+        assert!(t.stopped());
+        assert_eq!(t.frames(), 350);
+        t.finish().unwrap();
+        assert_eq!(dir.names(), ["Set_ 1 2026-12-27 21-06-53 Mic.wav"]);
+    }
+
+    #[test]
+    fn shifting_back_crosses_midnight_and_leap_year() {
+        let m = Moment {
+            date: "2024-03-01".into(),
+            time: "00:00:05".into(),
+            seconds_since_midnight: 5,
+        };
+        let prev = m.shift_back(10);
+        assert_eq!(
+            (prev.date.as_str(), prev.time.as_str(), prev.seconds_since_midnight),
+            ("2024-02-29", "23:59:55", 86395)
+        );
     }
 }

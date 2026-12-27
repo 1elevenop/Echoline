@@ -2,11 +2,12 @@
 
 use crate::config::{DeviceChoice, FIRST_BUS, SLOTS, Saved, SettingsFile, slot_name};
 use crate::graph::{Graph, GraphEnds};
+use crate::player::Player;
 use crate::recorder::{Recorder, default_folder};
 use echoline_dsp::Frame;
 use echoline_io::link::LinkStats;
 use echoline_io::time::now;
-use echoline_mixer::{Controller, create};
+use echoline_mixer::{Controller, P, create};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -89,6 +90,7 @@ impl Shared {
             state,
             devices: std::array::from_fn(|i| lock(&self.slots[i].choice).clone()),
             record_folder: None, // `Engine::saved` knows it
+            record_prefix: None,
         }
     }
 
@@ -112,7 +114,9 @@ pub struct Engine {
     shared: Arc<Shared>,
     file: Arc<SettingsFile>,
     recorder: Recorder,
+    player: Player,
     record_folder: Mutex<Option<PathBuf>>,
+    record_prefix: Mutex<Option<String>>,
     threads: Vec<JoinHandle<()>>,
     /// The threads to wake when a device choice changes, by slot.
     wake: Vec<Thread>,
@@ -145,16 +149,20 @@ impl Engine {
             changes: AtomicU64::new(0),
             problem: Mutex::new(warning.clone()),
         });
-        let (graph, ends, recorder_end) = Graph::new(mixer);
+        let (graph, ends, recorder_end, player_end) = Graph::new(mixer);
         let mut e = Self {
             shared,
             file,
             recorder: Recorder::new(recorder_end),
+            player: Player::new(player_end, INTERNAL_RATE),
             record_folder: Mutex::new(saved.record_folder),
+            record_prefix: Mutex::new(saved.record_prefix),
             threads: vec![],
             wake: vec![],
         };
         e.start_devices(graph, ends)?;
+        e.sync_prerecord();
+        e.sync_player();
         Ok((e, warning))
     }
 
@@ -221,6 +229,7 @@ impl Engine {
             .load(&saved.state.to_json())
             .map_err(|e| e.to_string())?;
         *lock(&self.record_folder) = saved.record_folder;
+        *lock(&self.record_prefix) = saved.record_prefix;
         for (slot, d) in saved.devices.into_iter().enumerate() {
             if *lock(&self.shared.slots[slot].choice) != d {
                 self.choose(slot, d);
@@ -233,6 +242,7 @@ impl Engine {
     pub fn saved(&self) -> Saved {
         Saved {
             record_folder: lock(&self.record_folder).clone(),
+            record_prefix: lock(&self.record_prefix).clone(),
             ..self.shared.saved()
         }
     }
@@ -243,7 +253,28 @@ impl Engine {
             .recording_folder()
             .ok_or("Windows names no Music folder. Choose a folder for recordings.")?;
         let state = self.shared.control().state().clone();
-        self.recorder.start(&state, self.shared.rate.load(Relaxed), &folder)
+        let prefix = lock(&self.record_prefix).clone();
+        self.recorder
+            .start(&state, self.shared.rate.load(Relaxed), &folder, prefix.as_deref())
+    }
+
+    pub fn sync_prerecord(&self) {
+        let state = self.shared.control().state().clone();
+        self.recorder.sync(&state, self.shared.rate.load(Relaxed));
+    }
+
+    pub fn sync_player(&self) {
+        let c = self.shared.control();
+        let s = c.state();
+        self.player.sync(
+            self.shared.rate.load(Relaxed),
+            s.get(P::RecLoop.id(&[])) != 0.0,
+            s.get(P::RecPlayOnLoad.id(&[])) != 0.0,
+        );
+    }
+
+    pub fn player(&self) -> &Player {
+        &self.player
     }
 
     pub fn recorder(&self) -> &Recorder {
@@ -257,6 +288,12 @@ impl Engine {
     /// The folder for the next recordings; `None` = the default one.
     pub fn set_recording_folder(&self, folder: Option<PathBuf>) {
         *lock(&self.record_folder) = folder;
+        self.shared.touch();
+    }
+
+    /// The prefix for the next recordings; `None` = no prefix.
+    pub fn set_recording_prefix(&self, prefix: Option<String>) {
+        *lock(&self.record_prefix) = prefix;
         self.shared.touch();
     }
 
@@ -288,6 +325,7 @@ impl Engine {
         };
         let mut recorder = self.recorder.status();
         recorder["folder"] = json!(self.recording_folder().map(|f| f.to_string_lossy().into_owned()));
+        recorder["prefix"] = json!(*lock(&self.record_prefix));
         json!({
             "changes": s.changes.load(Acquire),
             "labels": labels,
@@ -298,6 +336,7 @@ impl Engine {
             "devices": devices,
             "problem": *lock(&s.problem),
             "recorder": recorder,
+            "player": self.player.status(),
         })
     }
 
@@ -308,6 +347,8 @@ impl Engine {
         while !self.shared.stopping() {
             std::thread::sleep(Duration::from_millis(20));
             self.shared.control().flush();
+            self.sync_prerecord();
+            self.sync_player();
             each(&self.shared);
             if last_save.elapsed() > Duration::from_secs(1) {
                 last_save = Instant::now();
@@ -336,7 +377,8 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         // While the clock still runs, so that nothing at the end is missing.
-        let _ = self.recorder.stop();
+        self.recorder.close();
+        self.player.close();
         self.ask_to_stop();
         for t in self.threads.drain(..) {
             let _ = t.join();

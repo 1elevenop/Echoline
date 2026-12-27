@@ -22,7 +22,7 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.10 | Built: "Listen to this bus on A1" (`Bus[].Monitor`, not saved), delay per output, buffer size per device (3-20 ms), setting "Faders jump to the mouse" | Real devices |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | `tools/installer-in-vm.ps1` in the VM |
 | M11.12 | Ran in the VM on 2026-12-27 (`676cf77`): sound passes through the engine and both cables in all 4 modes, but with dropouts | The dropouts: see below |
-| M13.1, M13.3 | Built: writers, disk thread with a 10 s buffer, arm switches, start/stop/pause, one file per track or one mixed file ([design](superpowers/specs/2026-12-27-m13-recorder-design.md)). Commands only: `record` and `recorder`. | Real devices, the panel (M13.6) |
+| M13.1-13.6 | Built: WAV/BWF/AIFF/MP3 writers, disk thread with a 10 s buffer, arm switches, start/stop/pause, one file per track or one mixed file, pre-record buffer, stop timer, prefix, file sample rate, player (WAV/RF64/AIFF/MP3/Media Foundation, seek, loop, gain, play-on-load), Recorder & Player panel + channel arm buttons ([design](superpowers/specs/2026-12-27-m13-recorder-design.md)). | Passed the eight-track test and shared-device round trip. See M13 for test conditions. |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
@@ -169,6 +169,11 @@ Each step is one small pull request. Each milestone ends with something usable, 
 4. Pre-record buffer, stop timer, file name and folder rules, separate file sample rate.
 5. Player: WAV, AIFF, MP3, M4A, MP4, MOV, AVI, WMA, WMV. Position, loop, gain, play on load.
 6. Recorder panel. Test: 8 tracks for 2 hours with no lost frame.
+
+**M13 checks on Windows, 2026-12-27.** The panel opened in Light and Midnight at 1920×1080, 1366×768 and 960×620. The live manager test used the release engine. Run the following from `engine/` in separate PowerShell sessions.
+
+- **Recording continuity.** Set `$env:ECHOLINE_ENDURANCE_TEST='1'` and run `cargo test --release --locked -p echoline-engine --test recorder eight_tracks`. All eight 16-bit stereo WAV files contained 345,600,000 frames each at 48 kHz with zero lost frames. The simulated clock ran at up to 20× playback speed, covering two hours of audio in about six minutes and writing 11 GB of temporary files.
+- **Shared device.** Set `$env:ECHOLINE_RECORDER_DEVICE_TEST='1'` and run `cargo test --release --locked -p echoline-engine --test program record_and_play_with_a_device_clock`. The default Windows playback device supplied the clock. The test played a signal on an unconnected mixer bus, recorded that bus and verified the signal in the saved file with zero frames lost. The separate exclusive-mode clock check could not open the default device.
 
 ### M14: Strip and bus processing
 1. EQ core: 6 bands, 7 filter types, 20 Hz-20 kHz, A/B memory.

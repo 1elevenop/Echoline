@@ -22,8 +22,25 @@ public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, str
     public bool IsRunning => State == "running";
 }
 
+public sealed record RecorderState(string State, double Seconds, long Lost, IReadOnlyList<string> Files,
+                                   string? Folder, string? Prefix, string? Problem)
+{
+    public static readonly RecorderState Empty = new("stopped", 0, 0, [], null, null, null);
+    public bool IsRecording => State is "recording" or "paused";
+    public bool IsPaused => State == "paused";
+}
+
+public sealed record PlayerState(string State, string? File, double Position, double Duration, string? Problem)
+{
+    public static readonly PlayerState Empty = new("empty", null, 0, 0, null);
+    public bool IsPlaying => State == "playing";
+    public bool IsPaused => State == "paused";
+    public bool HasFile => State != "empty" && !string.IsNullOrEmpty(File);
+}
+
 public sealed record EngineStatus(long Changes, int Rate, bool InternalClock, string? Problem,
-                                  IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices);
+                                  IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices,
+                                  RecorderState? Recorder = null, PlayerState? Player = null);
 
 /// <summary>The commands of echoline-engine.exe that the app uses (docs/ROADMAP-MIXER.md, "Engine commands").</summary>
 public interface IEngine
@@ -35,6 +52,12 @@ public interface IEngine
     void Label(string slot, string text);
     /// <summary>No device ID = no device; no period = the shortest buffer that the device allows.</summary>
     void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null);
+    void Record(string action);
+    void SetRecordingFolder(string? folder);
+    void SetRecordingPrefix(string? prefix);
+    void LoadPlayer(string? file);
+    void PlayerAction(string action);
+    void PlayerSeek(string time);
     void Stop();
 }
 
@@ -72,11 +95,26 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
     public EngineStatus Status()
     {
         var r = Ask("status");
-        return Read(() => new EngineStatus(
-            (long)r["changes"]!, (int)r["rate"]!, (string?)r["clock"] == "internal", (string?)r["problem"],
-            r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
-            r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
-                (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"])).ToList()));
+        return Read(() =>
+        {
+            var rec = r["recorder"]?.AsObject() is { } ro
+                ? new RecorderState(
+                    (string)ro["state"]!, (double)ro["seconds"]!, (long)ro["lost"]!,
+                    ro["files"]!.AsArray().Select(f => (string)f!).ToList(),
+                    (string?)ro["folder"], (string?)ro["prefix"], (string?)ro["problem"])
+                : null;
+            var play = r["player"]?.AsObject() is { } po
+                ? new PlayerState(
+                    (string)po["state"]!, (string?)po["file"], (double)po["position"]!,
+                    (double)po["duration"]!, (string?)po["problem"])
+                : null;
+            return new EngineStatus(
+                (long)r["changes"]!, (int)r["rate"]!, (string?)r["clock"] == "internal", (string?)r["problem"],
+                r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
+                r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
+                    (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"])).ToList(),
+                rec, play);
+        });
     }
 
     public IReadOnlyList<EngineDevice> Devices()
@@ -97,6 +135,12 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
     public void Label(string slot, string text) => Ask("label", ("slot", slot), ("text", text));
     public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null) =>
         Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive), ("periodMs", periodMs));
+    public void Record(string action) => Ask("record", ("action", action));
+    public void SetRecordingFolder(string? folder) => Ask("recorder", ("folder", folder));
+    public void SetRecordingPrefix(string? prefix) => Ask("recorder", ("prefix", prefix));
+    public void LoadPlayer(string? file) => Ask("player", ("file", file));
+    public void PlayerAction(string action) => Ask("player", ("action", action));
+    public void PlayerSeek(string time) => Ask("player", ("goto", time));
     public void Stop() => Ask("stop");
 
     private JsonObject Ask(string verb, params (string Key, JsonNode? Value)[] fields) => Ask(verb, ConnectMs, fields);

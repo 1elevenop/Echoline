@@ -107,9 +107,17 @@ struct Effects {
     spare: Block,
 }
 
+struct Player {
+    gain: f32,
+    on_bus: [bool; BUSES],
+    send: [Ramp; BUSES],
+    block: Block,
+}
+
 pub struct Mixer {
     strips: Vec<Strip>,
     buses: Vec<Bus>,
+    player: Player,
     fx: Box<Effects>,
     /// Composite patch: 0 = the bus's own channel, 1.. = an input channel.
     patch: [usize; CHANNELS],
@@ -209,6 +217,12 @@ impl Mixer {
         let mut m = Self {
             strips,
             buses,
+            player: Player {
+                gain: 0.0,
+                on_bus: [false; BUSES],
+                send: [Ramp::new(0.0, rate); BUSES],
+                block: SILENT,
+            },
             fx: Box::new(Effects {
                 reverb: Reverb::new(rate),
                 delay: MultiTap::new(rate),
@@ -250,10 +264,25 @@ impl Mixer {
         &mut self,
         inputs: &[&[Frame]; STRIPS],
         outputs: &mut [&mut [Frame]; BUSES],
+        taps: Option<&mut Taps>,
+    ) {
+        self.process_with_player(inputs, None, outputs, taps);
+    }
+
+    /// Mixes strips and an optional `player` stream into `outputs`, copying `taps` for the recorder.
+    pub fn process_with_player(
+        &mut self,
+        inputs: &[&[Frame]; STRIPS],
+        player: Option<&[Frame]>,
+        outputs: &mut [&mut [Frame]; BUSES],
         mut taps: Option<&mut Taps>,
     ) {
         let total = outputs[0].len();
-        assert!(inputs.iter().all(|x| x.len() == total) && outputs.iter().all(|x| x.len() == total));
+        assert!(
+            inputs.iter().all(|x| x.len() == total)
+                && player.is_none_or(|p| p.len() == total)
+                && outputs.iter().all(|x| x.len() == total)
+        );
         let mut at = 0;
         while at < total {
             let n = BLOCK.min(total - at);
@@ -261,15 +290,27 @@ impl Mixer {
             for i in 0..STRIPS {
                 self.strip(i, &inputs[i][at..at + n]);
             }
+            let has_player = if let Some(p) = player {
+                let x = &mut self.player.block[..n];
+                x.copy_from_slice(&p[at..at + n]);
+                for v in x.iter_mut().flatten() {
+                    if !v.is_finite() {
+                        *v = 0.0;
+                    }
+                }
+                true
+            } else {
+                false
+            };
             self.effects(n);
             let [a1, rest @ ..] = &mut *outputs;
             for (b, out) in rest.iter_mut().enumerate() {
-                self.sum(b + 1, &mut out[at..at + n]);
+                self.sum(b + 1, has_player, &mut out[at..at + n]);
                 self.finish(b + 1, &mut out[at..at + n]);
                 self.meters.put_bus(b + 1, &peaks(&out[at..at + n]));
             }
             let a1 = &mut a1[at..at + n];
-            self.sum(0, a1);
+            self.sum(0, has_player, a1);
             self.own_a1(a1, taps.as_deref_mut().map(|t| &mut t.a1[at..at + n]));
             self.listen(a1, rest, at);
             self.finish(0, a1);
@@ -352,12 +393,15 @@ impl Mixer {
     }
 
     /// Everything that plays on the bus, in the bus mode.
-    fn sum(&mut self, b: usize, out: &mut [Frame]) {
+    fn sum(&mut self, b: usize, has_player: bool, out: &mut [Frame]) {
         let n = out.len();
         let bus = &mut self.buses[b];
         out.fill([0.0; CHANNELS]);
         for (s, x) in self.strips.iter_mut().zip(&self.pre) {
             s.send[b].mix_into(&x[..n], out);
+        }
+        if has_player {
+            self.player.send[b].mix_into(&self.player.block[..n], out);
         }
         if !bus.composite.is_off() {
             let from = if self.post_patch { &self.post } else { &self.pre };
@@ -461,6 +505,10 @@ impl Mixer {
                     0.0
                 });
             }
+        }
+        let pg = fader_to_gain(self.player.gain);
+        for b in 0..BUSES {
+            self.player.send[b].set(if self.player.on_bus[b] { pg } else { 0.0 });
         }
         for b in &mut self.buses {
             b.fader.set(if b.mute { 0.0 } else { fader_to_gain(b.gain) });
@@ -617,7 +665,20 @@ impl Mixer {
             P::PatchPostFader => self.post_patch = on,
             P::OutLimiter => self.out_limiter = on,
             P::RecArmBus if i == 0 => self.a1_armed = on,
-            P::RecArmStrip | P::RecArmBus | P::RecFileType | P::RecBits | P::RecChannels | P::RecMultiTrack => {}
+            P::RecGain => self.player.gain = v,
+            P::RecBus => self.player.on_bus[i] = on,
+            P::RecArmStrip
+            | P::RecArmBus
+            | P::RecFileType
+            | P::RecBits
+            | P::RecChannels
+            | P::RecMultiTrack
+            | P::RecRate
+            | P::RecKbps
+            | P::RecPreRecord
+            | P::RecStopAfter
+            | P::RecLoop
+            | P::RecPlayOnLoad => {}
         }
         if matches!(
             p,

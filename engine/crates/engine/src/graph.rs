@@ -1,5 +1,6 @@
 //! What the clock thread runs: device inputs → mixer → device outputs and the recorder.
 
+use crate::player::PlayerReader;
 use crate::tap::Tap;
 use echoline_dsp::{CHANNELS, Frame};
 use echoline_io::link::{LinkReader, LinkWriter};
@@ -70,8 +71,10 @@ pub struct Graph {
     /// Buses A2-A5 and B1-B3. A1 (index 0) is the clock's own output.
     outputs: [Slot<LinkWriter>; BUSES],
     recorder: Slot<Tap>,
+    player: Slot<PlayerReader>,
     from: Vec<Vec<Frame>>,
     to: Vec<Vec<Frame>>,
+    player_buf: Vec<Frame>,
     taps: Taps,
 }
 
@@ -81,8 +84,9 @@ pub struct GraphEnds {
 }
 
 impl Graph {
-    pub fn new(mixer: Mixer) -> (Self, GraphEnds, SlotEnd<Tap>) {
+    pub fn new(mixer: Mixer) -> (Self, GraphEnds, SlotEnd<Tap>, SlotEnd<PlayerReader>) {
         let (recorder, recorder_end) = slot();
+        let (player, player_end) = slot();
         let mut ends = GraphEnds {
             inputs: vec![],
             outputs: vec![],
@@ -104,12 +108,15 @@ impl Graph {
                 inputs,
                 outputs,
                 recorder,
+                player,
                 from: silent(),
                 to: silent(),
+                player_buf: vec![[0.0; CHANNELS]; PIECE],
                 taps: Taps::new(PIECE),
             },
             ends,
             recorder_end,
+            player_end,
         )
     }
 
@@ -118,6 +125,7 @@ impl Graph {
         self.inputs.iter_mut().for_each(Slot::update);
         self.outputs.iter_mut().for_each(Slot::update);
         self.recorder.update();
+        self.player.update();
         let mut time = time;
         for part in a1.chunks_mut(PIECE) {
             let n = part.len();
@@ -131,8 +139,12 @@ impl Graph {
             let mut it = self.to.iter_mut();
             let mut output: [&mut [Frame]; BUSES] =
                 std::array::from_fn(|_| &mut it.next().expect("one buffer per bus")[..n]);
+            let player = match &mut self.player.now {
+                Some(p) => p.read(&mut self.player_buf[..n]).then_some(&self.player_buf[..n]),
+                None => None,
+            };
             let taps = self.recorder.now.is_some().then_some(&mut self.taps);
-            self.mixer.process_tapped(&input, &mut output, taps);
+            self.mixer.process_with_player(&input, player, &mut output, taps);
             part.copy_from_slice(output[0]);
             if let Some(tap) = &mut self.recorder.now {
                 tap.push(&self.taps, &self.to, n, rate as u32);
@@ -163,7 +175,7 @@ mod tests {
         let (mut c, mixer) = create(State::default(), 48000.0);
         c.set_by_name("Strip[2].A3", 1.0).unwrap();
         c.set_by_name("Bus[2].Gain", -6.0).unwrap();
-        let (mut g, mut ends, _recorder) = Graph::new(mixer);
+        let (mut g, mut ends, _recorder, _player) = Graph::new(mixer);
         let (mut mic, r) = link(rate, rate, 600);
         let (w, mut phones) = link(rate, 44100.0, 900);
         assert!(ends.inputs[2].send(Some(r)));
@@ -197,7 +209,7 @@ mod tests {
         let (mut c, mixer) = create(State::default(), 48000.0);
         c.set_by_name("Strip[0].A2", 1.0).unwrap();
         c.set_by_name("Bus[1].Gain", -6.0).unwrap();
-        let (mut g, mut ends, mut recorder) = Graph::new(mixer);
+        let (mut g, mut ends, mut recorder, _player) = Graph::new(mixer);
         let (mut mic, r) = link(rate, rate, 1800);
         assert!(ends.inputs[0].send(Some(r)));
         let (tap, mut reader) = crate::tap::tap(vec![0, 8, 9], 2, 48000);
@@ -222,5 +234,36 @@ mod tests {
         assert!(!reader.ended());
         recorder.collect();
         assert!(reader.ended());
+    }
+
+    #[test]
+    fn the_player_plays_through_the_graph_without_allocating() {
+        let rate = 48000.0;
+        let (_c, mixer) = create(State::default(), 48000.0);
+        let (mut g, _ends, _recorder, mut player) = Graph::new(mixer);
+        let (mut prod, reader, eof) = crate::player::player_stream(48000);
+        let control = reader.control.clone();
+        assert!(player.send(Some(reader)));
+        let x = on_channels(&sine(1000.0, 0.25, rate, 24000), &[0, 1]);
+        for &f in &x {
+            prod.push(f).unwrap();
+        }
+        eof.store(true, std::sync::atomic::Ordering::Release);
+        control.playing.store(true, std::sync::atomic::Ordering::Release);
+
+        let mut a1 = vec![];
+        for _ in 0..50 {
+            let mut out = [[0.0; 8]; 480];
+            no_alloc(|| g.process(&mut out, 0.0, rate));
+            a1.extend(out);
+        }
+        assert!((tone(&channel(&a1[4800..], 0), 1000.0, rate) - 0.25).abs() < 0.001);
+        assert_eq!(control.played_frames.load(std::sync::atomic::Ordering::Relaxed), 24000);
+
+        // Next process drains 0 frames and sees EOF.
+        let mut out = [[0.0; 8]; 480];
+        no_alloc(|| g.process(&mut out, 0.0, rate));
+        assert!(control.eof_seen.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!control.playing.load(std::sync::atomic::Ordering::Acquire));
     }
 }

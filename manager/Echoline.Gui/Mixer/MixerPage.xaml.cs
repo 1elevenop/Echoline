@@ -39,10 +39,12 @@ public partial class MixerPage : UserControl
         _apps = new AppList(volumes, a => Dispatcher.BeginInvoke(a));
         InitializeComponent();
         Panel.Apps = _apps;
+        Recorder.DataContext = model.Recorder;
         _appTimer.Tick += (_, _) => RefreshApps();
         DataContext = model;
         AddHandler(ChannelView.ChosenEvent, new RoutedEventHandler(Channel_Chosen));
         Panel.CloseAsked += () => Select(null);
+        Recorder.CloseAsked += () => ShowRecorder(false);
         SizeChanged += (_, _) => PlacePanel();
         _levels.Tick += (_, _) =>
         {
@@ -102,7 +104,7 @@ public partial class MixerPage : UserControl
             : "Mix microphones and apps, and send the result to your headphones, a recording or a call.";
         StartButton.Content = stopped ? "Start again" : "Turn on";
         PowerSwitch.IsEnabled = _model.State != MixerState.Starting;
-        if (off) Select(null);
+        if (off) { Select(null); ShowRecorder(false); }
     }
 
     // ---------------------------------------------------------------- details
@@ -116,6 +118,7 @@ public partial class MixerPage : UserControl
     /// <summary>Shows a channel's details; null closes them. The screenshots use it too.</summary>
     public void Select(Channel? c)
     {
+        if (c != null) ShowRecorder(false);
         if (c != null && c == _model.Selected) return;
         _model.Selected = c;
         Panel.DataContext = c;
@@ -124,15 +127,32 @@ public partial class MixerPage : UserControl
         if (_active) RefreshApps();
     }
 
+    /// <summary>Shows or hides the recorder and player panel.</summary>
+    public void ShowRecorder(bool on)
+    {
+        if (on) Select(null);
+        RecorderButton.IsChecked = on;
+        Recorder.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        PlacePanel();
+    }
+
+    private void Recorder_Click(object sender, RoutedEventArgs e) => ShowRecorder(RecorderButton.IsChecked == true);
+
     private void PlacePanel()
     {
         bool wide = ActualWidth >= WideFrom;
+        var lift = wide ? null : TryFindResource("Effect.Lift") as System.Windows.Media.Effects.Effect;
         Grid.SetColumn(Panel, wide ? 1 : 0);
         Grid.SetColumnSpan(Panel, wide ? 1 : 2);
         // Over the channels, it goes to the side where the selected channel is not.
         bool rightHalf = _model.Selected is { } c && (_model.Strips.Contains(c) ? _model.Strips : _model.Buses).ToList().IndexOf(c) >= 4;
         Panel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : rightHalf ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        Panel.Effect = wide ? null : TryFindResource("Effect.Lift") as System.Windows.Media.Effects.Effect;
+        Panel.Effect = lift;
+
+        Grid.SetColumn(Recorder, wide ? 1 : 0);
+        Grid.SetColumnSpan(Recorder, wide ? 1 : 2);
+        Recorder.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        Recorder.Effect = lift;
     }
 
     // ---------------------------------------------------------------- on and off

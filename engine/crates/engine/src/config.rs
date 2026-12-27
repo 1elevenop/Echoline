@@ -1,6 +1,6 @@
 //! Which device belongs to which strip and bus, and the settings file.
 
-use crate::recorder::check_folder;
+use crate::recorder::{check_folder, check_prefix};
 use echoline_mixer::State;
 use serde_json::{Map, Value, json};
 use std::fs::{self, File};
@@ -73,6 +73,8 @@ pub struct Saved {
     pub devices: Devices,
     /// Where the recorder puts its files; `None` = the default folder.
     pub record_folder: Option<PathBuf>,
+    /// Text placed before the date in recording file names.
+    pub record_prefix: Option<String>,
 }
 
 impl Saved {
@@ -85,8 +87,15 @@ impl Saved {
             .filter_map(|(i, d)| d.as_ref().map(|d| (slot_name(i), d.to_json())))
             .collect();
         let mut v = json!({ "kind": FILE_KIND, "version": FILE_VERSION, "devices": devices, "mixer": mixer });
+        let mut rec = Map::new();
         if let Some(f) = &self.record_folder {
-            v["recorder"] = json!({ "folder": f.to_string_lossy() });
+            rec.insert("folder".into(), json!(f.to_string_lossy()));
+        }
+        if let Some(p) = &self.record_prefix {
+            rec.insert("prefix".into(), json!(p));
+        }
+        if !rec.is_empty() {
+            v["recorder"] = Value::Object(rec);
         }
         serde_json::to_string_pretty(&v).expect("plain JSON values")
     }
@@ -110,10 +119,15 @@ impl Saved {
             Some(f) => check_folder(f)?,
             None => None,
         };
+        let record_prefix = match v.pointer("/recorder/prefix") {
+            Some(p) => check_prefix(p)?,
+            None => None,
+        };
         Ok(Self {
             state,
             devices,
             record_folder,
+            record_prefix,
         })
     }
 }
@@ -176,6 +190,7 @@ mod tests {
             period_ms: Some(3.0),
         });
         s.state.strip_labels[0] = "Mic".into();
+        s.record_prefix = Some("Show".into());
         f.save(&s).unwrap();
         assert_eq!(f.load(), (s, None));
         fs::write(dir.join("mixer.json"), "{ half").unwrap();

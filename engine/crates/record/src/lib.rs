@@ -5,6 +5,9 @@
 
 #![forbid(unsafe_code)]
 
+mod read;
+pub use read::Reader;
+
 use echoline_dsp::{CHANNELS, Frame};
 use std::io::{self, Seek, SeekFrom, Write};
 

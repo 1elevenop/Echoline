@@ -387,3 +387,30 @@ fn effect_sends_and_returns() {
     render(&mut m, &[(1, &vec![[0.0f32; 8]; 48000])], 480);
     assert_eq!(peak(&channel(&render(&mut m, &[(1, &x)], 480)[1], 0)), 0.0);
 }
+
+#[test]
+fn player_routes_to_buses_and_scales_gain() {
+    let (mut c, mut m) = new(&[("Recorder.B1", 1.0), ("Recorder.gain", -6.0)]);
+    let x = on_channels(&sine(1000.0, 0.25, RATE, 24000), &[0, 1]);
+    let silent = vec![[0.0; 8]; x.len()];
+    let inputs: [&[Frame]; STRIPS] = std::array::from_fn(|_| &silent[..]);
+    let mut out: Vec<Vec<Frame>> = (0..BUSES).map(|_| vec![[0.0; 8]; x.len()]).collect();
+    let mut it = out.iter_mut();
+    let mut o: [&mut [Frame]; BUSES] = std::array::from_fn(|_| &mut it.next().unwrap()[..]);
+    no_alloc(|| m.process_with_player(&inputs, Some(&x), &mut o, None));
+
+    // A1 and B1 play at -6 dB (~ -18 dB from 0.25 peak); A2 is silent.
+    assert!((tone_db(&out[0], 0, 1000.0) + 18.0).abs() < 0.1);
+    assert!((tone_db(&out[5], 1, 1000.0) + 18.0).abs() < 0.1);
+    assert_eq!(peak(&channel(&out[1], 0)), 0.0);
+
+    // Turning Recorder.A1 off ramps down smoothly without clicking.
+    c.set_by_name("Recorder.A1", 0.0).unwrap();
+    let inputs: [&[Frame]; STRIPS] = std::array::from_fn(|_| &silent[..4800]);
+    let mut tail = vec![vec![[0.0; 8]; 4800]; BUSES];
+    let mut it = tail.iter_mut();
+    let mut o: [&mut [Frame]; BUSES] = std::array::from_fn(|_| &mut it.next().unwrap()[..]);
+    no_alloc(|| m.process_with_player(&inputs, Some(&x[..4800]), &mut o, None));
+    assert!(max_step(&channel(&tail[0], 0)) < 0.05);
+    assert!(peak(&channel(&tail[0][1000..], 0)) < 1e-6);
+}

@@ -123,6 +123,13 @@
             </Trigger>
         </Style.Triggers>
     </Style>
+    <Style x:Key="Mini.Rec" TargetType="ToggleButton" BasedOn="{StaticResource Mini.Mute}" />
+
+    <Style x:Key="Button.Mini" TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="MinHeight" Value="28" />
+    </Style>
 
     <!-- A channel's name: a button without a frame. -->
     <Style x:Key="Channel.Name" TargetType="Button">
