@@ -17,7 +17,7 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices |
 | M11.5, M11.6 | Built (`engine/crates/engine`): internal clock, reconnecting, command pipe, levels page, settings file | Real devices |
 | M11.7 | Built (`Echoline.Core/Mixer/MixCables.cs`, button "Set up app inputs"), tested with a fake service | The six real cables in the VM, with real apps |
-| M11.8 | Built (`Echoline.Gui/Mixer/`, `Echoline.Core/Mixer/`): 8 inputs above 8 buses, details at the side. CI runs the client against the real engine and saves screenshots. | The user's opinion on the look; use with real sound |
+| M11.8 | Built (`Echoline.Gui/Mixer/`, `Echoline.Core/Mixer/`): 8 inputs above 8 buses, details at the side. CI runs the client against the real engine and saves screenshots. | Use with real sound (the user approved the look, 2026-12-27) |
 | M11.9 | Built (`Echoline.Core/Mixer/AppVolumes.cs`, `AudioSessions`): volume and mute per app on an app input, 4 or up to 32 apps | Real apps on a real cable |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | `tools/installer-in-vm.ps1` in the VM |
 | M11.12 | Script built: `tools/engine-in-vm.ps1` (not run yet) | Run it in the VM |

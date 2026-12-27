@@ -235,6 +235,9 @@ public sealed class LineSlider : RangeControl
 {
     private const double Edge = 8;
 
+    /// <summary>Colors the line from the left end instead of from the default value.</summary>
+    public bool FillFromStart { get; set; }
+
     protected override double Moved(Point from, Point to) => (to.X - from.X) / Math.Max(1, ActualWidth - 2 * Edge);
 
     protected override Size MeasureOverride(Size available) => new(60, 22);
@@ -244,7 +247,7 @@ public sealed class LineSlider : RangeControl
         double w = ActualWidth, y = Math.Round(ActualHeight / 2);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
         double X(double v) => Edge + ToPosition(v) * (w - 2 * Edge);
-        double x = X(Value), from = X(DefaultValue);
+        double x = X(Value), from = FillFromStart ? Edge : X(DefaultValue);
         dc.DrawRoundedRectangle(TrackBrush, null, new Rect(Edge, y - 2, Math.Max(0, w - 2 * Edge), 4), 2, 2);
         dc.DrawRectangle(FillBrush, null, new Rect(Math.Min(x, from), y - 2, Math.Abs(x - from), 4));
         if (IsKeyboardFocused) dc.DrawEllipse(null, new Pen(FocusBrush, 2), new Point(x, y), 8.5, 8.5);

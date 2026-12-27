@@ -90,7 +90,8 @@
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" FontSize="12" VerticalAlignment="Center"
                                                        TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text.Body}" />
-                                            <ui:LineSlider Grid.Column="1" Value="{Binding Volume.Value}" Minimum="0" Maximum="100" DefaultValue="100" Step="1"
+                                            <!-- WPF gives a default style to no such element inside a data template: name it. -->
+                                            <ui:LineSlider Grid.Column="1" Style="{DynamicResource Range}" FillFromStart="True" Value="{Binding Volume.Value}" Minimum="0" Maximum="100" DefaultValue="100" Step="1"
                                                            AutomationProperties.Name="{Binding Name, StringFormat={}{0} volume in percent}" />
                                             <ui:NumberBox Grid.Column="2" Value="{Binding Volume.Value}" Minimum="0" Maximum="100" Margin="4,0,0,0"
                                                           VerticalAlignment="Center" AutomationProperties.Name="{Binding Name, StringFormat={}{0} volume value}" />
