@@ -60,7 +60,7 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
-    fn new(saved: Saved, problem: Option<String>) -> (Arc<Self>, Mixer) {
+    pub(crate) fn new(saved: Saved, problem: Option<String>) -> (Arc<Self>, Mixer) {
         let (controller, mixer) = create(saved.state, INTERNAL_RATE as f32);
         let mut choices = saved.devices.into_iter();
         let shared = Arc::new(Self {

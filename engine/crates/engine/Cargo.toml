@@ -32,6 +32,7 @@ features = [
 ]
 
 [dev-dependencies]
+echoline-asio-abi.workspace = true
 echoline-testkit.workspace = true
 
 [lints]

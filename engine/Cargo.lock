@@ -17,6 +17,7 @@ dependencies = [
 name = "echoline-engine"
 version = "0.1.0"
 dependencies = [
+ "echoline-asio-abi",
  "echoline-dsp",
  "echoline-io",
  "echoline-mixer",

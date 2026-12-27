@@ -3,6 +3,8 @@
 
 pub mod beat;
 pub mod session;
+#[cfg(windows)]
+pub mod win;
 
 use crate::format::Sample;
 use echoline_asio_abi::sample_type as t;

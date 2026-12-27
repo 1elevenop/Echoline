@@ -7,6 +7,7 @@
 //! - the recorder's disk thread writes files while a recording runs;
 //! - pipe threads answer commands (Windows).
 
+pub mod asio;
 pub mod config;
 pub mod core;
 #[cfg(windows)]
