@@ -16,6 +16,7 @@ dependencies = [
  "echoline-dsp",
  "echoline-io",
  "echoline-mixer",
+ "echoline-record",
  "echoline-testkit",
  "rtrb",
  "serde_json",

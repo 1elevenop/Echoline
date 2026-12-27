@@ -419,6 +419,9 @@ public partial class MainWindow : Window
     /// <summary>Shows the details of a channel (0-7 inputs, 8-15 buses, -1 none); used by the screenshot tool.</summary>
     public void ShowMixerChannel(int index) => _mixerPage?.Select(index < 0 ? null : _mixer!.Channels[index]);
 
+    /// <summary>Shows or hides the mixer's recorder and player panel; used by the screenshot tool.</summary>
+    public void ShowMixerRecorder(bool on) => _mixerPage?.ShowRecorder(on);
+
     // ---------------------------------------------------------------- settings
     private void LoadSettingsUi()
     {

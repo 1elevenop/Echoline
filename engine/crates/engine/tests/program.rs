@@ -181,6 +181,76 @@ fn the_levels_page_is_readable_and_read_only() {
     drop(p);
 }
 
+/// Use a shared playback device for the clock. Keep the test tone on an unconnected bus.
+#[test]
+fn record_and_play_with_a_device_clock() {
+    if std::env::var_os("ECHOLINE_RECORDER_DEVICE_TEST").is_none() {
+        return;
+    }
+    use echoline_record::{Container, Depth, Production, Reader, Spec, Writer};
+    use echoline_testkit::{channel, on_channels, sine, tone};
+    use std::fs::File;
+
+    let p = Program::start("recdevice");
+    let ok = |request: Value| {
+        let reply = p.ask(request);
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply
+    };
+    let list = ok(json!({"verb": "devices"}));
+    let device = list["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["input"] == false && d["default"] == true)
+        .expect("no default playback device");
+    ok(json!({"verb": "open", "slot": "Bus[0]", "id": device["id"], "exclusive": false}));
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let status = ok(json!({"verb": "status"}));
+        if status["clock"] == "device" {
+            break;
+        }
+        assert!(Instant::now() < end, "{}", status["devices"]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    std::fs::create_dir_all(&p.folder).unwrap();
+    let path = p.folder.join("source.wav");
+    let spec = Spec {
+        container: Container::Wav,
+        depth: Depth::Float32,
+        channels: 2,
+        rate: 48000,
+        production: Production::default(),
+    };
+    let mut writer = Writer::new(File::create(&path).unwrap(), spec).unwrap();
+    writer
+        .write(&on_channels(&sine(1000.0, 0.25, 48000.0, 48000), &[0, 1]))
+        .unwrap();
+    writer.finish().unwrap();
+    for (name, value) in [("Recorder.A1", 0), ("Recorder.A2", 1), ("Recorder.ArmBus[1]", 1)] {
+        ok(json!({"verb": "set", "name": name, "value": value}));
+    }
+    ok(json!({"verb": "recorder", "folder": p.folder}));
+    ok(json!({"verb": "player", "file": path}));
+    ok(json!({"verb": "record", "action": "start"}));
+    ok(json!({"verb": "player", "action": "play"}));
+    std::thread::sleep(Duration::from_millis(750));
+    let status = ok(json!({"verb": "status"}));
+    assert_eq!(status["clock"], "device");
+    assert_eq!(status["player"]["state"], "playing");
+    ok(json!({"verb": "record", "action": "stop"}));
+    let rec = ok(json!({"verb": "status"}))["recorder"].clone();
+    assert_eq!(rec["lost"], 0, "{rec}");
+    assert_eq!(rec["problem"], Value::Null, "{rec}");
+    let file = File::open(rec["files"][0].as_str().unwrap()).unwrap();
+    let mut reader = Reader::open(file).unwrap();
+    let mut frames = vec![[0.0; 8]; reader.frames() as usize];
+    let n = reader.read(&mut frames).unwrap();
+    assert!(tone(&channel(&frames[..n], 0), 1000.0, f64::from(reader.rate())) > 0.1);
+}
+
 /// Needs a playback device: `ECHOLINE_SOUND_TEST=1 cargo test -p echoline-engine sound -- --nocapture`
 #[test]
 fn sound_device_runs_the_mix() {

@@ -140,6 +140,8 @@ public sealed class Channel : Observable
         Gain = P("Gain");
         Mute = P("Mute");
         Mono = P("Mono");
+        Arm = new Param(kind == ChannelKind.Bus ? $"Recorder.ArmBus[{index}]" : $"Recorder.ArmStrip[{index}]", 0, model.Send);
+        _all.Add(Arm);
         Limit = P("Limit", kind == ChannelKind.Bus ? 0 : 12);
         if (kind == ChannelKind.Bus)
         {
@@ -189,6 +191,7 @@ public sealed class Channel : Observable
     public Param Gain { get; }
     public Param Mute { get; }
     public Param Mono { get; }
+    public Param Arm { get; }
     public Param Limit { get; }
     public Param? Solo { get; }
     public Param? PanX { get; }
@@ -365,11 +368,15 @@ public sealed class MixerModel : Observable, IDisposable
         Strips = Enumerable.Range(0, 8).Select(i => new Channel(this, i < 5 ? ChannelKind.Hardware : ChannelKind.App, i)).ToList();
         Buses = Enumerable.Range(0, 8).Select(i => new Channel(this, ChannelKind.Bus, i)).ToList();
         Channels = [.. Strips, .. Buses];
+        Recorder = new RecorderModel(this);
+        AllParams = [.. Channels.SelectMany(c => c.AllParams), .. Recorder.AllParams];
     }
 
     public IReadOnlyList<Channel> Strips { get; }
     public IReadOnlyList<Channel> Buses { get; }
     public IReadOnlyList<Channel> Channels { get; }
+    public RecorderModel Recorder { get; }
+    public IReadOnlyList<Param> AllParams { get; }
 
     public MixerState State { get => _state; private set { if (Change(ref _state, value)) { Raise(nameof(IsRunning)); Raise(nameof(StateText)); } } }
     public bool IsRunning => State == MixerState.Running;
@@ -437,7 +444,7 @@ public sealed class MixerModel : Observable, IDisposable
             {
                 var s = _engine.Status();
                 var d = devices || _devices.Count == 0 ? _engine.Devices() : _devices;
-                var names = Channels.SelectMany(c => c.AllParams).Select(p => p.Name).ToList();
+                var names = AllParams.Select(p => p.Name).ToList();
                 return (s, d, s.Changes != _seen ? _engine.Get(names) : null);
             }).ConfigureAwait(false);
             _post(() => Take(status, list, values, quiet));
@@ -454,10 +461,12 @@ public sealed class MixerModel : Observable, IDisposable
         if (values != null)
         {
             int i = 0;
-            foreach (var p in Channels.SelectMany(c => c.AllParams)) all &= p.FromEngine(values[i++]);
+            foreach (var p in AllParams) all &= p.FromEngine(values[i++]);
             foreach (var c in Buses) c.ValuesRead();
+            Recorder.ValuesRead();
             RaiseListening();
         }
+        Recorder.Take(s);
         // Names and devices that the user just changed may still be on their way to the engine.
         quiet &= Volatile.Read(ref _pendingCalls) == 0;
         if (quiet)

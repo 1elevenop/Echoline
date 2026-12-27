@@ -170,6 +170,28 @@ families! {
     LimTypeIn: "Option.LimTypeIn[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     LimTypeOut: "Option.LimTypeOut[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     OutLimiter: "Option.OutLimiter", 0, &[], Bool, 0.0, 1.0, 1.0, "";
+    // The recorder reads these at its next start.
+    RecArmStrip: "Recorder.ArmStrip[]", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    RecArmBus: "Recorder.ArmBus[]", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    // 0 = WAV, 1 = BWF, 2 = AIFF, 3 = MP3.
+    RecFileType: "Recorder.FileType", 0, &[], Int, 0.0, 3.0, 0.0, "";
+    // 16, 24 or 32 (floating point).
+    RecBits: "Recorder.bitResolution", 0, &[], Int, 16.0, 32.0, 24.0, "bit";
+    RecChannels: "Recorder.Channel", 0, &[], Int, 1.0, 8.0, 2.0, "";
+    /// On: one file per armed strip and bus. Off: all of them mixed into one file.
+    RecMultiTrack: "Recorder.mode.MultiTrack", 0, &[], Bool, 0.0, 1.0, 1.0, "";
+    /// File sample rate in Hz; 0 = follow the mix rate.
+    RecRate: "Recorder.samplerate", 0, &[], Int, 0.0, 192000.0, 0.0, "Hz";
+    /// MP3 bitrate in kbps.
+    RecKbps: "Recorder.kbps", 0, &[], Int, 32.0, 320.0, 192.0, "kbps";
+    /// Seconds kept in memory before recording starts.
+    RecPreRecord: "Recorder.PreRecord", 0, &[], Int, 0.0, 30.0, 0.0, "s";
+    /// Stop automatically after this many seconds; 0 = off.
+    RecStopAfter: "Recorder.StopAfter", 0, &[], Int, 0.0, 86400.0, 0.0, "s";
+    RecGain: "Recorder.gain", 0, &[], Float, -60.0, 12.0, 0.0, "dB";
+    RecBus: "Recorder.{bus}", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    RecLoop: "Recorder.mode.Loop", 0, &[], Bool, 0.0, 1.0, 0.0, "";
+    RecPlayOnLoad: "Recorder.mode.PlayOnLoad", 0, &[], Bool, 0.0, 1.0, 0.0, "";
 }
 
 pub const BUS_NAMES: [&str; 8] = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];

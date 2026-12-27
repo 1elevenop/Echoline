@@ -1,8 +1,12 @@
-//! Commands: one JSON object in, one JSON object out. No command takes a file path.
+//! Commands: one JSON object in, one JSON object out. `recorder` sets the folder and prefix
+//! for new recordings, and `player` loads an audio file for playback; no command deletes or
+//! modifies existing files.
 
 use crate::VERSION;
 use crate::config::{DeviceChoice, FIRST_BUS, Saved, find_slot};
 use crate::core::Engine;
+use crate::player::{Action as PlayAction, check_file, parse_goto};
+use crate::recorder::{check_folder, check_prefix};
 use serde_json::{Map, Value, json};
 
 /// Longest request, in bytes. A full settings file fits.
@@ -50,6 +54,9 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "label" => &["slot", "text"],
         "open" => &["slot", "id", "exclusive", "periodMs"],
         "load" => &["settings"],
+        "record" => &["action"],
+        "recorder" => &["folder", "prefix"],
+        "player" => &["file", "action", "goto"],
         _ => return Err(format!("There is no command '{verb}'.")),
     };
     // A field we do not know is a mistake or from a newer app. Ignoring it would hide that.
@@ -87,6 +94,8 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
                 .set_by_name(text(r, "name")?, value as f32)
                 .map_err(|e| e.to_string())?;
             e.shared().touch();
+            e.sync_prerecord();
+            e.sync_player();
             Ok(Value::Null)
         }
         "label" => {
@@ -114,6 +123,70 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "load" => {
             let settings = r.get("settings").ok_or("'settings' is missing.")?;
             e.load(Saved::from_json(&settings.to_string())?)?;
+            e.sync_prerecord();
+            e.sync_player();
+            Ok(Value::Null)
+        }
+        "record" => {
+            match text(r, "action")? {
+                "start" => e.start_recording()?,
+                "stop" => {
+                    e.recorder().stop()?;
+                    e.sync_prerecord();
+                }
+                "pause" => e.recorder().pause(true)?,
+                "resume" => e.recorder().pause(false)?,
+                a => return Err(format!("There is no action '{a}'. Use start, stop, pause or resume.")),
+            }
+            Ok(Value::Null)
+        }
+        "recorder" => {
+            let folder = r.get("folder").map(check_folder).transpose()?;
+            let prefix = r.get("prefix").map(check_prefix).transpose()?;
+            if folder.is_none() && prefix.is_none() {
+                return Err("Give 'folder' or 'prefix'.".into());
+            }
+            if let Some(folder) = folder {
+                e.set_recording_folder(folder);
+            }
+            if let Some(prefix) = prefix {
+                e.set_recording_prefix(prefix);
+            }
+            Ok(Value::Null)
+        }
+        "player" => {
+            let file = r.get("file").map(check_file).transpose()?;
+            let action = r
+                .get("action")
+                .map(|v| {
+                    let s = v.as_str().ok_or("'action' must be a text.")?;
+                    match s {
+                        "play" => Ok(PlayAction::Play),
+                        "pause" => Ok(PlayAction::Pause),
+                        "resume" => Ok(PlayAction::Resume),
+                        "stop" => Ok(PlayAction::Stop),
+                        "replay" => Ok(PlayAction::Replay),
+                        "rew" => Ok(PlayAction::Rew),
+                        "ff" => Ok(PlayAction::Ff),
+                        _ => Err(format!(
+                            "There is no action '{s}'. Use play, pause, resume, stop, replay, rew or ff."
+                        )),
+                    }
+                })
+                .transpose()?;
+            let goto = r.get("goto").map(parse_goto).transpose()?;
+            if file.is_none() && action.is_none() && goto.is_none() {
+                return Err("Give 'file', 'action' or 'goto'.".into());
+            }
+            if let Some(file) = file {
+                e.player().load(file)?;
+            }
+            if let Some(seconds) = goto {
+                e.player().goto(seconds)?;
+            }
+            if let Some(action) = action {
+                e.player().action(action)?;
+            }
             Ok(Value::Null)
         }
         "stop" => {
