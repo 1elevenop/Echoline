@@ -60,6 +60,24 @@ jobs:
         shell: pwsh
         run: .\tools\build-manager.ps1
 
+      # Compares the last release with this build on one machine. Fails only when the script breaks,
+      # never on a slow result: shared machines are too noisy for a limit.
+      - name: App start time, CPU and memory (1.2.1 and this build)
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.2.1 -p Echoline-1.2.1.zip -D out\old
+          if ($LASTEXITCODE -ne 0) { throw "downloading 1.2.1 failed ($LASTEXITCODE)" }
+          Expand-Archive out\old\Echoline-1.2.1.zip out\old
+          $old = @(Get-ChildItem out\old -Recurse -Filter EcholineManager.exe)[0].FullName
+          .\tools\perf-baseline.ps1 -Exe $old, out\tools\EcholineManager.exe -Preview -Seconds 10 -OutFile out\perf\ci.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: echoline-perf
+          path: out/perf/
+
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
