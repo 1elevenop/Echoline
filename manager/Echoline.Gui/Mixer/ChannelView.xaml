@@ -8,7 +8,7 @@
         <local:VisibleWhen x:Key="Visible" />
         <local:VisibleWhen x:Key="Hidden" Invert="True" />
     </UserControl.Resources>
-    <Border x:Name="Card" CornerRadius="12" BorderThickness="1" Padding="7,8,7,7" Margin="3">
+    <Border x:Name="Card" CornerRadius="12" BorderThickness="1" Padding="6,8,6,6" Margin="3">
         <Border.Style>
             <Style TargetType="Border">
                 <Setter Property="Background" Value="{DynamicResource Bg.Card}" />
@@ -63,7 +63,7 @@
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding Param.On}" Content="{Binding Bus}"
+                        <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding Param.On}" Content="{Binding Bus}" FontSize="9.5" Margin="0.5,1"
                                       AutomationProperties.Name="{Binding Bus, StringFormat=Send to {0}}" />
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

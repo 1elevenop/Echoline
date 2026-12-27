@@ -186,6 +186,10 @@ public partial class App : Application
             {
                 w.Width = width;
                 w.Height = height;
+                // Windows makes no window larger than the screen; the content can be.
+                var content = (FrameworkElement)w.Content;
+                content.Width = width - 16;
+                content.Height = height - 39;
                 foreach (var page in new[] { "Cables", "Mixer", "Mixer-input", "Mixer-app", "Mixer-bus", "Settings", "About", "End" })
                 {
                     w.ShowPage(page == "End" ? "Cables" : page.Split('-')[0]);
@@ -222,9 +226,12 @@ public partial class App : Application
 
     private static void Save(Window w, string file)
     {
-        var root = (FrameworkElement)VisualTreeHelper.GetChild(w, 0);    // the window's whole client area
-        root.UpdateLayout();
+        var root = (FrameworkElement)w.Content;
+        w.UpdateLayout();
         var bmp = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var back = new DrawingVisual();
+        using (var dc = back.RenderOpen()) dc.DrawRectangle(w.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        bmp.Render(back);
         bmp.Render(root);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bmp));

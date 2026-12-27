@@ -68,7 +68,11 @@ public sealed class Param(string name, double start, Action<Param> changed) : Ob
 public sealed record BusParam(string Bus, Param Param);
 
 /// <summary>An entry in a device list. A null id is "No device".</summary>
-public sealed record DeviceItem(string? Id, string Name);
+public sealed record DeviceItem(string? Id, string Name)
+{
+    /// <summary>The text in a closed list, and for screen readers.</summary>
+    public override string ToString() => Name;
+}
 
 /// <summary>Left and right level of one channel, for a meter.</summary>
 public sealed class StereoLevel

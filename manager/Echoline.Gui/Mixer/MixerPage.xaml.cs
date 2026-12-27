@@ -115,7 +115,9 @@ public partial class MixerPage : UserControl
         bool wide = ActualWidth >= WideFrom;
         Grid.SetColumn(Panel, wide ? 1 : 0);
         Grid.SetColumnSpan(Panel, wide ? 1 : 2);
-        Panel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+        // Over the channels, it goes to the side where the selected channel is not.
+        bool rightHalf = _model.Selected is { } c && (_model.Strips.Contains(c) ? _model.Strips : _model.Buses).ToList().IndexOf(c) >= 4;
+        Panel.HorizontalAlignment = wide ? HorizontalAlignment.Stretch : rightHalf ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         Panel.Effect = wide ? null : TryFindResource("Effect.Lift") as System.Windows.Media.Effects.Effect;
     }
 
