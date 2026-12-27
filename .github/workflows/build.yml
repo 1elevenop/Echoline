@@ -49,10 +49,12 @@ jobs:
       - name: Code Analysis build
         shell: pwsh
         run: |
+          # This build signs the package again: keep the certificate that build.ps1 made.
+          $cert = Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -eq 'CN=Echoline Test' | Sort-Object NotAfter -Descending | Select-Object -First 1
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -products * -latest -version '[17.0,18.0)' -property installationPath
           & "$vs\MSBuild\Current\Bin\amd64\MSBuild.exe" driver\SimpleAudioSample.sln `
-            /p:Configuration=Release /p:Platform=x64 /p:RunCodeAnalysis=true /m /nr:false /nologo /v:minimal
+            /p:Configuration=Release /p:Platform=x64 "/p:TestCertificate=Echoline Test|$($cert.Thumbprint)" /p:RunCodeAnalysis=true /m /nr:false /nologo /v:minimal
           if ($LASTEXITCODE -ne 0) { throw "code analysis build failed ($LASTEXITCODE)" }
 
       # Before msvc-dev-cmd: it sets Platform=x64, which breaks the AnyCPU manager solution.
