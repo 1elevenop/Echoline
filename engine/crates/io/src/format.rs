@@ -114,6 +114,18 @@ pub fn write_channel(sample: Sample, x: &[f32], bytes: &mut [u8]) {
     }
 }
 
+/// One planar input channel passed directly to the graph without a link.
+pub struct ChannelIn<'a> {
+    pub sample: Sample,
+    pub bytes: &'a [u8],
+}
+
+/// One planar output channel written directly by the graph without a link.
+pub struct ChannelOut<'a> {
+    pub sample: Sample,
+    pub bytes: &'a mut [u8],
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
