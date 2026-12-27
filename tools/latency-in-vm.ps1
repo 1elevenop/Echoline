@@ -8,7 +8,8 @@
 # Method: echoline_test.exe plays a signal in which every frame is unique and timestamps it
 # twice: when frame 0 left the playback stream (IAudioClock position + QPC) and when the
 # same frame arrived in a capture packet (packet QPC). This is a frame-exact version of the
-# classic click-loopback test. Each run must also pass the bit-exact check, or it is discarded.
+# classic click-loopback test. A run with lost, repeated or changed audio is discarded. In shared
+# mode the Windows mixer may change a sample by 1 step (16 bits) and fades the first 10 ms in.
 # Report: out\vm\last-latency-report.txt
 #Requires -RunAsAdministrator
 param(

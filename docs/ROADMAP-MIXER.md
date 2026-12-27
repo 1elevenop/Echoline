@@ -9,7 +9,7 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | Step | State | Still open |
 |---|---|---|
 | M10.1 | Done | |
-| M10.2 | Scripts built, `perf-baseline.ps1` runs in CI | Run on the PC and in the VM, then fill in "Measured" |
+| M10.2 | Scripts built, `perf-baseline.ps1` runs in CI, `perf-in-vm.ps1` ran in the VM (see "Measured") | Run on the PC, then fill in "Measured" |
 | M10.3 | Built | Check with real cables: list, tray, minimize. The app scan still runs every 2 s. |
 | M10.4, M10.5 | Done | |
 | M11.1, M11.2 | Built (`engine/crates/mixer`) | Used by the engine process from M11.6 on |
@@ -21,20 +21,24 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.9 | Built (`Echoline.Core/Mixer/AppVolumes.cs`, `AudioSessions`): volume and mute per app on an app input, 4 or up to 32 apps | Real apps on a real cable |
 | M11.10 | Built: "Listen to this bus on A1" (`Bus[].Monitor`, not saved), delay per output, buffer size per device (3-20 ms), setting "Faders jump to the mouse" | Real devices |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | `tools/installer-in-vm.ps1` in the VM |
-| M11.12 | First VM run on 2026-12-27 (`fef6e2b`): the engine ran at the right speed with 0 dropouts, but no sound was played (fault in the test script, fixed in `b4ec27e`) | Run `tools/engine-in-vm.ps1` again |
+| M11.12 | Ran in the VM on 2026-12-27 (`676cf77`): sound passes through the engine and both cables in all 4 modes, but with dropouts | The dropouts: see below |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
-**First VM run, 2026-12-27** (`tools\pc-checks.ps1 -OnlyVM` at `fef6e2b`):
-- Both builds passed. `vm-latency`: exclusive mode 5 of 5 runs, median 10.7 ms (10.4-12.1).
-- **Open:** all 5 shared-mode runs were rejected (`rc=1`), 141,620 of 240,000 frames bit-exact. Unknown: a too strict script (shared mode is never bit-exact, and the script runs it in the remote session, not on the signed-in desktop) or lost sound. Read a shared run in `out\vm\last-latency-report.txt` first. `vm-latency-3ms` failed too, probably for the same reason.
-- `vm-app-speed` had not finished when this was written. The reports are on the PC in `out\pc-report` and `out\vm`.
+**VM runs, 2026-12-27** (`fef6e2b` and `676cf77`; reports on the PC in `out\pc-report` and `out\vm`):
+- **CI:** all checks of `676cf77` passed.
+- **Shared-mode latency: the test was too strict.** The Windows mixer changes samples by 1 step (16 bits) at most and fades a new stream in over 10 ms; the rejected runs that were measured lost and repeated nothing. `echoline_test` now accepts exactly that and still fails on lost, repeated or wrong audio. About 11.2 ms, the same from the remote session and the signed-in desktop. `latency-in-vm.ps1` has not run again with the new tester.
+- **Exclusive mode, default period:** 5 of 5 runs, median 10.7 ms (10.4-12.1).
+- **Exclusive mode, 3 ms: depends on the VM's timing.** 5 of 5 runs failed at 19:40, then 25 of 25 passed on an idle VM (3.0 ms). With both processors of the VM busy, normal, time-critical and "Pro Audio" thread priority all failed; the real-time process class passed 3 of 3, before the pauses below were measured. No fault was found in the driver, but a late timer DPC is not ruled out.
+- **The VM itself pauses.** A real-time thread that wakes every 1 ms was held up 6 times in 15 s on the idle VM (6.5-9.0 ms), and 72 times over 10 ms (longest 20.4 ms) in 125 s of the engine test. Until this is solved, dropouts in this VM (2 processors) say little about Echoline.
+- **Mixer engine (`engine-in-vm.ps1`, run twice): sound passes through the engine and both cables in all 4 modes**, at the right speed. Both runs failed on dropouts only: 0-22 per 15 s, but in the second run A1 in exclusive mode counted 4619 (3 ms) and 1382 (10 ms), which is about 92% of all periods.
+- **Probable engine fault (from reading the code, not tested):** in `Output::run_once` (`engine/crates/io/src/wasapi.rs`), one missed period in exclusive mode leaves `written` behind the device clock for good. Then every later period counts as an underrun, and `time` is wrong too.
 
 Next, in this order:
-1. Read the reports above, fix `latency-in-vm.ps1` if the script is the problem, and fill in "Measured".
-2. `tools\engine-in-vm.ps1` again (needs `b4ec27e` or newer, and somebody signed in to the VM's basic session).
-3. `tools\installer-in-vm.ps1`.
+1. Engine: catch up `written` after a missed period in exclusive mode, with a test. Then run `engine-in-vm.ps1` again.
+2. Find out why the VM pauses (host load, number of processors, Hyper-V settings). Ask the user before changing the VM. Then run `latency-in-vm.ps1` and `latency-in-vm.ps1 -PeriodMs 3` again.
+3. `tools\installer-in-vm.ps1` (not run yet).
 4. Real devices and real apps with the user; then a 1-hour run (`engine-in-vm.ps1 -Seconds 900`, four runs of 15 minutes) and the gate of M11.
 
 ## Decisions by the user (2026-12-27)
@@ -103,7 +107,11 @@ These are targets, not results. M10 measures the start point, and M11 checks the
 | Item | 1.2.1 | Now | Where |
 |---|---|---|---|
 | App start, CPU, memory on the user's PC | waiting for the run | | `tools\perf-baseline.ps1` |
-| Same with 4 real cables | waiting for the run | | `tools\perf-in-vm.ps1` |
+| Same with 4 real cables: start, median of 5 | 925 ms | 866 ms (-6%) | VM, 2 processors, `tools\perf-in-vm.ps1`, 2026-12-27 |
+| First start (one measurement each) | 5.9 s | 7.7 s | same |
+| CPU, window open, last seconds | 2.1% | 2.0% (no clear difference) | same |
+| CPU, minimized / in the tray | 2.8% / 2.5% | 0% / 0.05% | same |
+| Private memory, window open / in the tray | 60 / 61 MB | 65 / 59 MB | same |
 | Mix core, 8 x 8 | - | 2.5% of a core at 48 kHz | Linux cloud machine, `bench` |
 | Mix core, all EQ and dynamics on | - | 5.6% at 48 kHz, 23% at 192 kHz (target: < 5% at 48 kHz) | same |
 | Same, plus reverb and delay with 8 taps | - | 9.0% at 48 kHz | same |
