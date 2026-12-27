@@ -179,6 +179,11 @@ impl Connection {
                     return;
                 }
                 end = None;
+                // A client that never stops asking must not keep a stopping engine alive.
+                if engine.shared().stopping() {
+                    self.drain(engine);
+                    return;
+                }
             }
             if line.len() > MAX_LINE {
                 self.write(engine, r#"{"ok":false,"error":"The request is too long."}"#);

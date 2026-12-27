@@ -142,6 +142,16 @@ fn bad_clients_do_not_stop_the_engine() {
     // One silent client must not block the others.
     let _silent = open();
     assert_eq!(p.ask(json!({"verb": "version"}))["ok"], true);
+
+    // A client that never stops asking must not keep the engine from ending.
+    let mut p = p;
+    let mut busy = OpenOptions::new().read(true).write(true).open(p.pipe()).unwrap();
+    let asker = std::thread::spawn(move || {
+        let mut b = [0u8; 4096];
+        while busy.write_all(b"{\"verb\":\"version\"}\n").is_ok() && busy.read(&mut b).is_ok_and(|n| n > 0) {}
+    });
+    p.stop();
+    asker.join().unwrap();
 }
 
 #[test]
