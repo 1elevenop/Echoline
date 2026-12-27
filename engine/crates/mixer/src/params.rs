@@ -19,7 +19,7 @@ pub enum Kind {
 pub struct Family {
     /// `[]` is an index; `{bus}` is A1..A5, B1..B3.
     pub path: &'static str,
-    /// The first index: virtual-strip parameters start at 5.
+    /// The first index: virtual-strip parameters start at 5, and `Bus[].Monitor` at 1.
     pub first: usize,
     pub dims: &'static [usize],
     pub kind: Kind,
@@ -42,11 +42,11 @@ impl Family {
 }
 
 macro_rules! families {
-    ($($id:ident: $path:literal, $first:literal, $dims:expr, $kind:ident, $min:literal, $max:literal, $def:literal, $unit:literal;)*) => {
+    ($($(#[$doc:meta])* $id:ident: $path:literal, $first:literal, $dims:expr, $kind:ident, $min:literal, $max:literal, $def:literal, $unit:literal;)*) => {
         /// The parameter families, in table order.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         #[repr(usize)]
-        pub enum P { $($id),* }
+        pub enum P { $($(#[$doc])* $id),* }
         impl P {
             pub const ALL: &[P] = &[$(P::$id),*];
         }
@@ -105,6 +105,8 @@ families! {
     BusMute: "Bus[].Mute", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
     BusMono: "Bus[].Mono", 0, &[8], Int, 0.0, 2.0, 0.0, "";
     BusMode: "Bus[].mode", 0, &[8], Int, 0.0, 13.0, 0.0, "";
+    /// "Listen": A1 plays this bus alone. One bus at a time; never saved.
+    BusMonitor: "Bus[].Monitor", 1, &[7], Bool, 0.0, 1.0, 0.0, "";
     BusLimit: "Bus[].Limit", 0, &[8], Float, -20.0, 0.0, 0.0, "dB";
     BusEqOn: "Bus[].EQ.on", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
     BusEqAb: "Bus[].EQ.AB", 0, &[8], Int, 0.0, 1.0, 0.0, "";
@@ -218,7 +220,7 @@ impl P {
         let mut n = 0;
         for (d, &i) in index.iter().enumerate() {
             let i = if d == 0 {
-                i.checked_sub(f.first).expect("index below the first strip")
+                i.checked_sub(f.first).expect("index below the first one")
             } else {
                 i
             };

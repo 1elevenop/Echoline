@@ -54,6 +54,7 @@ fn settings_survive_a_restart_and_the_clock_runs() {
     assert!((14_000..40_000).contains(&frames), "{frames} frames in 0.5 s");
     assert_eq!((&after["clock"], &after["rate"]), (&json!("internal"), &json!(48000)));
     assert_eq!(after["devices"][0]["slot"], "Bus[1]");
+    assert_eq!(after["devices"][0]["periodMs"], 3.0);
     assert_eq!(
         (&after["labels"], &after["changes"]),
         (&json!({"Strip[0]": "Mic"}), &json!(4))

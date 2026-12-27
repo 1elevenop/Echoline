@@ -122,6 +122,7 @@ fn no_switch_clicks() {
         ("Strip[0].Comp", 10.0, 0, 0.03),
         ("Bus[0].Mute", 1.0, 0, 0.01),
         ("Bus[0].mode.Amix", 1.0, 0, 0.01),
+        ("Bus[1].Monitor", 1.0, 0, 0.01),
         ("Bus[0].mode.Composite", 1.0, 0, 0.01),
         ("Bus[0].EQ.channel[0].Trim", 24.0, 0, 0.12),
         ("Bus[0].EQ.channel[0].Delay", 7.3, 0, 0.01),
@@ -161,6 +162,35 @@ fn no_switch_clicks() {
         let step = max_step(&y[480..]);
         assert!(step < limit, "{name} clicks: {step}");
     }
+}
+
+#[test]
+fn a1_plays_only_the_bus_that_somebody_listens_to() {
+    let x = on_channels(&sine(500.0, 0.1, RATE, 24000), &[0, 1]);
+    let y = on_channels(&sine(2000.0, 0.1, RATE, 24000), &[0, 1]);
+    // Strip 1 plays on A1 only, strip 2 on B1 only; A2 is empty.
+    let (mut c, mut m) = new(&[("Strip[1].A1", 0.0), ("Strip[1].B1", 1.0), ("Bus[0].Gain", -6.0)]);
+    let both: &[(usize, &[Frame])] = &[(0, &x), (1, &y)];
+    let level = |out: &[Vec<Frame>], bus: usize, f| tone_db(&out[bus], 0, f).round();
+    let before = render(&mut m, both, 480);
+    assert_eq!((level(&before, 0, 500.0), level(&before, 5, 2000.0)), (-26.0, -20.0));
+
+    c.set_by_name("Bus[5].Monitor", 1.0).unwrap();
+    let out = render(&mut m, both, 480);
+    assert!(level(&out, 0, 500.0) < -100.0, "A1's own mix is still there");
+    assert_eq!(level(&out, 0, 2000.0), -26.0, "A1's fader must still work");
+    assert_eq!(level(&out, 5, 2000.0), -20.0, "the bus itself must not change");
+
+    // One bus at a time.
+    c.set_by_name("Bus[1].Monitor", 1.0).unwrap();
+    assert_eq!(c.get_by_name("Bus[5].Monitor").unwrap(), 0.0);
+    assert!(render(&mut m, both, 480)[0][480..].iter().flatten().all(|v| *v == 0.0));
+
+    // Not in the settings file, so a restart plays A1's own mix.
+    assert!(!c.state().to_json().contains("Monitor"));
+    c.set_by_name("Bus[1].Monitor", 0.0).unwrap();
+    render(&mut m, both, 480);
+    assert_eq!(level(&render(&mut m, both, 480), 0, 500.0), -26.0);
 }
 
 #[test]

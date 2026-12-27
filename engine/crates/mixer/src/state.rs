@@ -164,6 +164,12 @@ impl State {
                     self.put(id, v.clamp(f.min, f.max), &mut changed);
                 }
             }
+            // A1 can play only one other bus.
+            P::BusMonitor if value != 0.0 => {
+                for k in (1..BUSES).filter(|&k| k != i) {
+                    self.put(P::BusMonitor.id(&[k]), 0.0, &mut changed);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -214,6 +220,8 @@ impl State {
         let diff = |values: &[f32], new: &[f32], cells_only: bool| -> Map<String, Value> {
             (0..values.len() as Id)
                 .filter(|&id| !cells_only || memory_of(params::decode(id).0).is_some())
+                // After a restart, A1 must play its own mix again.
+                .filter(|&id| params::decode(id).0 != P::BusMonitor)
                 .filter(|&id| values[usize::from(id)] != new[usize::from(id)])
                 .map(|id| (params::name(id), number(values[usize::from(id)])))
                 .collect()
@@ -334,6 +342,7 @@ mod tests {
             };
             s.set(id, v, |_, _| {}).unwrap();
         }
+        set(&mut s, "Bus[7].Monitor", 0.0); // the only setting that is not saved
         s.strip_labels[0] = "Mic \"1\" é".into();
         s.bus_labels[7] = "OBS".into();
         let text = s.to_json();

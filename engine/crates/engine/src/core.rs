@@ -238,6 +238,7 @@ impl Engine {
                     "slot": slot_name(i),
                     "id": choice.id,
                     "exclusive": choice.exclusive,
+                    "periodMs": choice.period_ms,
                     "state": st.text,
                     "rate": st.rate,
                     "latencyMs": (st.latency_ms * 10.0).round() / 10.0,

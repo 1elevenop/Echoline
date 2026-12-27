@@ -2,6 +2,7 @@
 //!
 //! Strip:  input → gate → compressor → EQ → channel tools → limiter → fader and mute → buses
 //! Effects: strip sends → reverb, and delay or 5-band compressor → bus returns
+//! A1 comes last, because "Listen" (Bus[].Monitor) replaces its sum with the output of another bus.
 //! Bus:    sum (or composite patch) + effect returns → mode → EQ, trim, delay → mono/swap → fader and mute → limiter
 //!
 //! Nothing here allocates, locks or calls the system after [`Mixer::new`].
@@ -70,6 +71,8 @@ struct Bus {
     mute: bool,
     limit_db: f32,
     fx_return: [Ramp; 2],
+    /// How much of this bus A1 plays instead of its own mix.
+    listen: Ramp,
 }
 
 /// The internal effects. The delay and the 5-band compressor share one send and return.
@@ -177,6 +180,7 @@ impl Mixer {
                 mute: false,
                 limit_db: 0.0,
                 fx_return: [Ramp::new(0.0, rate); 2],
+                listen: Ramp::new(0.0, rate),
             })
             .collect();
         let mut m = Self {
@@ -223,9 +227,15 @@ impl Mixer {
                 self.strip(i, &inputs[i][at..at + n]);
             }
             self.effects(n);
-            for b in 0..BUSES {
-                self.bus(b, &mut outputs[b][at..at + n]);
+            let [a1, rest @ ..] = &mut *outputs;
+            for (b, out) in rest.iter_mut().enumerate() {
+                self.sum(b + 1, &mut out[at..at + n]);
+                self.finish(b + 1, &mut out[at..at + n]);
             }
+            let a1 = &mut a1[at..at + n];
+            self.sum(0, a1);
+            self.listen(a1, rest, at);
+            self.finish(0, a1);
             at += n;
         }
         self.meters.add_frames(total);
@@ -298,7 +308,8 @@ impl Mixer {
         }
     }
 
-    fn bus(&mut self, b: usize, out: &mut [Frame]) {
+    /// Everything that plays on the bus, in the bus mode.
+    fn sum(&mut self, b: usize, out: &mut [Frame]) {
         let n = out.len();
         let bus = &mut self.buses[b];
         out.fill([0.0; CHANNELS]);
@@ -321,6 +332,27 @@ impl Mixer {
             ramp.mix_into(&x[..n], out);
         }
         bus.mode.process(out);
+    }
+
+    /// Fades A1 to the bus that somebody listens to; `others` are the finished buses from A2 on.
+    fn listen(&mut self, a1: &mut [Frame], others: &[&mut [Frame]], at: usize) {
+        if self.buses.iter().all(|b| b.listen.is_off()) {
+            return;
+        }
+        for (t, f) in a1.iter_mut().enumerate() {
+            let own = *f;
+            for (bus, x) in self.buses[1..].iter_mut().zip(others) {
+                let k = bus.listen.advance();
+                for c in 0..CHANNELS {
+                    f[c] += k * (x[at + t][c] - own[c]);
+                }
+            }
+        }
+    }
+
+    /// EQ, delay, fader and limiter of the bus.
+    fn finish(&mut self, b: usize, out: &mut [Frame]) {
+        let bus = &mut self.buses[b];
         bus.eq.process(out);
         if bus.trim.iter().any(|r| !r.settled() || r.value() != 1.0) {
             for f in out.iter_mut() {
@@ -502,6 +534,7 @@ impl Mixer {
                     .composite
                     .set(if mode == BusMode::Composite { 1.0 } else { 0.0 });
             }
+            P::BusMonitor => self.buses[i].listen.set(v),
             P::BusLimit => self.buses[i].limit_db = v,
             P::LimTypeOut => self.buses[i].limiter.set_kind(kind),
             P::BusEqOn => self.buses[i].eq.set_on(on),
