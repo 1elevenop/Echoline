@@ -18,6 +18,8 @@ public partial class MixerPage : UserControl
     private const double WideFrom = 940;
 
     private readonly MixerModel _model;
+    private readonly AppList _apps;
+    private readonly DispatcherTimer _appTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private readonly DispatcherTimer _levels = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _refresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
@@ -31,10 +33,13 @@ public partial class MixerPage : UserControl
     /// <summary>"Set up app inputs"; null in the preview.</summary>
     public MixCables? Cables { get; init; }
 
-    public MixerPage(MixerModel model)
+    public MixerPage(MixerModel model, IAppVolumes volumes)
     {
         _model = model;
+        _apps = new AppList(volumes, a => Dispatcher.BeginInvoke(a));
         InitializeComponent();
+        Panel.Apps = _apps;
+        _appTimer.Tick += (_, _) => RefreshApps();
         DataContext = model;
         AddHandler(ChannelView.ChosenEvent, new RoutedEventHandler(Channel_Chosen));
         Panel.CloseAsked += () => Select(null);
@@ -60,13 +65,21 @@ public partial class MixerPage : UserControl
             _last = _clock.Elapsed.TotalSeconds;
             _levels.Start();
             _refresh.Start();
+            _appTimer.Start();
+            RefreshApps();
             _ = _model.RefreshAsync(devices: true);
         }
         else
         {
             _levels.Stop();
             _refresh.Stop();
+            _appTimer.Stop();
         }
+    }
+
+    private void RefreshApps()
+    {
+        if (_model.Selected is { IsApp: true } c) _ = _apps.RefreshAsync(AppList.CableOf(c.Device.Name));
     }
 
     /// <summary>A device came or went: read the lists again.</summary>
@@ -108,6 +121,7 @@ public partial class MixerPage : UserControl
         Panel.DataContext = c;
         Panel.Visibility = c != null ? Visibility.Visible : Visibility.Collapsed;
         PlacePanel();
+        if (_active) RefreshApps();
     }
 
     private void PlacePanel()

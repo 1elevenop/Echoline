@@ -73,6 +73,36 @@
 
                     <!-- app input -->
                     <StackPanel Visibility="{Binding IsApp, Converter={StaticResource Visible}}">
+                        <!-- DataContext: Echoline.Core.Mixer.AppList, set by the page. -->
+                        <StackPanel x:Name="AppsPart">
+                            <ui:Caps Text="Apps" Style="{StaticResource Part}" />
+                            <TextBlock Text="{Binding Hint}" Style="{StaticResource T.Muted}" FontSize="11.5" TextWrapping="Wrap"
+                                       Visibility="{Binding HasHint, Converter={StaticResource Visible}}" />
+                            <ItemsControl ItemsSource="{Binding Rows}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="70" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="50" />
+                                                <ColumnDefinition Width="28" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" FontSize="12" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text.Body}" />
+                                            <ui:LineSlider Grid.Column="1" Value="{Binding Volume.Value}" Minimum="0" Maximum="100" DefaultValue="100" Step="1"
+                                                           AutomationProperties.Name="{Binding Name, StringFormat={}{0} volume in percent}" />
+                                            <ui:NumberBox Grid.Column="2" Value="{Binding Volume.Value}" Minimum="0" Maximum="100" Margin="4,0,0,0"
+                                                          VerticalAlignment="Center" AutomationProperties.Name="{Binding Name, StringFormat={}{0} volume value}" />
+                                            <ToggleButton Grid.Column="3" Style="{DynamicResource Mini.Mute}" IsChecked="{Binding Mute.On}" Content="M" Margin="4,0,0,0"
+                                                          VerticalAlignment="Center" ToolTip="Mute" AutomationProperties.Name="{Binding Name, StringFormat=Mute {0}}" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding ShowAll}" Content="{Binding MoreText}" Margin="0,5,0,0"
+                                          Visibility="{Binding HasMore, Converter={StaticResource Visible}}" />
+                        </StackPanel>
                         <ui:Caps Text="Tone" Style="{StaticResource Part}" />
                         <m:ParamRow Caption="Bass" Param="{Binding Bass}" Minimum="-12" Maximum="12" />
                         <m:ParamRow Caption="Middle" Param="{Binding Middle}" Minimum="-12" Maximum="12" />

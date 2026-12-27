@@ -186,6 +186,81 @@ public class MixerModelTests
     }
 }
 
+public class AppListTests
+{
+    private sealed class FakeVolumes : IAppVolumes
+    {
+        public List<AppVolume> Apps = [];
+        public ConcurrentQueue<string> Log { get; } = new();
+        public IReadOnlyList<AppVolume> Read(string cable) => [.. Apps];
+        public void SetVolume(string cable, string app, double volume) => Log.Enqueue($"{cable}/{app} {volume}");
+        public void SetMuted(string cable, string app, bool muted) => Log.Enqueue($"{cable}/{app} muted {muted}");
+    }
+
+    [Fact]
+    public void One_entry_per_app()
+    {
+        var g = WindowsAppVolumes.Group([new("Zed", 1, false, false), new("Browser", 0.2, true, false), new("browser", 0.7, false, true)]);
+        Assert.Equal([new("Browser", 0.7, false, true), new("Zed", 1, false, false)], g);
+    }
+
+    [Fact]
+    public void Finds_the_cable_behind_a_device()
+    {
+        Assert.Equal("Mix In 1", AppList.CableOf("Output (Mix In 1)"));
+        Assert.Equal("My (old) cable", AppList.CableOf("Output (My (old) cable)"));
+        Assert.Null(AppList.CableOf("Microphone (USB Audio)"));
+        Assert.Null(AppList.CableOf("No device"));
+    }
+
+    [Fact]
+    public async Task Shows_four_then_up_to_32_and_rows_keep_their_place()
+    {
+        var v = new FakeVolumes { Apps = [.. Enumerable.Range(0, 40).Select(i => new AppVolume($"App {i:00}", 0.5, false, false))] };
+        using var l = new AppList(v, a => a());
+        await l.RefreshAsync("Mix In 1");
+        Assert.Equal((4, true, "Show all 32"), (l.Rows.Count, l.HasMore, l.MoreText));
+        l.ShowAll = true;
+        Assert.Equal((32, "Show less"), (l.Rows.Count, l.MoreText));
+        var first = l.Rows[0];
+        v.Apps.Reverse(0, 32);
+        await l.RefreshAsync("Mix In 1");
+        Assert.Same(first, l.Rows[0]);
+        v.Apps.RemoveAll(a => a.Name == "App 01");      // the app was closed
+        await l.RefreshAsync("Mix In 1");
+        Assert.DoesNotContain(l.Rows, r => r.Name == "App 01");
+        await l.RefreshAsync("Mix In 2");
+        Assert.Equal(4, l.Rows.Count);
+        Assert.NotSame(first, l.Rows[0]);
+    }
+
+    [Fact]
+    public async Task Volume_and_mute_go_to_the_app()
+    {
+        var v = new FakeVolumes { Apps = [new("Player", 0.8, false, true)] };
+        var l = new AppList(v, a => a());
+        await l.RefreshAsync("Mix In 1");
+        Assert.Equal((80, false), (l.Rows[0].Volume.Value, l.Rows[0].Mute.On));
+        Assert.False(l.HasHint);
+        l.Rows[0].Volume.Value = 25;
+        l.Rows[0].Mute.On = true;
+        await l.RefreshAsync("Mix In 1");               // Windows still has the old values
+        Assert.Equal((25, true), (l.Rows[0].Volume.Value, l.Rows[0].Mute.On));
+        l.Dispose();                                    // sends what still waits
+        Assert.Equal(["Mix In 1/Player 0.25", "Mix In 1/Player muted True"], v.Log.Order());
+    }
+
+    [Fact]
+    public async Task Says_what_to_do_when_nothing_plays()
+    {
+        using var l = new AppList(new FakeVolumes(), a => a());
+        await l.RefreshAsync(null);
+        Assert.Contains("Set up app inputs", l.Hint);
+        await l.RefreshAsync("Mix In 3");
+        Assert.Contains("Input (Mix In 3)", l.Hint);
+    }
+}
+
 public class ValueSenderTests
 {
     [Fact]

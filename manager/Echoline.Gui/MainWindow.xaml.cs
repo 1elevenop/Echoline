@@ -372,6 +372,7 @@ public partial class MainWindow : Window
         if (Preview)
         {
             var made = new PreviewEngine();
+            _appVolumes = made;
             return _mixer = new MixerModel(made, made, () => { }, Post);
         }
         var client = new EngineClient();
@@ -379,6 +380,7 @@ public partial class MainWindow : Window
         return _mixer = new MixerModel(client, new EngineLevels(), () => EngineProcess.Start(client), Post);
     }
     private EngineClient? _engine;
+    private IAppVolumes _appVolumes = new WindowsAppVolumes();
 
     /// <summary>Starts the engine with the app if the mixer was on last time, also when the app starts in the tray.</summary>
     public void StartMixerIfOn()
@@ -390,7 +392,7 @@ public partial class MainWindow : Window
     {
         if (_mixerPage != null) return;
         var model = Mixer();
-        _mixerPage = new MixerPage(model)
+        _mixerPage = new MixerPage(model, _appVolumes)
         {
             Cables = Preview ? null : new MixCables(Changes, CableManager.List, AudioSessions.FindEndpoints, _engine!),
         };

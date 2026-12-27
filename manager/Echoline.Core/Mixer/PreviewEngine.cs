@@ -1,8 +1,13 @@
 namespace Echoline.Core.Mixer;
 
 /// <summary>A made-up engine for --preview and the screenshots: no devices and no sound.</summary>
-public sealed class PreviewEngine : IEngine, IEngineLevels
+public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
 {
+    private readonly Dictionary<string, AppVolume> _apps = new[]
+    {
+        new AppVolume("Spotify", 0.8, false, true), new("Firefox", 1, false, true), new("Discord", 0.65, false, false),
+        new("VLC media player", 1, true, false), new("Steam", 0.5, false, false),
+    }.ToDictionary(a => a.Name);
     private readonly Dictionary<string, double> _values = new()
     {
         ["Strip[0].Gain"] = -3.0, ["Strip[0].B1"] = 1, ["Strip[0].Gate"] = 2, ["Strip[0].Comp"] = 5, ["Strip[0].Reverb"] = 3.5,
@@ -59,6 +64,10 @@ public sealed class PreviewEngine : IEngine, IEngineLevels
         }
     }
     public void Stop() { }
+
+    public IReadOnlyList<AppVolume> Read(string cable) { lock (_gate) return cable == "Mix In 1" ? [.. _apps.Values] : []; }
+    public void SetVolume(string cable, string app, double volume) { lock (_gate) _apps[app] = _apps[app] with { Volume = volume }; }
+    public void SetMuted(string cable, string app, bool muted) { lock (_gate) _apps[app] = _apps[app] with { Muted = muted }; }
 
     public bool Read(LevelsSnapshot to)
     {
