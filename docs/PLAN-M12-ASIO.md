@@ -12,7 +12,20 @@ Detailed plan for M12 of [ROADMAP-MIXER.md](ROADMAP-MIXER.md). Approved by the u
 |---|---|
 | 1. Licence and definitions | Done 2026-12-27. The trademark line and logo in the app come with step 2.8. |
 | 2. ASIO device as A1 | Steps 1-8 done and tested without a real device: rate kept, channel formats, buffer size, block clock (`io/src/asio/`), direct channel I/O (`engine/src/graph.rs`), callback slots and session (`io/src/asio/session.rs`), COM STA thread and supervision (`io/src/asio/win.rs`, `engine/src/asio.rs`), commands/settings/crash marker (`config.rs`, `core.rs`, `devices.rs`, `requests.rs`), app UI (`ChannelPanel`, `MixerModel`, `MainWindow`) |
-| 3-5 | Not started |
+| 3. ASIO patch | Implemented. The engine test checks 64 channels, format conversion, sums and fades. Manager tests cover the controls. |
+| 4. Virtual devices | Implemented. The x64 DLL test host checks 100 cycles, 4,096 exact loopback frames and a declined clock reset. A separate mixer test covers 12 client slots, routing, measured delay, excess clients, format changes and stalled-client recovery. |
+| 5. Installer and DAW | Build, signing, updater, registration and VM checks added. Signed installation, live DAW upgrade, standard-user activation and the one-hour DAW test still require validation. |
+| 2.9. Hardware | Realtek and an external A1 device still need a physical test. |
+
+### Virtual device checks
+
+Run `./tools/build-engine.ps1` with the mixer closed. The test host loads the DLL by path and exercises the class factory without changing the registry. It runs 100 host lifecycles with silence, then opens a shared page, returns coded frames through a real callback and rejects a requested reset. The 12-client test uses separate named mappings within one process. Running twelve independent host processes remains a release check.
+
+The driver follows the mixer rate. Each device accepts four simultaneous clients. Virtual 1, 2 and 3 feed strips 6, 7 and 8. Route a strip to B1, B2 or B3 to feed the corresponding DAW input. Keep that return path muted during loopback unless the host's monitoring is off. With the mixer closed, the DAW receives silence and checks for the mixer periodically. The mixer header shows the client count and late blocks. Hover for process IDs, period and round-trip delay.
+
+**Clock-thread exception for M12.4.3.** After all pieces of a hardware or internal clock block have been processed, `Virtual::finish` may call Windows `SetEvent` once per ready client, at most 12 calls. The graph owns the prepared handles. Each call signals an auto-reset event without waiting for the client. Mixing, DSP, and ring copies use only preallocated memory and atomics. Device discovery, mapping, timeout handling and UI status stay off the clock thread.
+
+**Release checks still open.** Use the test VM for signed install, repair, update and uninstall with a loaded DLL. The installer test verifies registry entries and signatures. The standard-user test activates the three COM classes. Confirm the DAW keeps its callback clock when the engine exits, reconnects after restart, and requests a reset when the rate changes. Run the one-hour 128-frame test in a registered test environment, record both the DAW and A1 periods, rate, measured delay and late count. Resolve the DLL licence question below before distributing a release.
 
 ## Decisions
 

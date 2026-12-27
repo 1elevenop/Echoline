@@ -112,4 +112,5 @@ jobs:
             out/tools/echoline.exe
             out/tools/EcholineManager.exe
             out/tools/echoline-engine.exe
+            out/tools/echoline-asio.dll
           if-no-files-found: error
