@@ -49,6 +49,12 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
     private readonly object _gate = new();
     private NamedPipeClientStream? _pipe;
 
+    /// <summary>
+    /// How long to wait for a connection. A busy PC can need more than a second; giving up early
+    /// would show a running engine as stopped. A mere question "does it run?" must be quick.
+    /// </summary>
+    private const int ConnectMs = 3000, ProbeMs = 300;
+
     /// <summary>Each signed-in user has an own session and an own engine.</summary>
     public static string DefaultPipeName(string suffix = "")
     {
@@ -59,7 +65,7 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
     /// <summary>True if an engine answers now.</summary>
     public bool IsRunning()
     {
-        try { Ask("version"); return true; }
+        try { Ask("version", ProbeMs); return true; }
         catch (EngineException) { return false; }
     }
 
@@ -93,7 +99,9 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
         Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive));
     public void Stop() => Ask("stop");
 
-    private JsonObject Ask(string verb, params (string Key, JsonNode? Value)[] fields)
+    private JsonObject Ask(string verb, params (string Key, JsonNode? Value)[] fields) => Ask(verb, ConnectMs, fields);
+
+    private JsonObject Ask(string verb, int connectMs, params (string Key, JsonNode? Value)[] fields)
     {
         var request = new JsonObject { ["verb"] = verb };
         foreach (var (key, value) in fields) request[key] = value;
@@ -102,12 +110,12 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
         lock (_gate)
         {
             bool wasOpen = _pipe != null;
-            try { answer = Exchange(line); }
+            try { answer = Exchange(line, connectMs); }
             // The engine was restarted since the last call: the old connection is dead. Every
             // command may be repeated safely.
             catch (LostException) when (wasOpen)
             {
-                try { answer = Exchange(line); }
+                try { answer = Exchange(line, connectMs); }
                 catch (LostException e) { throw new EngineUnavailableException(e.Message, e); }
             }
             catch (LostException e) { throw new EngineUnavailableException(e.Message, e); }
@@ -117,7 +125,7 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
         throw new EngineException(Read(() => (string)r["error"]!));
     }
 
-    private string Exchange(string line)
+    private string Exchange(string line, int connectMs)
     {
         using var cts = new CancellationTokenSource(_timeout);
         try
@@ -126,7 +134,7 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
             {
                 // Identification: a program that pretends to be the engine cannot act as the user.
                 _pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
-                _pipe.Connect(500);
+                _pipe.Connect(connectMs);
             }
             _pipe.WriteAsync(Encoding.UTF8.GetBytes(line + "\n"), cts.Token).AsTask().GetAwaiter().GetResult();
             return PipeServer.ReadLineAsync(_pipe, 1024 * 1024, cts.Token).GetAwaiter().GetResult()
