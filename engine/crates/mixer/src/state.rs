@@ -276,7 +276,7 @@ impl State {
                 _ => None,
             };
             let label = value.as_str().ok_or_else(bad)?;
-            *slot.ok_or_else(bad)? = label.chars().filter(|c| !c.is_control()).take(MAX_LABEL).collect();
+            *slot.ok_or_else(bad)? = clean_label(label);
         }
         Ok(s)
     }
@@ -296,6 +296,10 @@ impl State {
 /// The shortest decimal that reads back as the same f32 (0.1, not 0.10000000149).
 fn number(x: f32) -> Value {
     json!(x.to_string().parse::<f64>().expect("a number"))
+}
+
+pub(crate) fn clean_label(label: &str) -> String {
+    label.chars().filter(|c| !c.is_control()).take(MAX_LABEL).collect()
 }
 
 fn object<'a>(v: &'a Value, key: &str) -> Result<&'a Map<String, Value>, LoadError> {

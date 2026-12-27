@@ -1,0 +1,131 @@
+//! Commands: one JSON object in, one JSON object out. No command takes a file path.
+
+use crate::VERSION;
+use crate::config::{DeviceChoice, FIRST_BUS, Saved, find_slot};
+use crate::core::Engine;
+use serde_json::{Map, Value, json};
+
+/// Longest request, in bytes. A full settings file fits.
+pub const MAX_LINE: usize = 64 * 1024;
+/// Raised when a request or answer changes so that an older app cannot use it.
+pub const PROTOCOL: u32 = 1;
+
+fn text<'a>(r: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    r.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("'{key}' must be a text."))
+}
+
+fn slot(r: &Map<String, Value>) -> Result<usize, String> {
+    let name = text(r, "slot")?;
+    find_slot(name).ok_or_else(|| format!("There is no '{name}'. Use Strip[0-7] or Bus[0-7]."))
+}
+
+/// Answers one line. Every problem becomes an answer with "ok": false.
+pub fn answer(e: &Engine, line: &str) -> String {
+    let r = if line.len() > MAX_LINE {
+        Err("The request is too long.".into())
+    } else {
+        run(e, line)
+    };
+    match r {
+        Ok(Value::Object(mut m)) => {
+            m.insert("ok".into(), true.into());
+            Value::Object(m)
+        }
+        Ok(_) => json!({ "ok": true }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+    .to_string()
+}
+
+fn run(e: &Engine, line: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(line).map_err(|e| format!("The request is not valid JSON: {e}"))?;
+    let r = v.as_object().ok_or("The request must be a JSON object.")?;
+    let verb = text(r, "verb")?;
+    let fields: &[&str] = match verb {
+        "version" | "devices" | "status" | "save" | "stop" => &[],
+        "get" => &["name"],
+        "set" => &["name", "value"],
+        "label" => &["slot", "text"],
+        "open" => &["slot", "id", "exclusive", "periodMs"],
+        "load" => &["settings"],
+        _ => return Err(format!("There is no command '{verb}'.")),
+    };
+    // A field we do not know is a mistake or from a newer app. Ignoring it would hide that.
+    if let Some(k) = r.keys().find(|k| *k != "verb" && !fields.contains(&k.as_str())) {
+        return Err(format!("'{verb}' has no field '{k}'."));
+    }
+    match verb {
+        "version" => Ok(json!({ "protocol": PROTOCOL, "version": VERSION })),
+        "status" => Ok(e.status()),
+        "devices" => devices(),
+        "get" => {
+            let c = e.shared().control();
+            let value = c.get_by_name(text(r, "name")?).map_err(|e| e.to_string())?;
+            Ok(json!({ "value": value.to_string().parse::<f64>().unwrap_or(0.0) }))
+        }
+        "set" => {
+            let value = r
+                .get("value")
+                .and_then(Value::as_f64)
+                .ok_or("'value' must be a number.")?;
+            e.shared()
+                .control()
+                .set_by_name(text(r, "name")?, value as f32)
+                .map_err(|e| e.to_string())?;
+            e.shared().touch();
+            Ok(Value::Null)
+        }
+        "label" => {
+            let s = slot(r)?;
+            e.shared()
+                .control()
+                .set_label(s >= FIRST_BUS, s % FIRST_BUS, text(r, "text")?);
+            e.shared().touch();
+            Ok(Value::Null)
+        }
+        "open" => {
+            let s = slot(r)?;
+            let choice = match r.get("id") {
+                None => return Err("'id' must be a device id, or null for no device.".into()),
+                Some(Value::Null) => None,
+                Some(_) => Some(DeviceChoice::from_json(&v)?),
+            };
+            e.choose(s, choice);
+            Ok(Value::Null)
+        }
+        "save" => {
+            let settings: Value = serde_json::from_str(&e.saved().to_json()).expect("our own JSON");
+            Ok(json!({ "settings": settings }))
+        }
+        "load" => {
+            let settings = r.get("settings").ok_or("'settings' is missing.")?;
+            e.load(Saved::from_json(&settings.to_string())?)?;
+            Ok(Value::Null)
+        }
+        "stop" => {
+            e.ask_to_stop();
+            Ok(Value::Null)
+        }
+        _ => unreachable!("checked above"),
+    }
+}
+
+#[cfg(windows)]
+fn devices() -> Result<Value, String> {
+    use echoline_io::wasapi::{Direction, com, list};
+    let r = com()
+        .and_then(|_com| list())
+        .map_err(|e| format!("Windows cannot list the devices: {}", e.message()))?;
+    let all: Vec<Value> = r
+        .into_iter()
+        .map(|d| json!({ "id": d.id, "name": d.name, "input": d.direction == Direction::Input, "default": d.default }))
+        .collect();
+    Ok(json!({ "devices": all }))
+}
+
+#[cfg(not(windows))]
+fn devices() -> Result<Value, String> {
+    Ok(json!({ "devices": [] }))
+}

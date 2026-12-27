@@ -40,7 +40,7 @@ impl Controller {
         &self.state
     }
 
-    pub fn meters(&self) -> &Meters {
+    pub fn meters(&self) -> &Arc<Meters> {
         &self.meters
     }
 
@@ -49,6 +49,16 @@ impl Controller {
         self.state.set(id, value, |id, _| changes.push(id))?;
         self.send(changes);
         Ok(())
+    }
+
+    /// Names a strip or a bus. Control characters are removed and long names are cut.
+    pub fn set_label(&mut self, bus: bool, index: usize, label: &str) {
+        let labels: &mut [String] = if bus {
+            &mut self.state.bus_labels
+        } else {
+            &mut self.state.strip_labels
+        };
+        labels[index] = crate::state::clean_label(label);
     }
 
     /// Sets by name: `Strip[0].Gain`, `Bus[1].mode.Amix`.

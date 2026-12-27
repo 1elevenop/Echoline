@@ -102,6 +102,10 @@ pub fn link(in_rate: f64, out_rate: f64, delay_frames: usize) -> (LinkWriter, Li
 }
 
 impl LinkWriter {
+    pub fn stats(&self) -> Arc<LinkStats> {
+        self.stats.clone()
+    }
+
     /// Adds a block. `time` is when its last frame arrived, in seconds on the clock that the
     /// reader uses too (QPC). Never waits.
     pub fn write(&mut self, block: &[Frame], time: f64) {

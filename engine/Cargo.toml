@@ -10,7 +10,10 @@ publish = false
 
 [workspace.dependencies]
 echoline-dsp = { path = "crates/dsp" }
+echoline-io = { path = "crates/io" }
+echoline-mixer = { path = "crates/mixer" }
 echoline-testkit = { path = "crates/testkit" }
+windows = "0.101"
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

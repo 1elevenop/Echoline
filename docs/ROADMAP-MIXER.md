@@ -13,12 +13,14 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M10.3 | Built | Check with real cables: list, tray, minimize. The app scan still runs every 2 s. |
 | M10.4, M10.5 | Done | |
 | M11.1, M11.2 | Built (`engine/crates/mixer`) | Used by the engine process from M11.6 on |
-| M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices (M11.3) |
+| M11.3 | Built (`engine/crates/io/src/wasapi.rs`): shared mode with the shortest period, exclusive mode | A real microphone and headphones, delay, unplugging |
+| M11.4 | Built (`engine/crates/io`, simulated devices) | Real devices |
+| M11.5, M11.6 | Built (`engine/crates/engine`): internal clock, reconnecting, command pipe, levels page, settings file | The app does not use it yet (M11.8); not in the installer (M11.11) |
 | M13.1 | File writers built (`engine/crates/record`) | Disk thread |
 | M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
 | M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
 
-Next: M11.3 (WASAPI devices).
+Next: M11.7 (the mix cables) and M11.8 (the mixer page).
 
 ## Decisions by the user (2026-12-27)
 
@@ -89,6 +91,7 @@ These are targets, not results. M10 measures the start point, and M11 checks the
 | Same with 4 real cables | waiting for the run | | `tools\perf-in-vm.ps1` |
 | Mix core, 8 x 8 | - | 2.5% of a core at 48 kHz | Linux cloud machine, `bench` |
 | Mix core, all EQ and dynamics on | - | 5.6% at 48 kHz, 23% at 192 kHz (target: < 5% at 48 kHz) | same |
+| Same, plus reverb and delay with 8 taps | - | 9.0% at 48 kHz | same |
 | Clock link, ±200 ppm drift | - | 0 lost frames, noise -76 dB, speed steps < 1 ppm | simulation, `engine/crates/io/tests/drift.rs` |
 
 CI prints the app's numbers for 1.2.1 and the new build. There the start time repeats within about 1%, but the CPU of the open window varies by a third between identical builds, so CI cannot judge it.
@@ -202,6 +205,23 @@ Each step is one small pull request. Each milestone ends with something usable, 
 - **On the user's computer:** VM scripts on the Windows 11 VM, and listening tests with real devices and an ASIO interface. The driver is never installed on the host.
 - **Every milestone:** existing tests stay green (`build-manager.ps1`, `ring_test`, `cable_sim_test`), then `engine-in-vm.ps1`, `latency-in-vm.ps1`, `installer-in-vm.ps1`, `standarduser-in-vm.ps1`.
 - The four read-only files are not changed. If a step needs one, ask first.
+
+## Engine commands
+
+`echoline-engine.exe` listens on `\\.\pipe\EcholineEngine-<session>`, only for the user who runs it. One JSON object per line, at most 64 KB; the answer has `"ok"` and, on a problem, `"error"`. Settings are in `%APPDATA%\Echoline\mixer.json`. Try it with `echoline-engine --ask '{"verb":"status"}'`.
+
+| Verb | Fields | Answer |
+|---|---|---|
+| `version` | | `protocol`, `version` |
+| `devices` | | `devices`: `id`, `name`, `input`, `default` |
+| `open` | `slot` (`Strip[0]`, `Bus[0]`), `id` or null, `exclusive`, `periodMs` | |
+| `get`, `set` | `name`, `value` (table below) | `value` |
+| `label` | `slot`, `text` | |
+| `save`, `load` | `settings` | `settings` |
+| `status` | | `rate`, `clock`, `frames`, `devices` with `state`, `latencyMs`, `dropouts` |
+| `stop` | | |
+
+Levels are in the shared memory `Local\EcholineEngineLevels`; `engine/crates/engine/src/levels.rs` describes the layout.
 
 ---
 

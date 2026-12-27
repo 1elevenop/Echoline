@@ -1,0 +1,21 @@
+//! The Echoline audio engine: connects devices to the mixer and takes commands.
+//!
+//! Threads:
+//! - the clock thread runs the mix: on output A1's device, or on an internal clock without one;
+//! - one thread per other device moves audio through an `echoline_io::link`;
+//! - the housekeeping thread saves settings and publishes levels;
+//! - pipe threads answer commands (Windows).
+
+pub mod config;
+pub mod core;
+#[cfg(windows)]
+mod devices;
+pub mod graph;
+pub mod levels;
+#[cfg(windows)]
+pub mod pipe;
+pub mod requests;
+#[cfg(windows)]
+mod security;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

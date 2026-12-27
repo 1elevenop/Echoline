@@ -1,5 +1,9 @@
-//! Connects audio devices to the mixer. Now: the link between two clocks. WASAPI and ASIO follow
-//! (docs/ROADMAP-MIXER.md, M11 step 3 and M12).
+//! Connects audio devices to the mixer: WASAPI devices, sample formats, and the link between two
+//! device clocks. ASIO follows (docs/ROADMAP-MIXER.md, M12).
 
+pub mod format;
 pub mod link;
 pub mod sinc;
+pub mod time;
+#[cfg(windows)]
+pub mod wasapi;
