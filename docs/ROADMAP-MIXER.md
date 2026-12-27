@@ -1,0 +1,338 @@
+# Roadmap: Echoline Mixer (M10-M19)
+
+Goal: a fast mixer for Echoline, with a real-time engine in Rust and the features of VoiceMeeter Potato. It continues [ROADMAP.md](ROADMAP.md) (M0-M9, the cables). Approved 2026-12-27.
+
+**Status:** M10 step 1 done (this document). Next: M10 step 2.
+
+## Decisions by the user (2026-12-27)
+
+| Topic | Choice |
+|---|---|
+| Rust | New audio engine only. The driver stays C. The app, CLI and service stay C#. |
+| Speed goals | Lower delay, no dropouts, lighter app |
+| First use | Music and recording: ASIO and the recorder come early |
+| Rare extras | Skipped: screen sharing (VBAN-Frame), DMX, GPIO, VBAN chat, VBAN-2-Server |
+
+Why the driver stays C: the cable adds only its safety margin, 2 frames (0.04 ms at 48 kHz), and is bit-exact. The delay comes from Windows buffers and from the mixer.
+
+## Design
+
+```
+ Mics / line in ──WASAPI or ASIO──┐                          ┌─► A1..A5  speakers, headphones
+ Apps ─► 3 cables "Mix In 1-3" ───┤   echoline-engine.exe    ├─► B1..B3  cables "Mix Out 1-3" ─► OBS, Discord
+ DAW  ─► virtual ASIO ────────────┼─► 8 strips × 8 buses ────┼─► virtual ASIO ─► DAW
+ Network ─► VBAN in ──────────────┘   (Rust, real time)      ├─► recorder
+                                        ▲            │       └─► VBAN out
+                      commands: named pipe           meters: shared memory
+                                        │            ▼
+                     EcholineManager (WPF) · echoline CLI · MIDI · macros · remote DLL
+
+ EcholineSvc (existing) still creates and changes the cables. The driver is not changed until M19.
+```
+
+**Main decisions**
+1. **The engine is its own user process**, not part of the service. A service runs in session 0, away from the user's microphone permission and app volumes. If the window closes or crashes, the sound continues.
+2. **Output A1 is the master clock.** Its callback runs the whole mix. Other devices use lock-free ring buffers plus a resampler that follows clock drift. With no A1 device, an internal clock runs.
+3. **Real-time rules (never break):** no memory allocation, lock, file, log or system call in the audio callback. Use MMCSS "Pro Audio" priority, 32-bit float, flush denormals to zero, and smooth every parameter change. A test fails if the callback allocates.
+4. **One parameter table.** Each control has one name, range and default (for example `Strip[0].Gain`, -60..+12 dB). The app, CLI, MIDI, macros, scenes and remote API all use this table. A new control is then available everywhere.
+5. **Clean-room work.** Use the public manual and the public VBAN specification only. Do not copy VB-Audio's code, artwork or product names.
+6. **License:** the repo is GPLv3. Since October 2025 the ASIO SDK has a GPLv3 option. Step 12.1 reads the exact terms before any ASIO code is written.
+
+**New code**
+
+| Path | Content | Tests run on |
+|---|---|---|
+| `engine/crates/dsp` | EQ, compressor, gate, limiter, FX. No `unsafe`. | Linux + Windows |
+| `engine/crates/mixer` | Parameter table, routing, bus modes, scenes, offline render | Linux + Windows |
+| `engine/crates/vban`, `record` | Network protocol; WAV/BWF/AIFF writers | Linux + Windows |
+| `engine/crates/io` | WASAPI, ASIO, drift correction | Windows |
+| `engine/crates/engine` | `echoline-engine.exe` | Windows |
+| `engine/crates/asio-driver`, `remote` | Virtual ASIO DLL; remote-control DLL | Windows |
+| `manager/Echoline.Core/Mixer/` | Engine client (pipe + shared memory) | xunit |
+| `manager/Echoline.Gui/Mixer/` | Mixer pages as separate controls (`MainWindow.xaml` is already 554 lines) | `--preview` mode |
+
+**Reuse:** `ServiceProtocol.cs` / `PipeServer.cs` (JSON-line pattern, size limit, pipe ACL), `CableChanges.cs` (create the mix cables without admin), `CableMonitor.cs` (glitch counters), `AudioSessions.cs` (apps on a strip), `MeterBallistics.cs`, `SegmentMeter.cs`, the themes, `echoline_test` and the `*-in-vm.ps1` scripts.
+
+## Speed targets
+These are targets, not results. M10 measures the start point, and M11 checks them.
+
+| Item | Target |
+|---|---|
+| Mic → headphones, shared mode | ≤ 10 ms, if both devices support periods of 3 ms or less |
+| Mic → headphones, exclusive mode or ASIO (64-128 frames) | about 5 ms |
+| Devices that only support 10 ms periods | about 25-30 ms. Windows sets this limit; use exclusive mode or ASIO. |
+| Dropouts | 0 in 1 hour at 128 frames with other CPU load |
+| Engine CPU, full 8×8 mix with EQ and dynamics | < 5% of one core at 48 kHz |
+| App | Faster start and lower idle CPU than 1.2.1; no meter work while hidden |
+
+## Steps
+
+Each step is one small pull request. Each milestone ends with something usable, and starts with a short detailed plan that the user approves.
+
+### M10: Measure, prepare, lighter app
+1. Add this roadmap with the full parameter table. Update `CLAUDE.md` and `AGENTS.md`. **Done 2026-12-27.**
+2. Add `tools/perf-baseline.ps1`: app start time, idle CPU, memory. Record the 1.2.1 numbers.
+3. Lighter app: publish with ReadyToRun; replace the 2-second list and app scans with Windows notifications where possible. Measure again.
+4. Create the Rust workspace, `tools/build-engine.ps1`, and CI jobs (format, clippy, tests on Linux and Windows).
+5. Add the test tools: offline render, "no allocation" check, golden-audio comparison, benchmarks.
+
+### M11: Working mixer (first usable version)
+1. Parameter table, state, and JSON load/save.
+2. Mix core: 8 strips, 8 buses, gain, mute, solo, mono, and a separate gain per strip and bus (submix). Ramps on every change.
+3. WASAPI output and input: event-driven, small periods (IAudioClient3), optional exclusive mode.
+4. Clock drift: ring buffers plus adaptive resampler. A simulation test with ±200 ppm drift, like `cable_sim_test.c`.
+5. Internal clock, device unplug and automatic restart, dropout counters.
+6. Engine process: single instance, control pipe (current user only), shared-memory meters.
+7. Create the 3 "Mix In" and 3 "Mix Out" cables (48 kHz float, 8 channels) through the existing service.
+8. Mixer page: strips, faders, bus buttons, meters, device pickers, labels, submix view, SEL.
+9. App volume and mute on virtual strips (first 4 apps, expands to 32).
+10. Bus monitor, slider mode (absolute/relative), delay per output (0-500 ms), settings page with buffer sizes.
+11. Installer, updater and signing: add the engine to `make-release.ps1`, `Install.ps1`, `Uninstall.ps1` and `Updates.SignedFiles`.
+12. VM test `tools/engine-in-vm.ps1`: routing, 1-hour run, latency. **Gate: the speed targets.**
+
+### M12: ASIO
+1. Check the ASIO SDK license terms and record them in `NOTICE.md`.
+2. ASIO device as A1: buffer size, sample rate, control panel button.
+3. ASIO patch: connect strips and buses A2-A5 to any channels, up to 64.
+4. Virtual ASIO driver: 3 devices, 8 in and 8 out, up to 4 programs each. 64-bit only.
+5. Installer registration, and a test with a DAW.
+
+### M13: Recorder and player
+1. Writers: WAV, BWF, AIFF at 16/24/32-bit, 1-8 channels, on a disk thread with a large buffer.
+2. MP3 recording (32-320 kbps), using Windows Media Foundation.
+3. Sources: pre-fader inputs or any bus. Arm buttons. One file per track option.
+4. Pre-record buffer, stop timer, file name and folder rules, separate file sample rate.
+5. Player: WAV, AIFF, MP3, M4A, MP4, MOV, AVI, WMA, WMV. Position, loop, gain, play on load.
+6. Recorder panel. Test: 8 tracks for 2 hours with no lost frame.
+
+### M14: Strip and bus processing
+1. EQ core: 6 bands, 7 filter types, 20 Hz-20 kHz, A/B memory.
+2. Strip EQ (stereo) and bus EQ (8 channels, trim ±24 dB and delay 0-500 ms per channel). EQ window with graph.
+3. Compressor: simple knob 0-10 plus all details (gain, ratio 1-8, threshold, attack, release, knee, make-up).
+4. Gate: simple knob plus details (threshold, damping, band-pass sidechain, attack, hold, release).
+5. Limiters on strips (-40..+12 dB) and buses (-20..0 dB): fast type and 5 ms look-ahead type.
+6. All 14 bus modes: normal, mix down A/B, stereo repeat, composite, up mix TV/2.1/4.1/6.1, left/right/center/LFE/rear only. Mono and L/R swap.
+7. Virtual strip tools: 3-band EQ, 5.1 pan, strip modes, center mute (M.C.).
+8. Composite patch (pre or post fader). Copy, paste, reset, load and save for strips and EQ.
+
+### M15: Studio effects
+1. Send and return paths, with pre/post fader buttons.
+2. Reverb: 30 presets, pre-delay, early reflections, decay, 3-band EQ, A/B.
+3. Multitap delay: 8 stereo taps, tempo, tap tempo, note lengths, feedback, filters, A/B.
+4. 5-band compressor/limiter, selectable in place of the delay.
+5. External effects 1 and 2 through ASIO channels.
+6. Insert ASIO driver (34 channels, 1 program), pre or post effects, so a plug-in host can process each strip.
+
+### M16: Voice effects
+1. Denoiser (RNNoise type). It adds about 10 ms to that strip only, and nothing when off.
+2. Voice changer: pitch and 3 formants (±12 semitones), dry/wet, 8 presets.
+3. Color panel (tone) and modulation panel (chorus, phaser).
+4. 3D position panel (binaural).
+5. Karaoke: 4 voice-removal types.
+
+### M17: Scenes and control
+1. 64 scenes: name, comment, recall keys F1-F24, import and export. Load settings at startup.
+2. Script language: `Strip[0].Gain=-10;`, `+=`, `FadeTo`, `FadeBy`, `Wait`, load, save, restart.
+3. MIDI: learn, 2 inputs, feedback F/FF, push-to-talk, control modes, map files.
+4. 80 macro buttons: push or 2-position, color, image, press and release scripts, keyboard triggers.
+5. More triggers: audio level (auto ducking), HID, game controller. System actions: start a program, send keys, send MIDI.
+6. Remote DLL (C API: get, set, levels, audio callback) and `echoline mixer get/set/run` in the CLI.
+7. Streamer view: small window with labeled strips and buses only.
+8. App options: volume keys, lock the window, always on top, start with Windows, remote gain limit 0 dB.
+
+### M18: Network audio (VBAN)
+1. Protocol code from the public specification, with fuzz tests. Off by default; the installer opens no firewall port.
+2. 8 streams in and 8 out: 1-8 channels, 16/24-bit, 11-96 kHz, 5 network quality levels, error lights.
+3. Host names, broadcast, stream discovery, ping.
+4. MIDI and text streams. Remote control needs a permitted sender address.
+5. Password streams between Echoline computers, with standard encryption. **VB-Audio's password format is not public, so these streams work only between Echoline computers.**
+
+### M19: Finish, and release 2.0
+1. Cable clock sync (Potato's "VAIO sync"): the engine trims each cable clock to follow A1, so no resampler is needed. This is the only driver change. Keep one clock per cable; pass `ring_test`, `cable_sim_test`, Driver Verifier and all VM tests first.
+2. Windows audio map: devices, apps, levels and paths on one page.
+3. Final speed pass: profile, compare with the M10 numbers, 24-hour run.
+4. Docs, screenshots, upgrade test from 1.2.1, release 2.0.0.
+
+## Differences from Potato
+- **WASAPI and ASIO only** for devices. The engine does not open MME or KS devices; they show up as WASAPI too. Apps that use MME or DirectSound still work with the cables.
+- **Windows 11 x64 only**, as today.
+- Rates 32, 88.2 and 176.4 kHz work in the engine, but the cables keep their 4 rates and are resampled.
+- Effects do the same jobs with the same controls. They will not sound identical.
+- **Included without extra cost:** any extra cable can be a device on strips 1-5 or buses A1-A5 (Potato sells this as "VAIO Extension").
+
+## Risks
+
+| Risk | Action |
+|---|---|
+| Real devices behave differently from the VM | The engine needs no driver install, so test it with real devices on the host |
+| Virtual ASIO with many programs is hard | Do one program first, then 4 |
+| Too many features before a release | Release after each milestone (1.3, 1.4, ...); use GitHub pre-releases for tests, because the updater ignores them |
+| 64 steps drift from the plan | Write a short detailed plan at the start of each milestone, for the user's approval |
+
+## How we check each step
+- **In a cloud session or on Linux:** Rust tests, clippy, benchmarks and offline audio renders. CI builds and tests the Windows parts, the app and the driver.
+- **On the user's computer:** VM scripts on the Windows 11 VM, and listening tests with real devices and an ASIO interface. The driver is never installed on the host.
+- **Every milestone:** existing tests stay green (`build-manager.ps1`, `ring_test`, `cable_sim_test`), then `engine-in-vm.ps1`, `latency-in-vm.ps1`, `installer-in-vm.ps1`, `standarduser-in-vm.ps1`.
+- The four read-only files are not changed. If a step needs one, ask first.
+
+---
+
+## Appendix: parameter table
+
+This is the reference for the one parameter table (main decision 4). The names, ranges and features to match come from the public Potato user manual, version 3.1.3.4. Rows marked **E** are Echoline's own choice, because the manual gives no name or range.
+
+Rules:
+- `i` = strip or bus, 0-7. Strips 0-4 are hardware, 5-7 are virtual. Buses 0-4 are A1-A5, 5-7 are B1-B3.
+- `c` = channel 0-7, `k` = EQ band 0-5. On/off values are 0 or 1.
+- "HW" = hardware strips only. "V" = virtual strips only.
+- The step that adds a parameter also settles its default and its smoothing time.
+
+### Strip[i]
+
+| Parameter | Range | For | Step |
+|---|---|---|---|
+| `Label` | text | all | 11.8 |
+| `Gain` | -60..+12 dB | all | 11.2 |
+| `GainLayer[bus]` (submix) | -60..+12 dB | all | 11.2 |
+| `A1`-`A5`, `B1`-`B3` (send to bus) | on/off | all | 11.2 |
+| `Mute`, `Solo`, `Mono` | on/off | all | 11.2 |
+| `FadeTo`, `FadeBy` | (dB, ms) | all | 17.2 |
+| `Device.wasapi`, `Device.asio` | device name | HW | 11.3, 12.2 |
+| `App[n].Gain`, `App[n].Mute` | 0..1, on/off | V | 11.9 |
+| `AppGain`, `AppMute` (by app name) | (name, value) | V | 11.9 |
+| `Limit` | -40..+12 dB | all | 14.5 |
+| `EQ.on`, `EQ.AB` | on/off, A/B | HW | 14.2 |
+| `EQ.channel[c].cell[k].on` | on/off | HW | 14.2 |
+| `EQ.channel[c].cell[k].type` | 0..6 | HW | 14.1 |
+| `EQ.channel[c].cell[k].f` | 20..20000 Hz | HW | 14.1 |
+| `EQ.channel[c].cell[k].gain` | -36..+18 dB | HW | 14.1 |
+| `EQ.channel[c].cell[k].q` | 1..100 | HW | 14.1 |
+| `EQGain1`, `EQGain2`, `EQGain3` | -12..+12 dB | V | 14.7 |
+| `Mode` (channel mode) | 0..15 | V | 14.7 |
+| `MC` (mute center) | on/off | V | 14.7 |
+| `Karaoke` | 0 = off, 1..4 | strip 6 | 16.5 |
+| `Pan_x`, `Pan_y` | -0.5..+0.5, HW: y 0..1 | all | 14.7, 16.4 |
+| `Color_x`, `Color_y` | -0.5..+0.5, 0..1 | HW | 16.3 |
+| `fx_x`, `fx_y` (modulation) | -0.5..+0.5, 0..1 | HW | 16.3 |
+| `Comp` (simple knob) | 0..10 | HW | 14.3 |
+| `Comp.GainIn`, `Comp.GainOut` | -24..+24 dB | HW | 14.3 |
+| `Comp.Ratio` | 1..8 | HW | 14.3 |
+| `Comp.Threshold` | -40..-3 dB | HW | 14.3 |
+| `Comp.Attack` | 0..200 ms | HW | 14.3 |
+| `Comp.Release` | 0..5000 ms | HW | 14.3 |
+| `Comp.Knee` | 0..1 | HW | 14.3 |
+| `Comp.MakeUp` | on/off | HW | 14.3 |
+| `Gate` (simple knob) | 0..10 | HW | 14.4 |
+| `Gate.Threshold` | -60..-10 dB | HW | 14.4 |
+| `Gate.Damping` | -60..-10 dB, or off (full cut) | HW | 14.4 |
+| `Gate.BPSidechain` | 100..4000 Hz | HW | 14.4 |
+| `Gate.Attack` | 0..1000 ms | HW | 14.4 |
+| `Gate.Hold`, `Gate.Release` | 0..5000 ms | HW | 14.4 |
+| `Denoiser`, `Denoiser.Threshold` | 0..10 | HW | 16.1 |
+| `Denoiser.Bypass` | on/off | HW | 16.1 |
+| `Pitch.On` | on/off | HW | 16.2 |
+| `Pitch.DryWet` | -100..+100 % | HW | 16.2 |
+| `Pitch.PitchValue` | -12..+12 semitones | HW | 16.2 |
+| `Pitch.LoFormant`, `MedFormant`, `HiFormant` | -12..+12 semitones | HW | 16.2 |
+| `Pitch.RecallPreset` | 0..7 | HW | 16.2 |
+| `Reverb`, `Delay`, `Fx1`, `Fx2` (send) | 0..10 | HW | 15.1, 15.5 |
+| `PostReverb`, `PostDelay`, `PostFx1`, `PostFx2` | on/off | HW | 15.1, 15.5 |
+
+### Bus[i]
+
+| Parameter | Range | Step |
+|---|---|---|
+| `Label` | text | 11.8 |
+| `Gain` | -60..+12 dB | 11.2 |
+| `Mute` | on/off | 11.2 |
+| `Mono` | 0 = off, 1 = mono, 2 = swap L/R | 11.2, 14.6 |
+| `Sel`, `Monitor` | on/off | 11.8, 11.10 |
+| `FadeTo`, `FadeBy` | (dB, ms) | 17.2 |
+| `Device.wasapi`, `Device.asio` (A buses) | device name | 11.3, 12.2 |
+| `Limit` | -20..0 dB | 14.5 |
+| `EQ.on`, `EQ.AB`, `EQ.channel[c].cell[k].*` | as on strips, 8 channels | 14.2 |
+| `EQ.channel[c].Trim` | -24..+24 dB | 14.2 |
+| `EQ.channel[c].Delay` | 0..500 ms | 14.2 |
+| `ReturnReverb`, `ReturnDelay`, `ReturnFx1`, `ReturnFx2` | 0..10 | 15.1, 15.5 |
+| `mode.*` (one of 14, below) | on/off | 14.6 |
+
+**Bus modes.** Stereo input is L/R; surround input is FL, FR, FC, SW (LFE), RL, RR, SL, SR.
+
+| Mode | Output |
+|---|---|
+| `normal` | All 8 channels unchanged |
+| `Amix` | L = FL + 0.7 FC + SW + RL - SL; R = FR + 0.7 FC + SW - RR + SR |
+| `Bmix` | L = FL + 0.7 FC + SW + RL + SL; R = FR + 0.7 FC + SW + RR + SR |
+| `Repeat` | L/R copied to channels 3+4, 5+6, 7+8 |
+| `Composite` | 8 channels from the composite patch |
+| `TVMix` | 7.1 from stereo: FC = 0.2 (L+R), SW = 0.5 (L+R), RL = SL = 0.7 (L-R), RR = SR = 0.7 (R-L) |
+| `UpMix21` | Stereo + SW = 0.5 (L+R) |
+| `UpMix41` | 2.1 + rear = L/R |
+| `UpMix61` | 4.1 + side = L/R |
+| `LeftOnly`, `RightOnly`, `CenterOnly`, `LFEOnly` | That channel on both L and R |
+| `RearOnly` | RL/RR on L/R |
+
+The manual prints "RL" as the first term of R in both mix-down formulas. That looks like a misprint for FR, so this table uses FR. Check it by ear in step 14.6.
+
+### Effects
+
+| Parameter | Range | Step |
+|---|---|---|
+| `Fx.Reverb.On`, `Fx.Reverb.AB` | on/off, A/B | 15.2 |
+| `Fx.Reverb.Preset` **E** | 0..29 (10 types x 3) | 15.2 |
+| `Fx.Reverb.Dry`, `Wet` **E** | -60..0 dB | 15.2 |
+| `Fx.Reverb.PreDelay` **E** | 0..1000 ms | 15.2 |
+| `Fx.Reverb.EarlyRef` **E** | 0..10 | 15.2 |
+| `Fx.Reverb.Decay` **E** | 0.5..2.0 x preset time | 15.2 |
+| `Fx.Reverb.EQ[0-2].*` **E** | as strip EQ | 15.2 |
+| `Fx.Delay.On`, `Fx.Delay.AB` | on/off, A/B | 15.3 |
+| `Fx.Delay.Dry`, `Wet`, `PreDelay` **E** | as reverb | 15.3 |
+| `Fx.Delay.Feedback` **E** | 0..95 % | 15.3 |
+| `Fx.Delay.Tempo`, `TimeRatio`, `AutoFit` **E** | 30..300 BPM, 0.5..2, on/off | 15.3 |
+| `Fx.Delay.Tap[0-7].On`, `Time`, `Gain`, `Pan`, `LPF`, `HPF` **E** | 0..2000 ms, -60..0 dB, -1..+1, 20..20000 Hz | 15.3 |
+| `Fx.C5.On`, `Link`, `MakeUp`, `Gain` **E** | on/off, 0..2, on/off, -24..+24 dB | 15.4 |
+| `Fx.C5.Cross[0-3]` **E** | 20..20000 Hz | 15.4 |
+| `Fx.C5.Band[0-4].*` **E** | `Comp.*` ranges, plus Limit, Speed, Solo, Mute | 15.4 |
+
+### Patch, Option, Recorder, VBAN, Command
+
+| Parameter | Range | Step |
+|---|---|---|
+| `Patch.asio[n]` | 0 = none, ASIO input channel | 12.3 |
+| `Patch.OutA2[c]`..`OutA5[c]` | 0 = none, ASIO output channel | 12.3 |
+| `Patch.composite[c]` | 0 = bus channel, 1..22 = input channel | 14.8 |
+| `Patch.PostFaderComposite` | on/off | 14.8 |
+| `Patch.insert[n]` | on/off, 34 channels | 15.6 |
+| `Patch.PostFxInsert` | on/off | 15.6 |
+| `Option.sr` | 44100, 48000, 88200, 96000, 176400, 192000 Hz | 11.10 |
+| `Option.ASIOsr` | 0 = driver default, 1 = preferred | 12.2 |
+| `Option.buffer.wasapi`, `Option.buffer.asio` | 32..2048 frames **E** (Potato: 128..2048) | 11.10, 12.2 |
+| `Option.exclusive[device]` **E** | on/off | 11.3 |
+| `Option.delay[bus]` | 0..500 ms | 11.10 |
+| `Option.MonitorOnSEL`, `Option.SliderMode` | on/off, absolute/relative | 11.10 |
+| `Option.LimTypeIn[i]`, `Option.LimTypeOut[i]` | 0 = fast, 1 = 5 ms look-ahead | 14.5 |
+| `Option.OutLimiter` **E** | on/off | 14.5 |
+| `Option.InternalFx` **E** | 0 = delay, 1 = C5 | 15.4 |
+| `Recorder.record`, `play`, `replay`, `stop`, `pause`, `rew`, `ff` | trigger | 13.3, 13.5 |
+| `Recorder.load`, `Recorder.goto` | file, hh:mm:ss | 13.5 |
+| `Recorder.gain` | -60..+12 dB | 13.5 |
+| `Recorder.A1`..`B3` (player to bus) | on/off | 13.5 |
+| `Recorder.mode.Loop`, `mode.PlayOnLoad` | on/off | 13.5 |
+| `Recorder.mode.recbus`, `mode.MultiTrack` | on/off | 13.3 |
+| `Recorder.ArmStrip(i)`, `Recorder.ArmBus(i)` | on/off | 13.3 |
+| `Recorder.FileType` | WAV, AIFF, BWF, MP3 | 13.1, 13.2 |
+| `Recorder.bitResolution` | 8, 16, 24, 32 (float) | 13.1 |
+| `Recorder.Channel` | 1..8 | 13.1 |
+| `Recorder.samplerate` | as `Option.sr` | 13.4 |
+| `Recorder.kbps` | 32..320 | 13.2 |
+| `Recorder.Prefix`, `Folder` **E**, `PreRecord` **E**, `StopAfter` **E** | text, path, seconds, hh:mm:ss | 13.4 |
+| `vban.Enable` | on/off (default off) | 18.1 |
+| `vban.instream[0-7].on`, `name`, `ip`, `port`, `quality`, `route` | port 6980, quality 0..4, route = strip 0..7 | 18.2 |
+| `vban.outstream[0-7].*` | as above, route = bus 0..7, plus `sr` 11025..96000, `channel` 1..8, `bit` 16/24 | 18.2 |
+| `Command.Load`, `Save`, `Reset`, `Restart`, `Show`, `Lock`, `Shutdown` | file or trigger | 11.1, 11.5, 17.2 |
+| `Command.LoadStripEQ`, `SaveStripEQ`, `LoadBusEQ`, `SaveBusEQ` | file | 14.8 |
+| `Command.Preset[0-63].Store`, `.Recall`, `Command.RecallPreset` | name | 17.1 |
+| `Command.Button[0-79].State`, `StateOnly`, `Trigger`, `Color` | on/off, 0..8 | 17.4 |
+| `System.Execute`, `KeyDown`, `KeyUp`, `KeyPress`, `SendMidi`, `SetFocus` | script actions | 17.5 |
+
+Not planned (rare extras, or no meaning here): `vban.outstream[i].v*` (screen sharing), `System.DMX*`, `Option.buffer.mme`, `Option.buffer.ks`, `Option.mode.swift`, `device.mme`, `device.ks`, `Strip[i].Audibility` (Voicemeeter 1 only).
