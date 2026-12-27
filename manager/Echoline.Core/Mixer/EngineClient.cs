@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Echoline.Core.Service;
+
+namespace Echoline.Core.Mixer;
+
+/// <summary>The engine refused a command. The message is for the user.</summary>
+public class EngineException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>The engine does not run or does not answer.</summary>
+public sealed class EngineUnavailableException(string message, Exception? inner = null) : EngineException(message, inner);
+
+public sealed record EngineDevice(string Id, string Name, bool IsInput, bool IsDefault);
+
+/// <summary>What the engine says about the device of one strip or bus.</summary>
+public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, string State, double LatencyMs, long Dropouts)
+{
+    public bool IsRunning => State == "running";
+}
+
+public sealed record EngineStatus(long Changes, int Rate, bool InternalClock, string? Problem,
+                                  IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices);
+
+/// <summary>The commands of echoline-engine.exe that the app uses (docs/ROADMAP-MIXER.md, "Engine commands").</summary>
+public interface IEngine
+{
+    EngineStatus Status();
+    IReadOnlyList<EngineDevice> Devices();
+    double[] Get(IReadOnlyList<string> names);
+    void Set(string name, double value);
+    void Label(string slot, string text);
+    /// <summary>Null = no device.</summary>
+    void Open(string slot, string? deviceId, bool exclusive);
+    void Stop();
+}
+
+/// <summary>
+/// Talks to the engine over its pipe: one JSON object per line. One connection is kept and opened
+/// again when the engine was restarted. Thread-safe; every call blocks, so never use it on the UI thread.
+/// </summary>
+public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = null) : IEngine, IDisposable
+{
+    private readonly string _pipeName = pipeName ?? DefaultPipeName();
+    private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromSeconds(5);
+    private readonly object _gate = new();
+    private NamedPipeClientStream? _pipe;
+
+    /// <summary>Each signed-in user has an own session and an own engine.</summary>
+    public static string DefaultPipeName(string suffix = "")
+    {
+        using var me = Process.GetCurrentProcess();
+        return $"EcholineEngine-{me.SessionId}{suffix}";
+    }
+
+    /// <summary>True if an engine answers now.</summary>
+    public bool IsRunning()
+    {
+        try { Ask("version"); return true; }
+        catch (EngineException) { return false; }
+    }
+
+    public EngineStatus Status()
+    {
+        var r = Ask("status");
+        return Read(() => new EngineStatus(
+            (long)r["changes"]!, (int)r["rate"]!, (string?)r["clock"] == "internal", (string?)r["problem"],
+            r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
+            r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
+                (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!)).ToList()));
+    }
+
+    public IReadOnlyList<EngineDevice> Devices()
+    {
+        var r = Ask("devices");
+        return Read(() => r["devices"]!.AsArray().Select(d => new EngineDevice(
+            (string)d!["id"]!, (string)d["name"]!, (bool)d["input"]!, (bool)d["default"]!)).ToList());
+    }
+
+    public double[] Get(IReadOnlyList<string> names)
+    {
+        var r = Ask("get", ("names", new JsonArray(names.Select(n => (JsonNode?)n).ToArray())));
+        var values = Read(() => r["values"]!.AsArray().Select(v => (double)v!).ToArray());
+        return values.Length == names.Count ? values : throw new EngineException("The audio engine sent an incomplete answer.");
+    }
+
+    public void Set(string name, double value) => Ask("set", ("name", name), ("value", value));
+    public void Label(string slot, string text) => Ask("label", ("slot", slot), ("text", text));
+    public void Open(string slot, string? deviceId, bool exclusive) =>
+        Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive));
+    public void Stop() => Ask("stop");
+
+    private JsonObject Ask(string verb, params (string Key, JsonNode? Value)[] fields)
+    {
+        var request = new JsonObject { ["verb"] = verb };
+        foreach (var (key, value) in fields) request[key] = value;
+        string line = request.ToJsonString();
+        string answer;
+        lock (_gate)
+        {
+            bool wasOpen = _pipe != null;
+            try { answer = Exchange(line); }
+            // The engine was restarted since the last call: the old connection is dead. Every
+            // command may be repeated safely.
+            catch (LostException) when (wasOpen)
+            {
+                try { answer = Exchange(line); }
+                catch (LostException e) { throw new EngineUnavailableException(e.Message, e); }
+            }
+            catch (LostException e) { throw new EngineUnavailableException(e.Message, e); }
+        }
+        var r = Read(() => JsonNode.Parse(answer)!.AsObject());
+        if (Read(() => (bool)r["ok"]!)) return r;
+        throw new EngineException(Read(() => (string)r["error"]!));
+    }
+
+    private string Exchange(string line)
+    {
+        using var cts = new CancellationTokenSource(_timeout);
+        try
+        {
+            if (_pipe == null)
+            {
+                // Identification: a program that pretends to be the engine cannot act as the user.
+                _pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+                _pipe.Connect(500);
+            }
+            _pipe.WriteAsync(Encoding.UTF8.GetBytes(line + "\n"), cts.Token).AsTask().GetAwaiter().GetResult();
+            return PipeServer.ReadLineAsync(_pipe, 1024 * 1024, cts.Token).GetAwaiter().GetResult()
+                   ?? throw new IOException("The audio engine closed the connection.");
+        }
+        catch (Exception e)
+        {
+            Close();
+            throw e switch
+            {
+                TimeoutException => new EngineUnavailableException("The audio engine does not run.", e),
+                OperationCanceledException => new EngineUnavailableException("The audio engine does not answer.", e),
+                UnauthorizedAccessException => new EngineUnavailableException("The audio engine belongs to another user.", e),
+                IOException => new LostException(e),
+                _ => new EngineUnavailableException(e.Message, e),
+            };
+        }
+    }
+
+    /// <summary>The connection broke: Ask tries once more with a new one.</summary>
+    private sealed class LostException(Exception inner) : Exception("Lost the connection to the audio engine.", inner);
+
+    private static T Read<T>(Func<T> parse)
+    {
+        try { return parse(); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or NullReferenceException or FormatException or KeyNotFoundException or ArgumentException)
+        {
+            throw new EngineException("The audio engine sent an answer this version cannot read.", e);
+        }
+    }
+
+    private void Close()
+    {
+        _pipe?.Dispose();
+        _pipe = null;
+    }
+
+    public void Dispose() { lock (_gate) Close(); }
+}

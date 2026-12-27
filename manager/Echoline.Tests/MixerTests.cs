@@ -1,0 +1,381 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Text;
+using Echoline.Core;
+using Echoline.Core.Mixer;
+using Echoline.Core.Service;
+
+namespace Echoline.Tests;
+
+/// <summary>An engine in memory that remembers what it was told.</summary>
+internal sealed class FakeEngine : IEngine
+{
+    public ConcurrentDictionary<string, double> Values { get; } = new();
+    public ConcurrentQueue<string> Log { get; } = new();
+    public Dictionary<string, string> Labels { get; } = [];
+    public Dictionary<string, SlotState> Slots { get; } = [];
+    public List<EngineDevice> List { get; } = [new("mic", "Mic", true, true), new("spk", "Speakers", false, true)];
+    public long Changes = 1;
+    public bool Gone, Slow;
+
+    private void Check() { if (Gone) throw new EngineUnavailableException("gone"); }
+    public EngineStatus Status() { Check(); return new(Changes, 48000, false, null, new Dictionary<string, string>(Labels), [.. Slots.Values]); }
+    public IReadOnlyList<EngineDevice> Devices() { Check(); return List; }
+    public double[] Get(IReadOnlyList<string> names) { Check(); Log.Enqueue("get"); return names.Select(n => Values.GetValueOrDefault(n)).ToArray(); }
+    public void Set(string name, double value) { Check(); Log.Enqueue($"set {name} {value}"); if (Slow) return; Values[name] = value; Changes++; }
+    public void Label(string slot, string text) { Check(); Labels[slot] = text; Changes++; Log.Enqueue($"label {slot} {text}"); }
+    public void Open(string slot, string? id, bool exclusive)
+    {
+        Check();
+        Log.Enqueue($"open {slot} {id ?? "-"} {exclusive}");
+        if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, exclusive, "running", 5, 0);
+        Changes++;
+    }
+    public void Stop() { Log.Enqueue("stop"); }
+}
+
+internal sealed class NoLevels : IEngineLevels { public bool Read(LevelsSnapshot to) => false; }
+
+public class MixerModelTests
+{
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(5);
+    private static MixerModel Make(FakeEngine e, Action? start = null) => new(e, new NoLevels(), start ?? (() => { }), a => a());
+
+    private static void WaitFor(Func<bool> done)
+    {
+        var end = DateTime.UtcNow + Soon;
+        while (!done()) { Assert.True(DateTime.UtcNow < end, "timed out"); Thread.Sleep(5); }
+    }
+
+    [Fact]
+    public async Task Start_reads_values_labels_and_devices()
+    {
+        var e = new FakeEngine();
+        e.Values["Strip[0].Gain"] = -6;
+        e.Values["Bus[2].mode"] = 3;
+        e.Labels["Strip[0]"] = "Voice";
+        e.Slots["Strip[0]"] = new("Strip[0]", "mic", true, "running", 5.26, 2);
+        using var m = Make(e);
+        await m.StartAsync();
+        Assert.Equal(MixerState.Running, m.State);
+        Assert.Equal(-6, m.Strips[0].Gain.Value);
+        Assert.Equal("Stereo repeat", m.Buses[2].ModeNames[m.Buses[2].Mode!.Index]);
+        Assert.Equal(("Voice", "Input 2", "B3"), (m.Strips[0].Label, m.Strips[1].Label, m.Buses[7].Label));
+        Assert.Equal(("Mic", true), (m.Strips[0].Device.Name, m.Strips[0].Exclusive));
+        Assert.Contains("2 dropouts", m.Strips[0].DeviceDetail);
+        // Inputs list recording devices, buses list playback devices; the first entry is "no device".
+        Assert.Equal([null, "mic"], m.Strips[0].DeviceItems.Select(d => d.Id));
+        Assert.Equal([null, "spk"], m.Buses[0].DeviceItems.Select(d => d.Id));
+        Assert.Equal(2, m.Dropouts);
+    }
+
+    [Fact]
+    public async Task Every_name_exists_once_and_a_quiet_engine_is_not_read_again()
+    {
+        var e = new FakeEngine();
+        using var m = Make(e);
+        var names = m.Channels.SelectMany(c => c.AllParams).Select(p => p.Name).ToList();
+        Assert.Equal(names.Count, names.Distinct().Count());
+        Assert.True(names.Count > 250);
+        await m.StartAsync();
+        await m.RefreshAsync();
+        await m.RefreshAsync();
+        Assert.Single(e.Log, "get");
+        e.Changes++;
+        await m.RefreshAsync();
+        Assert.Equal(2, e.Log.Count(l => l == "get"));
+    }
+
+    [Fact]
+    public async Task A_moving_fader_is_not_pulled_back_by_old_values()
+    {
+        var e = new FakeEngine();
+        using var m = Make(e);
+        await m.StartAsync();
+        e.Slow = true;                      // it still answers with something old
+        e.Values["Strip[0].Gain"] = -3;
+        m.Strips[0].Gain.Value = -20;
+        e.Changes++;
+        await m.RefreshAsync();
+        Assert.Equal(-20, m.Strips[0].Gain.Value);
+        // Later the engine's value counts again, also when nothing else changes.
+        await Task.Delay(900);
+        await m.RefreshAsync();
+        Assert.Equal(-3, m.Strips[0].Gain.Value);
+    }
+
+    [Fact]
+    public async Task Names_and_devices_go_to_the_engine()
+    {
+        var e = new FakeEngine();
+        using var m = Make(e);
+        await m.StartAsync();
+        m.Strips[1].Label = "  Guitar ";
+        m.Strips[1].Device = m.Strips[1].DeviceItems[1];
+        WaitFor(() => e.Log.Contains("open Strip[1] mic False"));
+        Assert.Contains("label Strip[1] Guitar", e.Log);
+        await m.RefreshAsync();
+        Assert.Equal(("Guitar", "Mic"), (m.Strips[1].Label, m.Strips[1].Device.Name));
+        m.Strips[1].Label = "";
+        Assert.Equal("Input 2", m.Strips[1].Label);
+        m.Strips[1].Device = MixerModel.NoDevice;
+        WaitFor(() => e.Log.Contains("open Strip[1] - False"));
+    }
+
+    [Fact]
+    public async Task An_unplugged_device_stays_visible()
+    {
+        var e = new FakeEngine();
+        e.Slots["Strip[0]"] = new("Strip[0]", "usb", false, "waiting for the device: not found", 0, 0);
+        using var m = Make(e);
+        await m.StartAsync();
+        Assert.Equal("usb", m.Strips[0].Device.Id);
+        Assert.Equal("Device not connected", m.Strips[0].DeviceText);
+        Assert.True(m.Strips[0].HasDeviceProblem);
+        Assert.Contains(m.Strips[0].Device, m.Strips[0].DeviceItems);
+    }
+
+    [Fact]
+    public async Task A_dead_engine_is_reported_and_not_started_again_by_itself()
+    {
+        var e = new FakeEngine();
+        int starts = 0;
+        using var m = Make(e, () => starts++);
+        await m.StartAsync();
+        e.Gone = true;
+        await m.RefreshAsync();
+        Assert.Equal((MixerState.Stopped, "gone"), (m.State, m.Message));
+        await m.RefreshAsync();
+        Assert.Equal(1, starts);
+        e.Gone = false;
+        await m.StartAsync();
+        Assert.Equal((MixerState.Running, 2, ""), (m.State, starts, m.Message));
+    }
+
+    [Fact]
+    public async Task An_engine_that_cannot_start_is_reported()
+    {
+        using var m = Make(new FakeEngine(), () => throw new EngineException("missing"));
+        await m.StartAsync();
+        Assert.Equal((MixerState.Stopped, "missing"), (m.State, m.Message));
+    }
+
+    [Fact]
+    public async Task Stopping_sends_the_last_change_first()
+    {
+        var e = new FakeEngine();
+        using var m = Make(e);
+        await m.StartAsync();
+        m.Buses[0].Gain.Value = -9;
+        m.StopEngine(Soon);
+        Assert.Equal(["set Bus[0].Gain -9", "stop"], e.Log.Where(l => l != "get"));
+        Assert.Equal(MixerState.Off, m.State);
+    }
+
+    [Fact]
+    public async Task The_preview_shows_a_mixer_without_devices()
+    {
+        var p = new PreviewEngine();
+        using var m = new MixerModel(p, p, () => { }, a => a());
+        await m.StartAsync();
+        m.PollLevels(0.03);
+        Assert.Equal(("Mic", -3.0), (m.Strips[0].Label, m.Strips[0].Gain.Value));
+        Assert.True(m.Strips[0].Level.Left.Bar > 0);
+        Assert.True(m.Buses[1].HasDeviceProblem);
+    }
+}
+
+public class ValueSenderTests
+{
+    [Fact]
+    public void Only_the_newest_value_of_a_fast_fader_is_sent()
+    {
+        var sent = new ConcurrentQueue<(string, double)>();
+        using var s = new ValueSender((n, v) => { Thread.Sleep(5); sent.Enqueue((n, v)); }, _ => { }, TimeSpan.FromMilliseconds(20));
+        for (int i = 0; i <= 1000; i++) s.Queue("a", i);
+        s.Queue("b", 1);
+        Assert.True(s.Flush(TimeSpan.FromSeconds(5)));
+        Assert.True(sent.Count < 20, $"{sent.Count} messages");
+        Assert.Equal(1000, sent.Last(x => x.Item1 == "a").Item2);
+        Assert.Contains(("b", 1.0), sent);
+    }
+
+    [Fact]
+    public void A_refused_value_does_not_stop_the_others()
+    {
+        var sent = new ConcurrentQueue<string>();
+        int failed = 0;
+        using (var s = new ValueSender((n, _) => { if (n == "bad") throw new EngineException("no"); sent.Enqueue(n); }, _ => failed++, TimeSpan.Zero))
+        {
+            s.Queue("bad", 1);
+            s.Queue("good", 1);
+        }
+        Assert.Equal((1, 1), (failed, sent.Count));
+    }
+}
+
+public class EngineLevelsTests
+{
+    [Fact]
+    public void Decodes_the_documented_layout()
+    {
+        var page = new byte[EngineLevels.Size];
+        "ELVL"u8.CopyTo(page);
+        BinaryPrimitives.WriteInt32LittleEndian(page.AsSpan(4), 1);
+        void Put(int at, float v) => BinaryPrimitives.WriteSingleLittleEndian(page.AsSpan(at), v);
+        Put(32 + (5 * 8 + 7) * 4, 0.1f);
+        Put(288 + 4, 0.2f);
+        Put(544 + 7 * 8 * 4, 0.3f);
+        Put(800, 6);
+        Put(820 + 4 * 4, 1);
+        var s = new LevelsSnapshot();
+        Assert.True(EngineLevels.Decode(page, s));
+        Assert.Equal((0.1f, 0.2f, 0.3f, 6f, 1f), (s.StripIn[47], s.StripOut[1], s.Bus[56], s.CompReductionDb[0], s.GateGain[4]));
+        page[4] = 2;
+        Assert.False(EngineLevels.Decode(page, s));
+        Assert.False(EngineLevels.Decode(new byte[10], s));
+    }
+}
+
+public class MixCablesTests
+{
+    private sealed class FakeChanges(List<CableInfo> cables) : ICableChanges
+    {
+        public bool ViaService => true;
+        public OpResult Add(CableConfig c)
+        {
+            Assert.Null(c.Validate());
+            cables.Add(new CableInfo($"id{cables.Count}", c, CableState.Running, 0));
+            return new OpResult(false, c.Name == "Mix In 3" ? "careful" : null);
+        }
+        public OpResult Change(CableInfo cable, CableConfig n) => throw new InvalidOperationException();
+        public OpResult Restart(string id) => throw new InvalidOperationException();
+        public OpResult SetEnabled(string id, bool on) => throw new InvalidOperationException();
+        public OpResult Remove(string id) => throw new InvalidOperationException();
+    }
+
+    [Fact]
+    public void Creates_only_what_is_missing_and_connects_the_right_ends()
+    {
+        var cables = new List<CableInfo> { new("x", CableConfig.Default("mix in 1"), CableState.Running, 0), new("y", CableConfig.Default("CABLE"), CableState.Running, 0) };
+        var e = new FakeEngine();
+        var m = new MixCables(new FakeChanges(cables), () => cables, n => n == "Mix Out 3" ? (null, null) : ($"{n}/in", $"{n}/out"), e);
+        Assert.Equal(5, m.Missing().Count);
+        var notes = m.SetUp(_ => { }, TimeSpan.Zero);
+        Assert.Equal(7, cables.Count);
+        Assert.Empty(m.Missing());
+        // The engine records from "Output (Mix In)" and plays into "Input (Mix Out)".
+        Assert.Equal(["open Strip[5] Mix In 1/out False", "open Strip[6] Mix In 2/out False", "open Strip[7] Mix In 3/out False",
+                      "open Bus[5] Mix Out 1/in False", "open Bus[6] Mix Out 2/in False"], e.Log);
+        Assert.Equal(2, notes.Count);
+        Assert.Contains(notes, n => n.Contains("careful"));
+        Assert.Contains(notes, n => n.Contains("Mix Out 3"));
+    }
+}
+
+public class EngineClientTests
+{
+    /// <summary>A pipe server that answers each line with the next text; null = hang up.</summary>
+    private static Task Serve(string name, params string?[] answers) => Task.Run(async () =>
+    {
+        int i = 0;
+        while (i < answers.Length)
+        {
+            using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            await pipe.WaitForConnectionAsync();
+            while (i < answers.Length && await PipeServer.ReadLineAsync(pipe, 100000, default) != null)
+            {
+                string? a = answers[i++];
+                if (a == null) break;
+                await pipe.WriteAsync(Encoding.UTF8.GetBytes(a + "\n"));
+            }
+            if (i >= answers.Length) await Task.Delay(200);     // let the client read the last answer
+        }
+    });
+
+    private static string Name() => "echoline-test-" + Guid.NewGuid().ToString("N");
+
+    [Fact]
+    public async Task Answers_errors_and_nonsense()
+    {
+        string name = Name();
+        var server = Serve(name, """{"ok":true,"values":[1.5,2]}""", """{"ok":false,"error":"No way."}""", "what?", """{"ok":true,"values":[1]}""");
+        using var c = new EngineClient(name);
+        Assert.Equal([1.5, 2], c.Get(["a", "b"]));
+        Assert.Equal("No way.", Assert.Throws<EngineException>(() => c.Set("x", 1)).Message);
+        Assert.Contains("cannot read", Assert.Throws<EngineException>(() => c.Set("x", 1)).Message);
+        Assert.Contains("incomplete", Assert.Throws<EngineException>(() => c.Get(["a", "b"])).Message);
+        await server;
+    }
+
+    [Fact]
+    public async Task Connects_again_after_the_engine_restarted()
+    {
+        string name = Name();
+        var server = Serve(name, """{"ok":true}""", null, """{"ok":true}""");
+        using var c = new EngineClient(name);
+        c.Set("x", 1);
+        c.Set("x", 2);      // the server hangs up without an answer; the second try works
+        await server;
+    }
+
+    [Fact]
+    public void No_engine_and_a_silent_engine_are_unavailable()
+    {
+        using var none = new EngineClient(Name());
+        Assert.False(none.IsRunning());
+        Assert.Throws<EngineUnavailableException>(() => none.Status());
+        string name = Name();
+        using var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var silent = new EngineClient(name, TimeSpan.FromMilliseconds(300));
+        Assert.Contains("does not answer", Assert.Throws<EngineUnavailableException>(() => silent.Set("x", 1)).Message);
+    }
+
+    /// <summary>Opt-in: ECHOLINE_ENGINE = path of echoline-engine.exe. Both sides of the protocol, for real.</summary>
+    [Fact]
+    public async Task Works_with_the_real_engine()
+    {
+        string? exe = Environment.GetEnvironmentVariable("ECHOLINE_ENGINE");
+        if (string.IsNullOrEmpty(exe)) return;
+        string folder = Path.Combine(Path.GetTempPath(), "echoline-client-" + Guid.NewGuid().ToString("N"));
+        const string id = "clienttest";
+        using var c = new EngineClient(EngineClient.DefaultPipeName("-" + id));
+        using var levels = new EngineLevels(EngineLevels.DefaultName("-" + id));
+        try
+        {
+            using var m = new MixerModel(c, levels, () => EngineProcess.Start(c, exe, $"--name {id} --data \"{folder}\""), a => a());
+            await m.StartAsync();
+            Assert.Equal((MixerState.Running, ""), (m.State, m.Message));
+            Assert.True(m.InternalClock);
+            // What the page shows before it knows better must be what a new engine has.
+            var fresh = new MixerModel(new FakeEngine(), new NoLevels(), () => { }, a => a());
+            Assert.Equal(fresh.Channels.SelectMany(x => x.AllParams).Select(p => (p.Name, p.Value)),
+                         m.Channels.SelectMany(x => x.AllParams).Select(p => (p.Name, p.Value)));
+            // Every parameter that the page can change is accepted by the engine.
+            foreach (var p in m.Channels.SelectMany(x => x.AllParams)) c.Set(p.Name, p.Value);
+
+            m.Strips[0].Gain.Value = -7.5;
+            m.Buses[1].Mode!.Index = 1;
+            m.Strips[0].Label = "Mic";
+            m.Strips[3].Device = new DeviceItem("no such device", "x");
+            await Task.Delay(1500);
+            await m.RefreshAsync();
+            Assert.Equal([-7.5, 1], c.Get(["Strip[0].Gain", "Bus[1].mode"]));
+            Assert.Equal("Mic", c.Status().Labels["Strip[0]"]);
+            Assert.True(m.Strips[3].HasDeviceProblem, m.Strips[3].DeviceDetail);
+            Assert.True(levels.Read(new LevelsSnapshot()));
+            c.Set("Strip[1].Gain", -1);     // another program
+            await m.RefreshAsync();
+            Assert.Equal(-1, m.Strips[1].Gain.Value);
+            m.StopEngine(TimeSpan.FromSeconds(3));
+            var end = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (c.IsRunning()) { Assert.True(DateTime.UtcNow < end); await Task.Delay(50); }
+        }
+        finally
+        {
+            try { c.Stop(); } catch (EngineException) { }
+            try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+    }
+}

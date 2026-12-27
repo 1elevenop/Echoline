@@ -1,0 +1,75 @@
+namespace Echoline.Core.Mixer;
+
+/// <summary>A made-up engine for --preview and the screenshots: no devices and no sound.</summary>
+public sealed class PreviewEngine : IEngine, IEngineLevels
+{
+    private readonly Dictionary<string, double> _values = new()
+    {
+        ["Strip[0].Gain"] = -3.0, ["Strip[0].B1"] = 1, ["Strip[0].Gate"] = 2, ["Strip[0].Comp"] = 5, ["Strip[0].Reverb"] = 3.5,
+        ["Strip[1].Gain"] = -8.5, ["Strip[1].A2"] = 1, ["Strip[2].Mute"] = 1, ["Strip[5].Gain"] = -12, ["Strip[5].B2"] = 1,
+        ["Strip[6].Gain"] = -6, ["Strip[6].A1"] = 0, ["Strip[6].A2"] = 1, ["Strip[6].B2"] = 1, ["Strip[7].Solo"] = 0,
+        ["Bus[0].Gain"] = -2, ["Bus[1].Gain"] = -10, ["Bus[1].mode"] = 1, ["Bus[5].Limit"] = -1, ["Bus[0].ReturnReverb"] = 5,
+    };
+    private readonly Dictionary<string, string> _labels = new()
+    {
+        ["Strip[0]"] = "Mic", ["Strip[1]"] = "Guitar", ["Strip[2]"] = "Talkback", ["Strip[5]"] = "Music", ["Strip[6]"] = "Game",
+        ["Bus[0]"] = "Headphones", ["Bus[1]"] = "Speakers", ["Bus[5]"] = "Discord", ["Bus[6]"] = "OBS",
+    };
+    private readonly Dictionary<string, SlotState> _open = new();
+    private readonly EngineDevice[] _devices =
+    [
+        new("mic", "Microphone (USB Audio)", true, true), new("line", "Line in (USB Audio)", true, false), new("in1", "Output (Mix In 1)", true, false),
+        new("in2", "Output (Mix In 2)", true, false), new("phones", "Headphones (USB Audio)", false, true), new("spk", "Speakers (Realtek)", false, false),
+        new("out1", "Input (Mix Out 1)", false, false), new("out2", "Input (Mix Out 2)", false, false),
+    ];
+    private readonly object _gate = new();
+    private long _changes = 1;
+    private double _t;
+
+    public PreviewEngine()
+    {
+        foreach (var (slot, id) in new[] { ("Strip[0]", "mic"), ("Strip[1]", "line"), ("Strip[5]", "in1"), ("Strip[6]", "in2"),
+                                           ("Bus[0]", "phones"), ("Bus[1]", "spk"), ("Bus[5]", "out1"), ("Bus[6]", "out2") })
+            Open(slot, id, false);
+        _open["Bus[1]"] = _open["Bus[1]"] with { State = "waiting for the device: it is not connected" };
+    }
+
+    public EngineStatus Status()
+    {
+        lock (_gate) return new(_changes, 48000, false, null, new Dictionary<string, string>(_labels), [.. _open.Values]);
+    }
+    public IReadOnlyList<EngineDevice> Devices() => _devices;
+
+    public double[] Get(IReadOnlyList<string> names)
+    {
+        double Default(string n) => n.EndsWith(".A1") || n.EndsWith(".PostReverb") || n.EndsWith(".PostDelay") ? 1
+            : n.StartsWith("Strip") && n.EndsWith(".Limit") ? 12 : 0;
+        lock (_gate) return names.Select(n => _values.TryGetValue(n, out double v) ? v : Default(n)).ToArray();
+    }
+
+    public void Set(string name, double value) { lock (_gate) { _values[name] = value; _changes++; } }
+    public void Label(string slot, string text) { lock (_gate) { _labels[slot] = text; _changes++; } }
+    public void Open(string slot, string? id, bool exclusive)
+    {
+        lock (_gate)
+        {
+            if (id == null) _open.Remove(slot);
+            else _open[slot] = new(slot, id, exclusive, "running", 5.3, 0);
+            _changes++;
+        }
+    }
+    public void Stop() { }
+
+    public bool Read(LevelsSnapshot to)
+    {
+        _t += 0.033;
+        float Move(int i, double loud) => (float)(loud * (0.55 + 0.45 * Math.Sin(_t * (2.1 + i * 0.37) + i) * Math.Sin(_t * 0.6 + i * 2)));
+        Array.Clear(to.StripOut);
+        Array.Clear(to.Bus);
+        foreach (var (i, loud) in new[] { (0, 0.4), (1, 0.2), (5, 0.3), (6, 0.6) })
+            for (int c = 0; c < 2; c++) to.StripOut[i * 8 + c] = Move(i * 2 + c, loud);
+        foreach (var (i, loud) in new[] { (0, 0.95), (1, 0.12), (5, 0.35), (6, 0.5) })
+            for (int c = 0; c < 2; c++) to.Bus[i * 8 + c] = Move(i * 3 + c, loud);
+        return true;
+    }
+}
