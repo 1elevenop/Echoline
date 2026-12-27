@@ -1,0 +1,92 @@
+# Plan: M12, ASIO
+
+Detailed plan for M12 of [ROADMAP-MIXER.md](ROADMAP-MIXER.md). Approved by the user on 2026-12-27.
+
+**Goal:** the mixer plays through an ASIO device as A1, connects strips and buses to its channels, and appears in DAWs as three virtual devices.
+
+**Not in M12:** 32-bit DAWs, sample-rate conversion per DAW, ASIO on any bus other than A1, external effects (M15.5), the insert driver (M15.6).
+
+## Status
+
+| Part | State |
+|---|---|
+| 1. Licence and definitions | Waits for the user's OK to download the official SDK 2.3.5 and read it |
+| 2. ASIO device as A1 | First step written: the engine keeps A1's rate and block when A1 fails |
+| 3-5 | Not started |
+
+## Decisions
+
+| Topic | Choice | Other options |
+|---|---|---|
+| Licence | The SDK's GPLv3 option. Our own Rust definitions, marked as derived from the SDK. | `asio-sys` / `cpal`: host only, download the SDK during the build. SDK headers with bindgen: need LLVM. |
+| Where vendor drivers run | Inside the engine. After a crash, that driver is not opened again until the user chooses it. | A helper process: safer, but more work and perhaps more delay |
+| ASIO devices | One at a time, on A1 only. Strips and A2-A5 use its channels through the patch. | The roadmap's `Device.asio` for strips and all A buses: needs several master clocks or resamplers |
+| Device names | "Echoline Virtual 1", "2", "3". Steinberg does not allow "ASIO" in product names. | |
+| DAW sample rate | Must be A1's rate | Conversion per DAW, perhaps later |
+| Engine not running | The DAW stays open with silence and connects when the engine starts | Refuse to open; start the engine from the DAW |
+| Test DAW | REAPER, unless the user has another one | |
+
+## Part 1: licence and definitions
+1. Read the official SDK 2.3.5: licence, usage guidelines, `asio.h`, `iasiodrv.h`. So far only an unofficial copy of 2.3.4 was read. **Stop and ask the user if the GPLv3 option or the name rules differ.**
+2. Write the notices: `NOTICE.md`, the About page, the SDK's licence text in the package. Never copy `combase.*`, `dllentry.cpp` or `wxdebug.h` (Microsoft, no licence found).
+3. New crate `engine/crates/asio-abi` (GPL-3.0-only): interface table, structures, constants. Tests: every size and offset, and the order of the methods. No build script may download anything.
+
+## Part 2: ASIO device as A1
+
+```
+"Echoline ASIO" thread            clock thread                  driver's own thread
+load, init, createBuffers ─ready─► set_clock, lend the graph
+start ◄────────────────────────────┘                            bufferSwitch:
+messages, control panel           watches the callbacks           take the graph, mix, give it back
+stop, release                     stalled: take the graph back,   outputReady
+                                  run the internal clock
+```
+
+1. **Keep A1's rate and block when A1 fails** (`engine/src/core.rs`), so that other devices and DAWs do not restart twice.
+2. Sample formats per channel (`io/src/format.rs`): Int16, Int24, Int32, Float32, Float64. Tests: round trip, clipping, NaN.
+3. Buffer size choice and a smooth block time. Tests: all granularity cases, ±200 ppm, late and missed blocks.
+4. `Graph` reads and writes a device's channels directly, without a link. Tests: sample-exact, no allocation, old graph test unchanged.
+5. Session with a fake driver. All four host callbacks lack a context pointer, so each needs its own version per slot. Tests: callback before `start` returns, during `stop`, re-entry, reset from the audio thread, panic gives silence.
+6. Driver thread (single-threaded COM, with a message loop) and supervision. Tests: rate change, callbacks stop, driver returns, `stop` hangs, control panel blocks.
+7. Commands, settings and the marker file for a driver that crashed. No automatic restart loop.
+8. App: ASIO devices on A1, buffer list, rate list, driver settings button.
+9. With the user: Realtek ASIO, then a real interface if there is one.
+
+## Part 3: patch
+1. `Patch.asio[]` and `Patch.OutA2[]`..`OutA5[]`, up to 64 channels in and out. A change fades out and in. Tests: 64 channels, mixed formats, two buses on one channel.
+2. `Patch.OutA1[]`, so that A1 can use other outputs than 1-8. This is new in the parameter table.
+3. App: pickers for strips and buses.
+
+**Note:** an older engine rejects a settings file with unknown parameters and starts with defaults.
+
+## Part 4: virtual driver
+
+A normal DLL that each DAW loads (`engine/crates/asio-driver`). It is not a kernel driver.
+
+| Device | DAW output goes to | DAW input comes from |
+|---|---|---|
+| Echoline Virtual 1 | Strip[5] | B1 |
+| Echoline Virtual 2 | Strip[6] | B2 |
+| Echoline Virtual 3 | Strip[7] | B3 |
+
+Each DAW gets its own shared memory and event. The engine never waits for a DAW.
+
+1. **Simulation first** (`engine/crates/asio-link`). The first delay formula failed the review: with unequal block sizes it loses blocks at 68-94% DAW load. Inputs: block sizes, uneven A1 blocks, DAW load. Pass: no lost or repeated frame at a stated load, and a constant delay.
+2. DLL with silence, plus our own test host. Test: 100 full life cycles.
+3. One point "after the whole block" that works for WASAPI, ASIO and the internal clock. It wakes the DAWs. This needs a written exception to the real-time rule "no system call".
+4. One program on device 1. Test: coded signal out and back, sample-exact, measured delay.
+5. Four programs on three devices. Test: 12 programs, right sums, the fifth refused.
+6. Failures: DAW killed or frozen, engine restarted, rate **or block** changed, NaN input, engine block over 2048 frames.
+7. App: connected programs, delay, late blocks. B1-B3 are silent until a strip is sent to them; the app must say so.
+
+## Part 5: installer and DAW test
+1. The DLL gets a file name with its version, so that an open DAW does not block an update.
+2. `Install.ps1` checks the DLL's signature before it registers it. Add the DLL to `make-release.ps1`, `build-engine.ps1`, `Updates.SignedFiles` and CI.
+3. `Uninstall.ps1` removes the ASIO registry keys first and continues if a DAW holds the DLL. It never closes a DAW.
+4. VM: install, update and uninstall with the DLL in use, as a standard user.
+5. The user's PC: REAPER, 1 hour, no late block at 128 frames. Registering the DLL on this PC needs the user's OK.
+
+## Before we start the parts that need them
+- The engine fixes of 2026-12-27 (`position.rs`, `link.rs`, `wasapi.rs`, `devices.rs`) must be committed before part 2, step 6. M12 changes `devices.rs` too.
+- The M11 gate is open: real devices and the 1-hour run.
+- Not settled: whether a GPL DLL inside a closed DAW needs a linking exception. Decide before part 4 is released.

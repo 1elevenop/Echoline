@@ -5,7 +5,7 @@ use crate::graph::{Graph, GraphEnds};
 use echoline_dsp::Frame;
 use echoline_io::link::LinkStats;
 use echoline_io::time::now;
-use echoline_mixer::{Controller, create};
+use echoline_mixer::{Controller, Mixer, create};
 use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
-/// Rate of the internal clock.
+/// The internal clock when no device is chosen for A1.
 const INTERNAL_RATE: u32 = 48000;
 const INTERNAL_BLOCK: usize = 480;
 
@@ -59,6 +59,32 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    fn new(saved: Saved, problem: Option<String>) -> (Arc<Self>, Mixer) {
+        let (controller, mixer) = create(saved.state, INTERNAL_RATE as f32);
+        let mut choices = saved.devices.into_iter();
+        let shared = Arc::new(Self {
+            control: Mutex::new(controller),
+            slots: std::array::from_fn(|_| SlotShared {
+                choice: Mutex::new(choices.next().flatten()),
+                generation: AtomicU32::new(0),
+                status: Mutex::new(SlotStatus {
+                    text: "off".into(),
+                    ..Default::default()
+                }),
+                gaps: AtomicU64::new(0),
+            }),
+            stop: AtomicBool::new(false),
+            rate: AtomicU32::new(INTERNAL_RATE),
+            block: AtomicU32::new(INTERNAL_BLOCK as u32),
+            epoch: AtomicU32::new(0),
+            internal_clock: AtomicBool::new(true),
+            dirty: AtomicBool::new(false),
+            changes: AtomicU64::new(0),
+            problem: Mutex::new(problem),
+        });
+        (shared, mixer)
+    }
+
     pub fn control(&self) -> MutexGuard<'_, Controller> {
         lock(&self.control)
     }
@@ -99,8 +125,8 @@ impl Shared {
             graph.mixer = mixer;
         }
         self.internal_clock.store(internal, Relaxed);
-        let same = self.rate.swap(rate, Relaxed) == rate && self.block.swap(block as u32, Relaxed) == block as u32;
-        if !same {
+        let (old_rate, old_block) = (self.rate.swap(rate, Relaxed), self.block.swap(block as u32, Relaxed));
+        if (old_rate, old_block) != (rate, block as u32) {
             self.epoch.fetch_add(1, Release);
         }
     }
@@ -119,28 +145,7 @@ impl Engine {
     pub fn start(folder: &Path) -> io::Result<(Self, Option<String>)> {
         let file = Arc::new(SettingsFile::new(folder));
         let (saved, warning) = file.load();
-        let (controller, mixer) = create(saved.state, INTERNAL_RATE as f32);
-        let mut choices = saved.devices.into_iter();
-        let shared = Arc::new(Shared {
-            control: Mutex::new(controller),
-            slots: std::array::from_fn(|_| SlotShared {
-                choice: Mutex::new(choices.next().flatten()),
-                generation: AtomicU32::new(0),
-                status: Mutex::new(SlotStatus {
-                    text: "off".into(),
-                    ..Default::default()
-                }),
-                gaps: AtomicU64::new(0),
-            }),
-            stop: AtomicBool::new(false),
-            rate: AtomicU32::new(INTERNAL_RATE),
-            block: AtomicU32::new(INTERNAL_BLOCK as u32),
-            epoch: AtomicU32::new(0),
-            internal_clock: AtomicBool::new(true),
-            dirty: AtomicBool::new(false),
-            changes: AtomicU64::new(0),
-            problem: Mutex::new(warning.clone()),
-        });
+        let (shared, mixer) = Shared::new(saved, warning.clone());
         let (graph, ends) = Graph::new(mixer);
         let mut e = Self {
             shared,
@@ -308,11 +313,18 @@ impl Drop for Engine {
 }
 
 /// Runs the mix without a device until A1's choice changes, the engine stops, or `limit` is over.
+/// While A1's chosen device is away, its last rate and block stay, so that the other devices keep
+/// their links and nothing restarts twice.
 pub fn run_internal_clock(s: &Shared, graph: &mut Graph, generation: u32, limit: Option<Duration>) {
-    s.set_clock(graph, INTERNAL_RATE, INTERNAL_BLOCK, true);
-    let rate = f64::from(INTERNAL_RATE);
-    let step = INTERNAL_BLOCK as f64 / rate;
-    let mut out: [Frame; INTERNAL_BLOCK] = [[0.0; 8]; INTERNAL_BLOCK];
+    let (rate, block) = if lock(&s.slots[FIRST_BUS].choice).is_some() {
+        (s.rate.load(Relaxed), s.block.load(Relaxed) as usize)
+    } else {
+        (INTERNAL_RATE, INTERNAL_BLOCK)
+    };
+    s.set_clock(graph, rate, block, true);
+    let rate = f64::from(rate);
+    let step = block as f64 / rate;
+    let mut out: Vec<Frame> = vec![[0.0; 8]; block];
     let start = now();
     let mut due = start;
     while !s.stopping() && s.slots[FIRST_BUS].generation.load(Acquire) == generation {
@@ -327,5 +339,56 @@ pub fn run_internal_clock(s: &Shared, graph: &mut Graph, generation: u32, limit:
             due = now(); // the PC slept: do not run hundreds of blocks at once
         }
         graph.process(&mut out, due, rate);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echoline_mixer::State;
+
+    fn saved(a1: Option<&str>) -> Saved {
+        let mut devices: [Option<DeviceChoice>; SLOTS] = std::array::from_fn(|_| None);
+        devices[FIRST_BUS] = a1.map(|id| DeviceChoice {
+            id: id.into(),
+            exclusive: false,
+            period_ms: None,
+        });
+        Saved {
+            state: State::default(),
+            devices,
+        }
+    }
+
+    fn clock(s: &Shared) -> (u32, u32, bool) {
+        (
+            s.rate.load(Relaxed),
+            s.block.load(Relaxed),
+            s.internal_clock.load(Relaxed),
+        )
+    }
+
+    #[test]
+    fn a1_that_fails_leaves_its_rate_and_block_so_nothing_restarts() {
+        let (s, mixer) = Shared::new(saved(Some("x")), None);
+        let (mut graph, _ends) = Graph::new(mixer);
+        s.set_clock(&mut graph, 44100, 1323, false);
+        assert_eq!(clock(&s), (44100, 1323, false));
+        let epoch = s.epoch.load(Acquire);
+        let before = s.control().meters().frames();
+        run_internal_clock(&s, &mut graph, 0, Some(Duration::from_millis(300)));
+        assert_eq!(clock(&s), (44100, 1323, true));
+        assert_eq!(s.epoch.load(Acquire), epoch);
+        let frames = s.control().meters().frames() - before;
+        assert!((4_000..20_000).contains(&frames), "{frames} frames in 0.3 s");
+    }
+
+    #[test]
+    fn without_a_choice_for_a1_the_clock_is_the_normal_one() {
+        let (s, mixer) = Shared::new(saved(None), None);
+        let (mut graph, _ends) = Graph::new(mixer);
+        s.set_clock(&mut graph, 44100, 1323, false);
+        run_internal_clock(&s, &mut graph, 0, Some(Duration::from_millis(20)));
+        assert_eq!(clock(&s), (INTERNAL_RATE, INTERNAL_BLOCK as u32, true));
     }
 }
