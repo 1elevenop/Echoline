@@ -54,6 +54,12 @@ fn settings_survive_a_restart_and_the_clock_runs() {
     assert!((14_000..40_000).contains(&frames), "{frames} frames in 0.5 s");
     assert_eq!((&after["clock"], &after["rate"]), (&json!("internal"), &json!(48000)));
     assert_eq!(after["devices"][0]["slot"], "Bus[1]");
+    assert_eq!(
+        (&after["labels"], &after["changes"]),
+        (&json!({"Strip[0]": "Mic"}), &json!(4))
+    );
+    let many = json!({"verb": "get", "names": ["Strip[0].Gain", "Bus[1].mode", "Strip[7].A1"]});
+    assert_eq!(ask(&e, many), json!({"values": [-7.5, 1.0, 1.0], "ok": true}));
     drop(e);
 
     let (e, warning) = Engine::start(&dir.0).unwrap();
@@ -90,6 +96,8 @@ fn wrong_requests_get_an_error_and_change_nothing() {
         (r#"{"verb":"open","slot":"Strip[9]","id":null}"#, "Strip[9]"),
         (r#"{"verb":"open","slot":"Strip[0]"}"#, "id"),
         (r#"{"verb":"open","slot":"Strip[0]","id":"a","periodMs":0}"#, "periodMs"),
+        (r#"{"verb":"get","names":["Strip[0].Gain","x"]}"#, "no parameter"),
+        (r#"{"verb":"get","names":[1]}"#, "texts"),
         (r#"{"verb":"load","settings":{}}"#, "not an Echoline"),
         (
             r#"{"verb":"load","settings":{"kind":"echoline-engine","version":1,"mixer":{"kind":"echoline-mixer","version":9}}}"#,

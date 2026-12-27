@@ -48,6 +48,8 @@ pub struct Shared {
     pub epoch: AtomicU32,
     pub internal_clock: AtomicBool,
     dirty: AtomicBool,
+    /// Counts changes of settings, labels and devices, so that an app notices what others changed.
+    changes: AtomicU64,
     problem: Mutex<Option<String>>,
 }
 
@@ -62,6 +64,7 @@ impl Shared {
     }
 
     pub fn touch(&self) {
+        self.changes.fetch_add(1, AcqRel);
         self.dirty.store(true, Release);
     }
 
@@ -135,6 +138,7 @@ impl Engine {
             epoch: AtomicU32::new(0),
             internal_clock: AtomicBool::new(true),
             dirty: AtomicBool::new(false),
+            changes: AtomicU64::new(0),
             problem: Mutex::new(warning.clone()),
         });
         let (graph, ends) = Graph::new(mixer);
@@ -233,6 +237,7 @@ impl Engine {
                 Some(json!({
                     "slot": slot_name(i),
                     "id": choice.id,
+                    "exclusive": choice.exclusive,
                     "state": st.text,
                     "rate": st.rate,
                     "latencyMs": (st.latency_ms * 10.0).round() / 10.0,
@@ -240,7 +245,16 @@ impl Engine {
                 }))
             })
             .collect();
+        let labels: Value = {
+            let c = s.control();
+            let all = c.state().strip_labels.iter().chain(&c.state().bus_labels).enumerate();
+            all.filter(|(_, l)| !l.is_empty())
+                .map(|(i, l)| (slot_name(i), json!(l)))
+                .collect()
+        };
         json!({
+            "changes": s.changes.load(Acquire),
+            "labels": labels,
             "rate": s.rate.load(Relaxed),
             "block": s.block.load(Relaxed),
             "clock": if s.internal_clock.load(Relaxed) { "internal" } else { "device" },
@@ -270,7 +284,7 @@ impl Engine {
             let r = self.file.save(&self.shared.saved());
             let text = r.as_ref().err().map(|e| format!("Cannot save the settings: {e}"));
             if text.is_some() {
-                self.shared.touch(); // try again
+                self.shared.dirty.store(true, Release); // try again
             }
             *lock(&self.shared.problem) = text;
         }

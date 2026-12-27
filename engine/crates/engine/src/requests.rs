@@ -45,7 +45,7 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
     let verb = text(r, "verb")?;
     let fields: &[&str] = match verb {
         "version" | "devices" | "status" | "save" | "stop" => &[],
-        "get" => &["name"],
+        "get" => &["name", "names"],
         "set" => &["name", "value"],
         "label" => &["slot", "text"],
         "open" => &["slot", "id", "exclusive", "periodMs"],
@@ -62,8 +62,20 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "devices" => devices(),
         "get" => {
             let c = e.shared().control();
-            let value = c.get_by_name(text(r, "name")?).map_err(|e| e.to_string())?;
-            Ok(json!({ "value": value.to_string().parse::<f64>().unwrap_or(0.0) }))
+            let value = |name: &str| {
+                let v = c.get_by_name(name).map_err(|e| e.to_string())?;
+                // The shortest number that means the same: 0.1, not 0.10000000149.
+                Ok::<_, String>(json!(v.to_string().parse::<f64>().unwrap_or(0.0)))
+            };
+            let Some(names) = r.get("names") else {
+                return Ok(json!({ "value": value(text(r, "name")?)? }));
+            };
+            let names = names.as_array().ok_or("'names' must be a list.")?;
+            let values: Result<Vec<Value>, String> = names
+                .iter()
+                .map(|n| value(n.as_str().ok_or("'names' must contain texts.")?))
+                .collect();
+            Ok(json!({ "values": values? }))
         }
         "set" => {
             let value = r
