@@ -1,13 +1,14 @@
 //! The running engine: threads, devices and settings.
 
-use crate::config::{DeviceChoice, FIRST_BUS, SLOTS, Saved, SettingsFile, slot_name};
+use crate::asio::AsioController;
+use crate::config::{CrashMarker, DeviceChoice, FIRST_BUS, SLOTS, Saved, SettingsFile, slot_name};
 use crate::graph::{Graph, GraphEnds};
 use crate::player::Player;
 use crate::recorder::{Recorder, default_folder};
 use echoline_dsp::Frame;
 use echoline_io::link::LinkStats;
 use echoline_io::time::now;
-use echoline_mixer::{Controller, P, create};
+use echoline_mixer::{Controller, Mixer, P, create};
 use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
-/// Rate of the internal clock.
+/// The internal clock when no device is chosen for A1.
 const INTERNAL_RATE: u32 = 48000;
 const INTERNAL_BLOCK: usize = 480;
 
@@ -53,6 +54,8 @@ pub struct Shared {
     /// Counts changes of settings, labels and devices, so that an app notices what others changed.
     changes: AtomicU64,
     problem: Mutex<Option<String>>,
+    pub asio: AsioController,
+    pub marker: CrashMarker,
 }
 
 /// A thread that panicked must not take the engine's settings with it.
@@ -61,6 +64,34 @@ pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    pub(crate) fn new(saved: Saved, problem: Option<String>, marker: CrashMarker) -> (Arc<Self>, Mixer) {
+        let (controller, mixer) = create(saved.state, INTERNAL_RATE as f32);
+        let mut choices = saved.devices.into_iter();
+        let shared = Arc::new(Self {
+            control: Mutex::new(controller),
+            slots: std::array::from_fn(|_| SlotShared {
+                choice: Mutex::new(choices.next().flatten()),
+                generation: AtomicU32::new(0),
+                status: Mutex::new(SlotStatus {
+                    text: "off".into(),
+                    ..Default::default()
+                }),
+                gaps: AtomicU64::new(0),
+            }),
+            stop: AtomicBool::new(false),
+            rate: AtomicU32::new(INTERNAL_RATE),
+            block: AtomicU32::new(INTERNAL_BLOCK as u32),
+            epoch: AtomicU32::new(0),
+            internal_clock: AtomicBool::new(true),
+            dirty: AtomicBool::new(false),
+            changes: AtomicU64::new(0),
+            problem: Mutex::new(problem),
+            asio: AsioController::default(),
+            marker,
+        });
+        (shared, mixer)
+    }
+
     pub fn control(&self) -> MutexGuard<'_, Controller> {
         lock(&self.control)
     }
@@ -102,9 +133,13 @@ impl Shared {
             *c = new;
             graph.mixer = mixer;
         }
+        #[cfg(windows)]
+        if let Some(v) = &mut graph.virtual_io {
+            v.configure(block, rate);
+        }
         self.internal_clock.store(internal, Relaxed);
-        let same = self.rate.swap(rate, Relaxed) == rate && self.block.swap(block as u32, Relaxed) == block as u32;
-        if !same {
+        let (old_rate, old_block) = (self.rate.swap(rate, Relaxed), self.block.swap(block as u32, Relaxed));
+        if (old_rate, old_block) != (rate, block as u32) {
             self.epoch.fetch_add(1, Release);
         }
     }
@@ -113,6 +148,8 @@ impl Shared {
 pub struct Engine {
     shared: Arc<Shared>,
     file: Arc<SettingsFile>,
+    #[cfg(windows)]
+    virtual_ports: Option<crate::virtual_io::Ports>,
     recorder: Recorder,
     player: Player,
     record_folder: Mutex<Option<PathBuf>>,
@@ -126,37 +163,57 @@ impl Engine {
     /// Starts with the settings in `folder`. The text is a warning about a damaged file.
     pub fn start(folder: &Path) -> io::Result<(Self, Option<String>)> {
         let file = Arc::new(SettingsFile::new(folder));
-        let (saved, warning) = file.load();
-        let (controller, mixer) = create(saved.state, INTERNAL_RATE as f32);
-        let mut choices = saved.devices.into_iter();
-        let shared = Arc::new(Shared {
-            control: Mutex::new(controller),
-            slots: std::array::from_fn(|_| SlotShared {
-                choice: Mutex::new(choices.next().flatten()),
-                generation: AtomicU32::new(0),
-                status: Mutex::new(SlotStatus {
-                    text: "off".into(),
-                    ..Default::default()
-                }),
-                gaps: AtomicU64::new(0),
-            }),
-            stop: AtomicBool::new(false),
-            rate: AtomicU32::new(INTERNAL_RATE),
-            block: AtomicU32::new(INTERNAL_BLOCK as u32),
-            epoch: AtomicU32::new(0),
-            internal_clock: AtomicBool::new(true),
-            dirty: AtomicBool::new(false),
-            changes: AtomicU64::new(0),
-            problem: Mutex::new(warning.clone()),
-        });
+        let marker = CrashMarker::new(folder);
+        let (mut saved, mut warning) = file.load();
+        let mut cleared_crash = false;
+        if let Some(crashed) = marker.read() {
+            marker.clear();
+            if saved.devices[FIRST_BUS]
+                .as_ref()
+                .is_some_and(|d| d.asio && d.id == crashed)
+            {
+                saved.devices[FIRST_BUS] = None;
+                cleared_crash = true;
+                let msg = format!(
+                    "ASIO driver '{crashed}' stopped unexpectedly last time and was turned off. Choose it again to retry."
+                );
+                warning = Some(match warning {
+                    Some(w) => format!("{w} {msg}"),
+                    None => msg,
+                });
+            }
+        }
+        let record_folder = Mutex::new(saved.record_folder.take());
+        let record_prefix = Mutex::new(saved.record_prefix.take());
+        let (shared, mixer) = Shared::new(saved, warning.clone(), marker);
+        if cleared_crash {
+            shared.dirty.store(true, Release);
+        }
         let (graph, ends, recorder_end, player_end) = Graph::new(mixer);
+        #[cfg(windows)]
+        let (graph, virtual_ports) = {
+            let mut graph = graph;
+            match crate::virtual_io::Virtual::new() {
+                Ok(v) => {
+                    let ports = v.ports();
+                    graph.virtual_io = Some(v);
+                    (graph, Some(ports))
+                }
+                Err(e) => {
+                    *lock(&shared.problem) = Some(format!("Virtual ASIO unavailable: {e}"));
+                    (graph, None)
+                }
+            }
+        };
         let mut e = Self {
+            #[cfg(windows)]
+            virtual_ports,
             shared,
             file,
             recorder: Recorder::new(recorder_end),
             player: Player::new(player_end, INTERNAL_RATE),
-            record_folder: Mutex::new(saved.record_folder),
-            record_prefix: Mutex::new(saved.record_prefix),
+            record_folder,
+            record_prefix,
             threads: vec![],
             wake: vec![],
         };
@@ -215,11 +272,22 @@ impl Engine {
 
     /// Chooses the device of a strip or bus. `None` = no device.
     pub fn choose(&self, slot: usize, choice: Option<DeviceChoice>) {
+        if slot == FIRST_BUS {
+            *lock(&self.shared.problem) = None;
+        }
         let s = &self.shared.slots[slot];
         *lock(&s.choice) = choice;
         s.generation.fetch_add(1, Release);
         self.shared.touch();
         self.wake[slot].unpark();
+    }
+
+    pub fn asio_control_panel(&self) -> Result<(), String> {
+        if self.shared.asio.control_panel() {
+            Ok(())
+        } else {
+            Err("No ASIO device is running on Bus[0].".into())
+        }
     }
 
     /// Replaces the mixer settings and the devices.
@@ -309,6 +377,9 @@ impl Engine {
                     "id": choice.id,
                     "exclusive": choice.exclusive,
                     "periodMs": choice.period_ms,
+                    "asio": choice.asio,
+                    "asioRate": choice.rate,
+                    "asioFrames": choice.frames,
                     "state": st.text,
                     "rate": st.rate,
                     "latencyMs": (st.latency_ms * 10.0).round() / 10.0,
@@ -323,6 +394,14 @@ impl Engine {
                 .map(|(i, l)| (slot_name(i), json!(l)))
                 .collect()
         };
+        #[cfg(windows)]
+        let clients = self
+            .virtual_ports
+            .as_ref()
+            .map(crate::virtual_io::status)
+            .unwrap_or(json!([]));
+        #[cfg(not(windows))]
+        let clients = json!([]);
         let mut recorder = self.recorder.status();
         recorder["folder"] = json!(self.recording_folder().map(|f| f.to_string_lossy().into_owned()));
         recorder["prefix"] = json!(*lock(&self.record_prefix));
@@ -335,6 +414,7 @@ impl Engine {
             "frames": s.control().meters().frames(),
             "devices": devices,
             "problem": *lock(&s.problem),
+            "virtualAsio":clients,
             "recorder": recorder,
             "player": self.player.status(),
         })
@@ -343,9 +423,15 @@ impl Engine {
     /// Does the slow work until somebody asks the engine to stop: sends settings that wait,
     /// saves about a second after a change, and calls `each` 50 times a second.
     pub fn housekeeping(&self, mut each: impl FnMut(&Shared)) {
+        #[cfg(windows)]
+        let mut previous = [(0, 0); echoline_asio_link::SLOTS];
         let mut last_save = Instant::now();
         while !self.shared.stopping() {
             std::thread::sleep(Duration::from_millis(20));
+            #[cfg(windows)]
+            if let Some(p) = &self.virtual_ports {
+                crate::virtual_io::reap(p, &mut previous);
+            }
             self.shared.control().flush();
             self.sync_prerecord();
             self.sync_player();
@@ -388,11 +474,18 @@ impl Drop for Engine {
 }
 
 /// Runs the mix without a device until A1's choice changes, the engine stops, or `limit` is over.
+/// While A1's chosen device is away, its last rate and block stay, so that the other devices keep
+/// their links and nothing restarts twice.
 pub fn run_internal_clock(s: &Shared, graph: &mut Graph, generation: u32, limit: Option<Duration>) {
-    s.set_clock(graph, INTERNAL_RATE, INTERNAL_BLOCK, true);
-    let rate = f64::from(INTERNAL_RATE);
-    let step = INTERNAL_BLOCK as f64 / rate;
-    let mut out: [Frame; INTERNAL_BLOCK] = [[0.0; 8]; INTERNAL_BLOCK];
+    let (rate, block) = if lock(&s.slots[FIRST_BUS].choice).is_some() {
+        (s.rate.load(Relaxed), s.block.load(Relaxed) as usize)
+    } else {
+        (INTERNAL_RATE, INTERNAL_BLOCK)
+    };
+    s.set_clock(graph, rate, block, true);
+    let rate = f64::from(rate);
+    let step = block as f64 / rate;
+    let mut out: Vec<Frame> = vec![[0.0; 8]; block];
     let start = now();
     let mut due = start;
     while !s.stopping() && s.slots[FIRST_BUS].generation.load(Acquire) == generation {
@@ -407,5 +500,88 @@ pub fn run_internal_clock(s: &Shared, graph: &mut Graph, generation: u32, limit:
             due = now(); // the PC slept: do not run hundreds of blocks at once
         }
         graph.process(&mut out, due, rate);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use echoline_mixer::State;
+
+    fn saved(a1: Option<&str>) -> Saved {
+        let mut devices: [Option<DeviceChoice>; SLOTS] = std::array::from_fn(|_| None);
+        devices[FIRST_BUS] = a1.map(|id| DeviceChoice {
+            id: id.into(),
+            exclusive: false,
+            period_ms: None,
+            ..Default::default()
+        });
+        Saved {
+            state: State::default(),
+            devices,
+            record_folder: None,
+            record_prefix: None,
+        }
+    }
+
+    fn clock(s: &Shared) -> (u32, u32, bool) {
+        (
+            s.rate.load(Relaxed),
+            s.block.load(Relaxed),
+            s.internal_clock.load(Relaxed),
+        )
+    }
+
+    #[test]
+    fn a1_that_fails_leaves_its_rate_and_block_so_nothing_restarts() {
+        let (s, mixer) = Shared::new(saved(Some("x")), None, CrashMarker::none());
+        let (mut graph, _ends, _recorder, _player) = Graph::new(mixer);
+        s.set_clock(&mut graph, 44100, 1323, false);
+        assert_eq!(clock(&s), (44100, 1323, false));
+        let epoch = s.epoch.load(Acquire);
+        let before = s.control().meters().frames();
+        run_internal_clock(&s, &mut graph, 0, Some(Duration::from_millis(300)));
+        assert_eq!(clock(&s), (44100, 1323, true));
+        assert_eq!(s.epoch.load(Acquire), epoch);
+        let frames = s.control().meters().frames() - before;
+        assert!((4_000..20_000).contains(&frames), "{frames} frames in 0.3 s");
+    }
+
+    #[test]
+    fn without_a_choice_for_a1_the_clock_is_the_normal_one() {
+        let (s, mixer) = Shared::new(saved(None), None, CrashMarker::none());
+        let (mut graph, _ends, _recorder, _player) = Graph::new(mixer);
+        s.set_clock(&mut graph, 44100, 1323, false);
+        run_internal_clock(&s, &mut graph, 0, Some(Duration::from_millis(20)));
+        assert_eq!(clock(&s), (INTERNAL_RATE, INTERNAL_BLOCK as u32, true));
+    }
+
+    #[test]
+    fn crashed_asio_marker_disables_asio_on_next_start_and_clears_after() {
+        let dir = std::env::temp_dir().join(format!("echoline-asio-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = SettingsFile::new(&dir);
+        let mut s = Saved::default();
+        s.devices[FIRST_BUS] = Some(DeviceChoice {
+            id: "{dead-asio}".into(),
+            asio: true,
+            ..Default::default()
+        });
+        file.save(&s).unwrap();
+        CrashMarker::new(&dir).mark("{dead-asio}").unwrap();
+
+        let (engine, warning) = Engine::start(&dir).unwrap();
+        assert!(warning.unwrap().contains("{dead-asio}"));
+        assert_eq!(engine.status()["clock"], "internal");
+        assert!(engine.status()["devices"].as_array().unwrap().is_empty());
+        assert_eq!(CrashMarker::new(&dir).read(), None);
+        drop(engine);
+
+        // Next start stays clean and does not warn again.
+        let (engine2, warning2) = Engine::start(&dir).unwrap();
+        assert_eq!(warning2, None);
+        assert!(engine2.status()["devices"].as_array().unwrap().is_empty());
+        drop(engine2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

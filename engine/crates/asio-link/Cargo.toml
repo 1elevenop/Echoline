@@ -1,0 +1,20 @@
+[package]
+name = "echoline-asio-link"
+description = "Lock-free shared-memory audio link between echoline-engine and the virtual ASIO driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+echoline-dsp.workspace = true
+
+[dev-dependencies]
+echoline-testkit.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = ["Win32_Foundation","Win32_Security","Win32_System_Memory","Win32_System_Threading"]

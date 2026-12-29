@@ -188,6 +188,19 @@ public class UpdatesTests
             Assert.Contains("Install.ps1: its signature is missing or broken", Updates.ExtractAndVerify(bad, Path.Combine(tmp, "bad"), version, thumb));
 
             // The mixer engine: signed, not signed, missing.
+            // Reject a missing or unsigned virtual driver before elevation.
+            string asio = Path.Combine(tmp, "asio.zip");
+            File.Copy(zip, asio);
+            using (var z = ZipFile.Open(asio, ZipArchiveMode.Update))
+            {
+                z.GetEntry("echoline-asio.dll")!.Delete();
+                using var w = new StreamWriter(z.CreateEntry("echoline-asio.dll").Open());
+                w.Write("unsigned");
+            }
+            Assert.StartsWith("echoline-asio.dll: ", Updates.ExtractAndVerify(asio, Path.Combine(tmp, "asio-bad"), version, thumb));
+            using (var z = ZipFile.Open(asio, ZipArchiveMode.Update)) z.GetEntry("echoline-asio.dll")!.Delete();
+            Assert.Contains("no echoline-asio.dll", Updates.ExtractAndVerify(asio, Path.Combine(tmp, "asio-missing"), version, thumb));
+
             string engine = Path.Combine(tmp, "engine.zip");
             File.Copy(zip, engine);
             using (var z = ZipFile.Open(engine, ZipArchiveMode.Update))

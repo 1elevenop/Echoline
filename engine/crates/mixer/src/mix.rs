@@ -9,6 +9,7 @@
 
 use crate::meters::{Meters, peaks};
 use crate::params::{self, Id, P};
+use crate::patch::AsioPatch;
 use crate::state::State;
 use crate::{BUSES, HARDWARE_STRIPS, STRIPS};
 use echoline_dsp::dynamics::{CompSettings, Compressor, Gate, GateSettings, Limiter, LimiterKind};
@@ -122,6 +123,7 @@ pub struct Mixer {
     /// Composite patch: 0 = the bus's own channel, 1.. = an input channel.
     patch: [usize; CHANNELS],
     post_patch: bool,
+    asio_patch: AsioPatch,
     out_limiter: bool,
     /// A1 is armed in the recorder, and `OWN_A1` ran in the last piece.
     a1_armed: bool,
@@ -233,6 +235,7 @@ impl Mixer {
             }),
             patch: [0; CHANNELS],
             post_patch: false,
+            asio_patch: AsioPatch::new(rate),
             out_limiter: true,
             a1_armed: false,
             own_a1_runs: false,
@@ -252,6 +255,15 @@ impl Mixer {
     /// The delay of the look-ahead limiters in use, from strip `strip` to bus `bus`.
     pub fn latency_frames(&self, strip: usize, bus: usize) -> usize {
         self.strips[strip].limiter.latency_frames() + self.buses[bus].limiter.latency_frames()
+    }
+
+    /// Applies queued parameter changes before reading direct ASIO input channels.
+    pub fn sync_changes(&mut self) {
+        self.take_changes();
+    }
+
+    pub fn asio_patch_mut(&mut self) -> &mut AsioPatch {
+        &mut self.asio_patch
     }
 
     /// Mixes one block of any length. `inputs[strip]` and `outputs[bus]` must all be equally long.
@@ -661,6 +673,12 @@ impl Mixer {
             P::BusCellF => self.bus_band(i, j, k, |b| b.freq = v),
             P::BusCellGain => self.bus_band(i, j, k, |b| b.gain_db = v),
             P::BusCellQ => self.bus_band(i, j, k, |b| b.q = v),
+            P::PatchAsio => self.asio_patch.inputs[i].set(v as usize),
+            P::PatchOutA1 => self.asio_patch.outputs[0][i].set(v as usize),
+            P::PatchOutA2 => self.asio_patch.outputs[1][i].set(v as usize),
+            P::PatchOutA3 => self.asio_patch.outputs[2][i].set(v as usize),
+            P::PatchOutA4 => self.asio_patch.outputs[3][i].set(v as usize),
+            P::PatchOutA5 => self.asio_patch.outputs[4][i].set(v as usize),
             P::PatchComposite => self.patch[i] = v as usize,
             P::PatchPostFader => self.post_patch = on,
             P::OutLimiter => self.out_limiter = on,

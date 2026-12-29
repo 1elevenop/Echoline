@@ -14,10 +14,11 @@ public class EngineException(string message, Exception? inner = null) : Exceptio
 /// <summary>The engine does not run or does not answer.</summary>
 public sealed class EngineUnavailableException(string message, Exception? inner = null) : EngineException(message, inner);
 
-public sealed record EngineDevice(string Id, string Name, bool IsInput, bool IsDefault);
+public sealed record EngineDevice(string Id, string Name, bool IsInput, bool IsDefault, bool IsAsio = false);
 
 /// <summary>What the engine says about the device of one strip or bus.</summary>
-public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, string State, double LatencyMs, long Dropouts, double? PeriodMs = null)
+public sealed record SlotState(string Slot, string DeviceId, bool Exclusive, string State, double LatencyMs, long Dropouts,
+                               double? PeriodMs = null, bool IsAsio = false, int? AsioRate = null, int? AsioFrames = null)
 {
     public bool IsRunning => State == "running";
 }
@@ -40,7 +41,10 @@ public sealed record PlayerState(string State, string? File, double Position, do
 
 public sealed record EngineStatus(long Changes, int Rate, bool InternalClock, string? Problem,
                                   IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices,
-                                  RecorderState? Recorder = null, PlayerState? Player = null);
+                                  RecorderState? Recorder = null, PlayerState? Player = null,
+                                  IReadOnlyList<VirtualClient>? VirtualAsio = null);
+
+public sealed record VirtualClient(int Device, uint Pid, int Frames, int Delay, long Late);
 
 /// <summary>The commands of echoline-engine.exe that the app uses (docs/ROADMAP-MIXER.md, "Engine commands").</summary>
 public interface IEngine
@@ -51,7 +55,8 @@ public interface IEngine
     void Set(string name, double value);
     void Label(string slot, string text);
     /// <summary>No device ID = no device; no period = the shortest buffer that the device allows.</summary>
-    void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null);
+    void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null);
+    void OpenAsioPanel();
     void Record(string action);
     void SetRecordingFolder(string? folder);
     void SetRecordingPrefix(string? prefix);
@@ -112,16 +117,26 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
                 (long)r["changes"]!, (int)r["rate"]!, (string?)r["clock"] == "internal", (string?)r["problem"],
                 r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
                 r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
-                    (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"])).ToList(),
-                rec, play);
+                    (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"],
+                    (bool?)d["asio"] ?? false, (int?)d["asioRate"], (int?)d["asioFrames"])).ToList(),
+                rec, play,
+                r["virtualAsio"]?.AsArray().Select(c => new VirtualClient((int)c!["device"]!, (uint)c["pid"]!,
+                    (int)c["frames"]!, (int)c["delay"]!, (long)c["late"]!)).ToList());
         });
     }
 
     public IReadOnlyList<EngineDevice> Devices()
     {
         var r = Ask("devices");
-        return Read(() => r["devices"]!.AsArray().Select(d => new EngineDevice(
-            (string)d!["id"]!, (string)d["name"]!, (bool)d["input"]!, (bool)d["default"]!)).ToList());
+        return Read(() =>
+        {
+            var list = r["devices"]!.AsArray().Select(d => new EngineDevice(
+                (string)d!["id"]!, (string)d["name"]!, (bool)d["input"]!, (bool)d["default"]!)).ToList();
+            if (r["asio"] is JsonArray asio)
+                list.AddRange(asio.Select(d => new EngineDevice(
+                    (string)d!["id"]!, $"{(string)d["name"]!} (ASIO)", false, false, IsAsio: true)));
+            return list;
+        });
     }
 
     public double[] Get(IReadOnlyList<string> names)
@@ -133,8 +148,14 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
 
     public void Set(string name, double value) => Ask("set", ("name", name), ("value", value));
     public void Label(string slot, string text) => Ask("label", ("slot", slot), ("text", text));
-    public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null) =>
-        Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive), ("periodMs", periodMs));
+    public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null)
+    {
+        if (asio)
+            Ask("open", ("slot", slot), ("id", deviceId), ("asio", true), ("rate", rate), ("frames", frames));
+        else
+            Ask("open", ("slot", slot), ("id", deviceId), ("exclusive", exclusive), ("periodMs", periodMs));
+    }
+    public void OpenAsioPanel() => Ask("asio", ("action", "panel"));
     public void Record(string action) => Ask("record", ("action", action));
     public void SetRecordingFolder(string? folder) => Ask("recorder", ("folder", folder));
     public void SetRecordingPrefix(string? prefix) => Ask("recorder", ("prefix", prefix));

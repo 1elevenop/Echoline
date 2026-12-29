@@ -279,6 +279,22 @@ try {
         Stop-StdGui
     }
 
+    # Exercise actual 64-bit COM activation from a standard interactive token.
+    $activate = @'
+$ErrorActionPreference = 'Stop'
+if (-not [Environment]::Is64BitProcess) { throw 'Use x64 PowerShell' }
+foreach ($i in 1..3) {
+    $key = 'HKLM:\SOFTWARE\ASIO\Echoline Virtual ' + $i
+    $id = [Guid](Get-ItemProperty -LiteralPath $key).CLSID
+    $instance = [Activator]::CreateInstance([Type]::GetTypeFromCLSID($id, $true))
+    try { Write-Output ('Virtual ' + $i + ' active') }
+    finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($instance) }
+}
+'@
+    InVM { param($script) Set-Content -LiteralPath 'C:\vcable\std\virtual.ps1' -Value $script -Encoding ASCII } @($activate)
+    $r = AsStd 'powershell.exe -NoProfile -NonInteractive -File C:\vcable\std\virtual.ps1'
+    Check 'standard user can load all three virtual devices' ($r.Rc -eq 0 -and $r.Text -match 'Virtual 3 active') $r.Text
+
     # --- 3. the CLI as the standard user
     $r = AsStd "`"$exe`" list"
     Check 'list' ($r.Rc -eq 0 -and $r.Text -match 'CABLE') ''

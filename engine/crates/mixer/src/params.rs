@@ -165,6 +165,12 @@ families! {
     C5Solo: "Fx.C5.Band[].Solo", 0, &[5], Bool, 0.0, 1.0, 0.0, "";
     C5Mute: "Fx.C5.Band[].Mute", 0, &[5], Bool, 0.0, 1.0, 0.0, "";
     InternalFx: "Option.InternalFx", 0, &[], Int, 0.0, 1.0, 0.0, "";
+    PatchAsio: "Patch.asio[]", 0, &[10], Int, 0.0, 64.0, 0.0, "";
+    PatchOutA1: "Patch.OutA1[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
+    PatchOutA2: "Patch.OutA2[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
+    PatchOutA3: "Patch.OutA3[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
+    PatchOutA4: "Patch.OutA4[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
+    PatchOutA5: "Patch.OutA5[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
     PatchComposite: "Patch.composite[]", 0, &[8], Int, 0.0, 34.0, 0.0, "";
     PatchPostFader: "Patch.PostFaderComposite", 0, &[], Bool, 0.0, 1.0, 0.0, "";
     LimTypeIn: "Option.LimTypeIn[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";

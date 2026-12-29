@@ -13,12 +13,18 @@ const FILE_VERSION: u64 = 1;
 pub const SLOTS: usize = 16;
 pub const FIRST_BUS: usize = 8;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceChoice {
     pub id: String,
     pub exclusive: bool,
     /// Wanted period; `None` = the shortest the device allows.
     pub period_ms: Option<f32>,
+    /// True for an ASIO driver on `Bus[0]` (A1).
+    pub asio: bool,
+    /// Wanted ASIO sample rate in Hz (`None` = driver's current/preferred).
+    pub rate: Option<u32>,
+    /// Wanted ASIO buffer size in frames (`None` = driver's preferred).
+    pub frames: Option<u32>,
 }
 
 pub type Devices = [Option<DeviceChoice>; SLOTS];
@@ -37,7 +43,18 @@ pub fn find_slot(name: &str) -> Option<usize> {
 
 impl DeviceChoice {
     pub fn to_json(&self) -> Value {
-        json!({ "id": self.id, "exclusive": self.exclusive, "periodMs": self.period_ms })
+        if self.asio {
+            let mut v = json!({ "id": self.id, "asio": true });
+            if let Some(r) = self.rate {
+                v["rate"] = json!(r);
+            }
+            if let Some(f) = self.frames {
+                v["frames"] = json!(f);
+            }
+            v
+        } else {
+            json!({ "id": self.id, "exclusive": self.exclusive, "periodMs": self.period_ms })
+        }
     }
 
     pub fn from_json(v: &Value) -> Result<Self, String> {
@@ -45,6 +62,11 @@ impl DeviceChoice {
         if id.is_empty() || id.len() > 1000 {
             return Err("The device id is not valid.".into());
         }
+        let asio = match v.get("asio") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(b)) => *b,
+            Some(_) => return Err("asio must be true or false.".into()),
+        };
         let exclusive = match v.get("exclusive") {
             None | Some(Value::Null) => false,
             Some(Value::Bool(b)) => *b,
@@ -58,10 +80,29 @@ impl DeviceChoice {
                     .ok_or("periodMs must be between 0.5 and 100.")? as f32,
             ),
         };
+        let rate = match v.get("rate") {
+            None | Some(Value::Null) => None,
+            Some(r) => Some(
+                r.as_u64()
+                    .filter(|r| (8_000..=384_000).contains(r))
+                    .ok_or("rate must be between 8000 and 384000.")? as u32,
+            ),
+        };
+        let frames = match v.get("frames") {
+            None | Some(Value::Null) => None,
+            Some(f) => Some(
+                f.as_u64()
+                    .filter(|f| (16..=8192).contains(f))
+                    .ok_or("frames must be between 16 and 8192.")? as u32,
+            ),
+        };
         Ok(Self {
             id: id.into(),
             exclusive,
             period_ms,
+            asio,
+            rate,
+            frames,
         })
     }
 }
@@ -111,7 +152,11 @@ impl Saved {
         let mut devices = Devices::default();
         for (name, d) in v.get("devices").and_then(Value::as_object).into_iter().flatten() {
             let slot = find_slot(name).ok_or_else(|| format!("There is no '{name}'."))?;
-            devices[slot] = Some(DeviceChoice::from_json(d)?);
+            let choice = DeviceChoice::from_json(d)?;
+            if choice.asio && slot != FIRST_BUS {
+                return Err("Only Bus[0] (A1) can use an ASIO device.".into());
+            }
+            devices[slot] = Some(choice);
         }
         let mixer = v.get("mixer").ok_or("The settings file has no mixer settings.")?;
         let state = State::from_json(&mixer.to_string()).map_err(|e| e.to_string())?;
@@ -129,6 +174,48 @@ impl Saved {
             record_folder,
             record_prefix,
         })
+    }
+}
+
+/// Marks which ASIO driver is currently open so a crash inside a third-party DLL keeps it from
+/// opening automatically at the next start.
+pub struct CrashMarker {
+    path: Option<PathBuf>,
+}
+
+impl CrashMarker {
+    pub fn new(folder: &Path) -> Self {
+        Self {
+            path: Some(folder.join("asio.active")),
+        }
+    }
+
+    pub fn none() -> Self {
+        Self { path: None }
+    }
+
+    pub fn read(&self) -> Option<String> {
+        let p = self.path.as_ref()?;
+        fs::read_to_string(p)
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn mark(&self, id: &str) -> io::Result<()> {
+        let Some(p) = &self.path else { return Ok(()) };
+        if let Some(folder) = p.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let mut f = File::create(p)?;
+        f.write_all(id.as_bytes())?;
+        f.sync_all()
+    }
+
+    pub fn clear(&self) {
+        if let Some(p) = &self.path {
+            let _ = fs::remove_file(p);
+        }
     }
 }
 
@@ -188,16 +275,37 @@ mod tests {
             id: "{0.0.0}.{x}".into(),
             exclusive: true,
             period_ms: Some(3.0),
+            ..Default::default()
+        });
+        s.devices[FIRST_BUS] = Some(DeviceChoice {
+            id: "{11111111-2222-3333-4444-555555555555}".into(),
+            asio: true,
+            rate: Some(96000),
+            frames: Some(128),
+            ..Default::default()
         });
         s.state.strip_labels[0] = "Mic".into();
         s.record_prefix = Some("Show".into());
         f.save(&s).unwrap();
         assert_eq!(f.load(), (s, None));
+        let bad_slot = json!({
+            "kind": FILE_KIND,
+            "version": FILE_VERSION,
+            "devices": { "Strip[0]": { "id": "x", "asio": true } },
+            "mixer": State::default().to_json().parse::<Value>().unwrap()
+        });
+        assert!(Saved::from_json(&bad_slot.to_string()).is_err());
         fs::write(dir.join("mixer.json"), "{ half").unwrap();
         let (s, error) = f.load();
         assert_eq!(s, Saved::default());
         assert!(error.unwrap().contains("damaged"));
         assert!(dir.join("mixer.bad.json").exists());
+        let marker = CrashMarker::new(&dir);
+        assert_eq!(marker.read(), None);
+        marker.mark("{abc}").unwrap();
+        assert_eq!(marker.read().as_deref(), Some("{abc}"));
+        marker.clear();
+        assert_eq!(marker.read(), None);
         fs::remove_dir_all(&dir).unwrap();
     }
 

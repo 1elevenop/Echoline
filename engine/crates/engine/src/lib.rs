@@ -7,6 +7,7 @@
 //! - the recorder's disk thread writes files while a recording runs;
 //! - pipe threads answer commands (Windows).
 
+pub mod asio;
 pub mod config;
 pub mod core;
 #[cfg(windows)]
@@ -26,3 +27,5 @@ pub mod take;
 pub mod tap;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(windows)]
+mod virtual_io;

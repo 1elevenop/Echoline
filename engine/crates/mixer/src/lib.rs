@@ -10,12 +10,14 @@ pub mod control;
 pub mod meters;
 pub mod mix;
 pub mod params;
+pub mod patch;
 pub mod state;
 
 pub use control::{Controller, create};
 pub use meters::Meters;
 pub use mix::{Mixer, Taps};
 pub use params::P;
+pub use patch::{ASIO_BUSES, ASIO_INPUTS, AsioPatch, MAX_ASIO_CHANNELS};
 pub use state::State;
 
 /// Strips 0-4 are hardware (stereo), 5-7 are virtual (8 channels).

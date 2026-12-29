@@ -1,5 +1,5 @@
 # HOST script. Checks, tests and builds the Rust audio engine (engine\). No admin needed.
-# Puts echoline-engine.exe in out\tools, next to the app, which then shows the Mixer page.
+# Builds the engine and x64 virtual ASIO DLL for packaging and runs the standalone test host.
 # Needs Rust (winget install Rustlang.Rustup); rustup installs the version in engine\rust-toolchain.toml.
 param([switch]$NoTest)
 $ErrorActionPreference = 'Stop'
@@ -12,9 +12,14 @@ try {
         RunCargo 'test', '--workspace', '--release', '--locked'
     }
     RunCargo 'build', '--workspace', '--release', '--locked'
-    if (Test-Path 'target\release\echoline-engine.exe') {
+    if ($IsWindows -or $env:OS -eq 'Windows_NT') {
         New-Item -ItemType Directory -Force '..\out\tools' | Out-Null
         Copy-Item 'target\release\echoline-engine.exe' '..\out\tools\' -Force
+        Copy-Item 'target\release\echoline_asio_driver.dll' '..\out\tools\echoline-asio.dll' -Force
+        if (-not $NoTest) {
+            & .\target\release\asio-test-host.exe
+            if ($LASTEXITCODE -ne 0) { throw 'Virtual ASIO test host failed' }
+        }
     }
 }
 finally { Pop-Location }

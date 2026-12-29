@@ -27,11 +27,19 @@ internal sealed class FakeEngine : IEngine
     public double[] Get(IReadOnlyList<string> names) { Check(); Log.Enqueue("get"); return names.Select(n => Values.GetValueOrDefault(n)).ToArray(); }
     public void Set(string name, double value) { Check(); Log.Enqueue($"set {name} {value}"); if (Slow) return; Values[name] = value; Changes++; }
     public void Label(string slot, string text) { Check(); Labels[slot] = text; Changes++; Log.Enqueue($"label {slot} {text}"); }
-    public void Open(string slot, string? id, bool exclusive, double? periodMs = null)
+    public void Open(string slot, string? id, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null)
     {
         Check();
-        Log.Enqueue($"open {slot} {id ?? "-"} {exclusive}" + (periodMs is double ms ? $" {ms} ms" : ""));
-        if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, exclusive, "running", 5, 0, periodMs);
+        if (asio)
+        {
+            Log.Enqueue($"open {slot} {id ?? "-"} asio rate={rate?.ToString() ?? "-"} frames={frames?.ToString() ?? "-"}");
+            if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, false, "running", 2, 0, null, true, rate, frames);
+        }
+        else
+        {
+            Log.Enqueue($"open {slot} {id ?? "-"} {exclusive}" + (periodMs is double ms ? $" {ms} ms" : ""));
+            if (id == null) Slots.Remove(slot); else Slots[slot] = new(slot, id, exclusive, "running", 5, 0, periodMs);
+        }
         Changes++;
     }
     public void Record(string action)
@@ -55,6 +63,7 @@ internal sealed class FakeEngine : IEngine
         Player = Player with { State = action is "play" or "resume" or "replay" ? "playing" : action == "pause" ? "paused" : "stopped" };
     }
     public void PlayerSeek(string time) { Check(); Log.Enqueue($"player goto {time}"); }
+    public void OpenAsioPanel() { Check(); Log.Enqueue("asio panel"); }
     public void Stop() { Log.Enqueue("stop"); }
 }
 
@@ -281,6 +290,52 @@ public class OutputTests
         WaitFor(() => e.Log.Contains("open Bus[0] spk False"));
         m.Buses[0].BufferIndex = -1;            // a list that loads
         Assert.Equal(0, m.Buses[0].BufferIndex);
+    }
+
+    [Fact]
+    public async Task Asio_appears_on_a1_only_with_rate_buffer_and_panel()
+    {
+        var (e, m) = await Start(e =>
+        {
+            e.List.Add(new("asio-1", "Focusrite USB ASIO", false, false, IsAsio: true));
+            e.Slots["Bus[0]"] = new("Bus[0]", "asio-1", false, "running", 2.7, 0, null, true, 96000, 128);
+        });
+        using var _ = m;
+        Assert.Contains(m.Buses[0].DeviceItems, d => d.Id == "asio-1" && d.IsAsio);
+        Assert.DoesNotContain(m.Buses[1].DeviceItems, d => d.IsAsio);
+        Assert.DoesNotContain(m.Strips[0].DeviceItems, d => d.IsAsio);
+
+        Assert.True(m.Buses[0].IsAsioDevice);
+        Assert.False(m.Buses[0].IsWasapiDevice);
+        Assert.Equal("96 kHz", Channel.AsioRateNames[m.Buses[0].AsioRateIndex]);
+        Assert.Equal("128 frames", Channel.AsioBufferNames[m.Buses[0].AsioBufferIndex]);
+
+        m.Buses[0].AsioBufferIndex = Array.IndexOf(Channel.AsioBufferNames, "192 frames");
+        WaitFor(() => e.Log.Contains("open Bus[0] asio-1 asio rate=96000 frames=192"));
+        m.Buses[0].AsioRateIndex = 2; // 48000
+        WaitFor(() => e.Log.Contains("open Bus[0] asio-1 asio rate=48000 frames=192"));
+        m.Buses[0].OpenAsioPanel();
+        WaitFor(() => e.Log.Contains("asio panel"));
+    }
+
+    [Fact]
+    public async Task Asio_patch_params_appear_for_hardware_strips_and_a_buses_only()
+    {
+        var (e, m) = await Start(e =>
+        {
+            e.List.Add(new("asio-1", "Focusrite USB ASIO", false, false, IsAsio: true));
+            e.Slots["Bus[0]"] = new("Bus[0]", "asio-1", false, "running", 2.7, 0, null, true, 48000, 128);
+        });
+        using var _ = m;
+        Assert.True(m.IsAsioActive);
+        Assert.True(m.Strips[0].ShowAsioInPatch);
+        Assert.False(m.Strips[5].ShowAsioInPatch);
+        Assert.True(m.Buses[1].ShowAsioOutPatch);
+        Assert.False(m.Buses[5].ShowAsioOutPatch);
+
+        m.Strips[0].AsioInLeft!.Index = 64;
+        m.Buses[1].AsioOutRows[0].Param.Index = 32;
+        WaitFor(() => e.Log.Contains("set Patch.asio[0] 64") && e.Log.Contains("set Patch.OutA2[0] 32"));
     }
 
     [Fact]

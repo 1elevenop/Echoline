@@ -14,7 +14,7 @@ if (-not $NoBuild) {
 
 $pkg = "$root\driver\x64\Release\package"
 $cer = "$root\driver\x64\Release\package.cer"
-$need = @("$pkg\echoline.sys", "$pkg\echoline.inf", "$pkg\echoline.cat", $cer, "$root\out\tools\echoline.exe", "$root\out\tools\EcholineManager.exe", "$root\out\tools\echoline-engine.exe")
+$need = @("$pkg\echoline.sys", "$pkg\echoline.inf", "$pkg\echoline.cat", $cer, "$root\out\tools\echoline.exe", "$root\out\tools\EcholineManager.exe", "$root\out\tools\echoline-engine.exe", "$root\out\tools\echoline-asio.dll")
 foreach ($p in $need) { if (-not (Test-Path $p)) { throw "Missing $p - build first." } }
 $infVer = (Select-String "$pkg\echoline.inf" -Pattern '^DriverVer').Line
 if ($infVer -notmatch [regex]::Escape("$version.0")) { throw "INF version is '$infVer', expected $version.0" }
@@ -24,7 +24,7 @@ if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 New-Item -ItemType Directory -Force "$out\driver" | Out-Null
 Copy-Item "$pkg\echoline.sys", "$pkg\echoline.inf", "$pkg\echoline.cat" "$out\driver\"
 Copy-Item $cer "$out\echoline-test.cer"
-Copy-Item "$root\out\tools\echoline.exe", "$root\out\tools\EcholineManager.exe", "$root\out\tools\echoline-engine.exe" $out
+Copy-Item "$root\out\tools\echoline.exe", "$root\out\tools\EcholineManager.exe", "$root\out\tools\echoline-engine.exe", "$root\out\tools\echoline-asio.dll" $out
 Copy-Item "$PSScriptRoot\installer\*" $out
 Copy-Item "$root\LICENSE" "$out\LICENSE.txt"; Copy-Item "$root\NOTICE.md" "$out\NOTICE.txt"
 # Sign everything in the package that runs with admin rights, and the mixer engine, with the same "Echoline Test" certificate
@@ -38,7 +38,7 @@ $catThumb = (Get-AuthenticodeSignature "$out\driver\echoline.cat").SignerCertifi
 if ($cerThumb -ne $cert.Thumbprint -or $catThumb -ne $cert.Thumbprint) {
     throw "Certificate mismatch: signing $($cert.Thumbprint), package.cer $cerThumb, echoline.cat $catThumb. Rebuild the driver."
 }
-foreach ($f in 'Install.ps1', 'Uninstall.ps1', 'echoline.exe', 'EcholineManager.exe', 'echoline-engine.exe') {
+foreach ($f in 'Install.ps1', 'Uninstall.ps1', 'echoline.exe', 'EcholineManager.exe', 'echoline-engine.exe', 'echoline-asio.dll') {
     $sig = Set-AuthenticodeSignature -FilePath (Join-Path $out $f) -Certificate $cert -HashAlgorithm SHA256
     # On the build PC the self-signed root is not trusted, so the status is UnknownError; the signer is what matters.
     if ($sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw "Signing $f failed: $($sig.StatusMessage)" }
