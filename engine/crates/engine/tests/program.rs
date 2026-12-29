@@ -96,6 +96,15 @@ fn commands_restart_and_a_second_copy() {
         .unwrap();
     assert_eq!(second.code(), Some(2));
     assert!(p.ask(json!({"verb": "devices"}))["devices"].is_array());
+    let cell = "Bus[7].EQ.channel[7].cell[5]";
+    for (field, value) in [("f", 200.0), ("gain", 6.0), ("on", 1.0)] {
+        p.ask(json!({"verb": "set", "name": format!("{cell}.{field}"), "value": value}));
+    }
+    let curve = p.ask(json!({"verb": "eq", "slot": "Bus[7]", "channel": 7}));
+    assert_eq!(curve["db"].as_array().unwrap().len(), 301);
+    assert!((curve["db"][100].as_f64().unwrap() - 6.0).abs() < 0.01);
+    let flat = p.ask(json!({"verb": "eq", "slot": "Strip[0]", "channel": 1}));
+    assert_eq!(flat["db"][100], 0.0);
     // A device that does not exist must not disturb anything.
     p.ask(json!({"verb": "open", "slot": "Strip[0]", "id": "no such device"}));
     p.ask(json!({"verb": "open", "slot": "Bus[0]", "id": "no such device"}));

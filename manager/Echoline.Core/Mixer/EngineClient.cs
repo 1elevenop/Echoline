@@ -52,6 +52,7 @@ public interface IEngine
     EngineStatus Status();
     IReadOnlyList<EngineDevice> Devices();
     double[] Get(IReadOnlyList<string> names);
+    double[] EqCurve(string slot, int channel);
     void Set(string name, double value);
     void Label(string slot, string text);
     /// <summary>No device ID = no device; no period = the shortest buffer that the device allows.</summary>
@@ -144,6 +145,12 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
         var r = Ask("get", ("names", new JsonArray(names.Select(n => (JsonNode?)n).ToArray())));
         var values = Read(() => r["values"]!.AsArray().Select(v => (double)v!).ToArray());
         return values.Length == names.Count ? values : throw new EngineException("The audio engine sent an incomplete answer.");
+    }
+
+    public double[] EqCurve(string slot, int channel)
+    {
+        var r = Ask("eq", ("slot", slot), ("channel", channel));
+        return Read(() => r["db"]!.AsArray().Select(v => (double)v!).ToArray());
     }
 
     public void Set(string name, double value) => Ask("set", ("name", name), ("value", value));

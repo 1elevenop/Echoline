@@ -65,6 +65,8 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
             _ when n.StartsWith("Patch.asio[") || n.StartsWith("Patch.OutA1[") => IndexOf(n) + 1,
             _ when n.EndsWith(".A1") || n.EndsWith(".PostReverb") || n.EndsWith(".PostDelay") || n == "Recorder.mode.MultiTrack" => 1,
             _ when n.StartsWith("Strip") && n.EndsWith(".Limit") => 12,
+            _ when n.EndsWith(".q") => 1,
+            _ when n.EndsWith(".f") => 1000,
             "Recorder.bitResolution" => 24,
             "Recorder.Channel" => 2,
             "Recorder.kbps" => 192,
@@ -73,6 +75,7 @@ public sealed class PreviewEngine : IEngine, IEngineLevels, IAppVolumes
         lock (_gate) return names.Select(n => _values.TryGetValue(n, out double v) ? v : Default(n)).ToArray();
     }
 
+    public double[] EqCurve(string slot, int channel) => [];
     public void Set(string name, double value) { lock (_gate) { _values[name] = value; _changes++; } }
     public void Label(string slot, string text) { lock (_gate) { _labels[slot] = text; _changes++; } }
     public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null)

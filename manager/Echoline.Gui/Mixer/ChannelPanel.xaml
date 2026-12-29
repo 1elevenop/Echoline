@@ -75,6 +75,10 @@
                                    Style="{StaticResource T.Muted}" FontSize="10.5" TextWrapping="Wrap" Margin="2,8,0,0" />
                     </StackPanel>
 
+                    <StackPanel Visibility="{Binding IsApp, Converter={StaticResource Hidden}}">
+                        <ui:Caps Text="Equalizer" Style="{StaticResource Part}" />
+                        <m:EqPanel DataContext="{Binding Eq}" />
+                    </StackPanel>
                     <!-- microphone or line input -->
                     <StackPanel Visibility="{Binding IsHardware, Converter={StaticResource Visible}}">
                         <ui:Caps Text="Sound" Style="{StaticResource Part}" />

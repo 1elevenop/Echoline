@@ -153,13 +153,20 @@ public sealed class Channel : Observable
         Arm = new Param(kind == ChannelKind.Bus ? $"Recorder.ArmBus[{index}]" : $"Recorder.ArmStrip[{index}]", 0, model.Send);
         _all.Add(Arm);
         Limit = P("Limit", kind == ChannelKind.Bus ? 0 : 12);
+        if (!IsApp) Eq = new Equalizer(Slot, model.Send, _delays);
         if (kind == ChannelKind.Bus)
         {
             Mode = P("mode");
             Reverb = P("ReturnReverb");
             Delay = P("ReturnDelay");
             if (index > 0) Monitor = P("Monitor");
-            for (int c = 0; c < 8; c++) _delays.Add(P($"EQ.channel[{c}].Delay"));
+            for (int c = 0; c < 8; c++)
+                _delays.Add(new Param($"{Slot}.EQ.channel[{c}].Delay", 0, p =>
+                {
+                    model.Send(p);
+                    ValuesRead();
+                }));
+            _all.AddRange(_delays);
             OutputDelay = new Param("Delay", 0, d =>
             {
                 foreach (var p in _delays) p.Value = d.Value;
@@ -237,6 +244,7 @@ public sealed class Channel : Observable
     public bool CanListen => Monitor != null;
     /// <summary>The delay of a bus in ms, for all its channels together.</summary>
     public Param? OutputDelay { get; }
+    public Equalizer? Eq { get; }
     /// <summary>Another program gave the channels different delays. They stay until the user moves the control.</summary>
     public bool DelayDiffers => _delays.Exists(p => p.Value != _delays[0].Value);
 
@@ -429,6 +437,7 @@ public sealed class MixerModel : Observable, IDisposable
     private MixerState _state = MixerState.Off;
     private string _message = "";
     private long _seen = -1;
+    private (Equalizer? Eq, int Channel) _lastEq;
     private int _pendingCalls;
     private bool _refreshing;
     private IReadOnlyList<EngineDevice> _devices = [];
@@ -514,14 +523,44 @@ public sealed class MixerModel : Observable, IDisposable
         {
             // Read "pending" first: a call that ends in between only costs one more round.
             bool quiet = Volatile.Read(ref _pendingCalls) == 0;
-            var (status, list, values) = await Task.Run(() =>
+            // Read only the visible EQ channel. All 74 channels together exceed the pipe limit.
+            var eq = Selected?.Eq;
+            var focus = (Eq: eq, Channel: eq?.ChannelIndex ?? 0);
+            int revision = eq?.Revision ?? 0;
+            bool switching = eq?.Switching == true;
+            var parameters = eq?.Parameters.ToArray() ?? [];
+            var (status, list, values, curve) = await Task.Run(() =>
             {
+                bool pending = switching && !_sender.Flush(TimeSpan.FromMilliseconds(250));
                 var s = _engine.Status();
                 var d = devices || _devices.Count == 0 ? _engine.Devices() : _devices;
+                if (pending || (!switching && s.Changes == _seen && focus == _lastEq && s.Rate == Rate))
+                    return (s, d, (double[]?)null, (double[]?)null);
                 var names = AllParams.Select(p => p.Name).ToList();
-                return (s, d, s.Changes != _seen ? _engine.Get(names) : null);
+                names.AddRange(parameters.Select(p => p.Name));
+                var settings = _engine.Get(names);
+                return (s, d, settings, eq == null ? null : _engine.EqCurve(eq.Slot, focus.Channel));
             }).ConfigureAwait(false);
-            _post(() => Take(status, list, values, quiet));
+            _post(() =>
+            {
+                if (revision != (eq?.Revision ?? 0))
+                {
+                    _seen = -1;
+                    return;
+                }
+                if (curve != null && values != null && eq != null)
+                {
+                    if (switching || eq.Memory.Value != values[AllParams.Count + 1])
+                    {
+                        // Bus delays are shared with the main panel and also swap with A/B.
+                        for (int i = 0; i < AllParams.Count; i++)
+                            if (eq.OwnsDelay(AllParams[i])) AllParams[i].Show(values[i]);
+                    }
+                    quiet &= eq.Apply(values.AsSpan(AllParams.Count), curve);
+                }
+                _lastEq = focus;
+                Take(status, list, values, quiet);
+            });
         }
         catch (EngineException e) { Failed(e); }
         finally { _refreshing = false; }

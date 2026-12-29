@@ -50,6 +50,7 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
     let fields: &[&str] = match verb {
         "version" | "devices" | "status" | "save" | "stop" => &[],
         "get" => &["name", "names"],
+        "eq" => &["slot", "channel"],
         "set" => &["name", "value"],
         "label" => &["slot", "text"],
         "open" => &["slot", "id", "exclusive", "periodMs", "asio", "rate", "frames"],
@@ -67,6 +68,7 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
     match verb {
         "version" => Ok(json!({ "protocol": PROTOCOL, "version": VERSION })),
         "status" => Ok(e.status()),
+        "eq" => eq_curve(e, r),
         "devices" => devices(),
         "get" => {
             let c = e.shared().control();
@@ -212,6 +214,46 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         }
         _ => unreachable!("checked above"),
     }
+}
+
+/// The six filters before bypass, trim and delay. Only the control thread reads the settings.
+fn eq_curve(e: &Engine, r: &Map<String, Value>) -> Result<Value, String> {
+    use echoline_dsp::eq::{BANDS, Band, FilterType, response_db};
+    let index = slot(r)?;
+    let channels = match index {
+        0..5 => 2,
+        FIRST_BUS.. => 8,
+        _ => return Err("App inputs use the three tone controls.".into()),
+    };
+    let channel = r
+        .get("channel")
+        .and_then(Value::as_u64)
+        .filter(|&n| n < channels)
+        .ok_or("Invalid EQ channel.")?;
+    let prefix = format!("{}.EQ.channel[{channel}]", text(r, "slot")?);
+    let mut bands = [Band::default(); BANDS];
+    {
+        let control = e.shared().control();
+        for (i, band) in bands.iter_mut().enumerate() {
+            let get = |field: &str| {
+                control
+                    .get_by_name(&format!("{prefix}.cell[{i}].{field}"))
+                    .map_err(|err| err.to_string())
+            };
+            *band = Band {
+                on: get("on")? != 0.0,
+                kind: FilterType::ALL[get("type")? as usize],
+                freq: get("f")?,
+                gain_db: get("gain")?,
+                q: get("q")?,
+            };
+        }
+    }
+    let rate = e.shared().rate.load(std::sync::atomic::Ordering::Relaxed) as f32;
+    let curve: Vec<_> = (0..=300)
+        .map(|i| response_db(&bands, 20.0 * 10.0f32.powf(i as f32 / 100.0), rate))
+        .collect();
+    Ok(json!({ "db": curve }))
 }
 
 #[cfg(windows)]

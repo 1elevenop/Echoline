@@ -142,7 +142,7 @@ fn each(reads: bool, holds: &[f64], times: usize, check: impl Fn(&Case, &Outcome
     let bad: Vec<String> = std::thread::scope(|s| {
         let group = &group;
         let mut all = vec![];
-        for (n, blocks) in [(144, 1), (480, 1), (480, 4)] {
+        for (n, blocks) in [(128, 1), (144, 1), (480, 1), (480, 4)] {
             for phase in [0.1, 0.3, 0.5, 0.95] {
                 all.push(s.spawn(move || group(n, blocks, phase)));
             }

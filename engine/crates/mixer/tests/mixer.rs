@@ -209,6 +209,38 @@ fn tapped(m: &mut Mixer, x: &[Frame]) -> (Vec<Frame>, Taps) {
 }
 
 #[test]
+fn six_band_eq_memories_switch_independently_on_strip_and_bus() {
+    let (mut c, mut m) = new(&[("Strip[0].EQ.on", 1.0), ("Bus[0].EQ.on", 1.0)]);
+    let x = on_channels(&sine(1000.0, 0.1, RATE, 24000), &[0, 1]);
+    let mut listen = |expected: f64| {
+        let out = render(&mut m, &[(0, &x)], 128);
+        let left = tone_db(&out[0], 0, 1000.0);
+        let right = tone_db(&out[0], 1, 1000.0);
+        assert!((left - expected).abs() < 0.1, "left {left} dB, wanted {expected}");
+        assert!((right + 20.0).abs() < 0.1, "right {right} dB, wanted -20");
+    };
+
+    // Six peaks at the same frequency add in dB. A missing band changes the measured gain.
+    for (slot, gain) in [("Strip[0]", 1.0), ("Bus[0]", -2.0)] {
+        for band in 0..6 {
+            let cell = format!("{slot}.EQ.channel[0].cell[{band}]");
+            c.set_by_name(&format!("{cell}.f"), 1000.0).unwrap();
+            c.set_by_name(&format!("{cell}.gain"), gain).unwrap();
+            c.set_by_name(&format!("{cell}.on"), 1.0).unwrap();
+        }
+    }
+    listen(-26.0);
+    c.set_by_name("Bus[0].EQ.AB", 1.0).unwrap();
+    listen(-14.0);
+    c.set_by_name("Strip[0].EQ.AB", 1.0).unwrap();
+    listen(-20.0);
+    c.set_by_name("Bus[0].EQ.AB", 0.0).unwrap();
+    listen(-32.0);
+    c.set_by_name("Strip[0].EQ.AB", 0.0).unwrap();
+    listen(-26.0);
+}
+
+#[test]
 fn the_recorder_gets_strips_before_the_fader() {
     let x = on_channels(&sine(1000.0, 0.1, RATE, 24000), &[0, 1]);
     let (_, mut m) = new(&[

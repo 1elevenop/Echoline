@@ -11,6 +11,7 @@ namespace Echoline.Tests;
 /// <summary>An engine in memory that remembers what it was told.</summary>
 internal sealed class FakeEngine : IEngine
 {
+    public double[] EqCurve(string slot, int channel) => [channel];
     public ConcurrentDictionary<string, double> Values { get; } = new();
     public ConcurrentQueue<string> Log { get; } = new();
     public Dictionary<string, string> Labels { get; } = [];
@@ -100,6 +101,57 @@ public class MixerModelTests
         Assert.Equal([null, "mic"], m.Strips[0].DeviceItems.Select(d => d.Id));
         Assert.Equal([null, "spk"], m.Buses[0].DeviceItems.Select(d => d.Id));
         Assert.Equal(2, m.Dropouts);
+    }
+
+    [Fact]
+    public async Task Switching_eq_memory_replaces_just_edited_values_on_the_first_read()
+    {
+        var e = new FakeEngine();
+        using var m = Make(e);
+        await m.StartAsync();
+        m.Selected = m.Buses[0];
+        await m.RefreshAsync();
+        var eq = m.Selected.Eq!;
+        eq.Delay!.Value = 21;
+        var gain = eq.Bands[0].Gain;
+        gain.Value = 6;
+        eq.Memory.Index = 1;
+        Assert.False(eq.Ready);
+        WaitFor(() => e.Values.GetValueOrDefault(eq.Memory.Name) == 1);
+        e.Values[gain.Name] = -3;
+        e.Values[eq.Delay.Name] = 9;
+        await m.RefreshAsync();
+        Assert.True(eq.Ready);
+        Assert.Equal(-3, gain.Value);
+        Assert.Equal(9, eq.Delay.Value);
+    }
+
+    [Fact]
+    public async Task Eq_reads_only_the_selected_channel_and_reuses_the_bus_delay()
+    {
+        var e = new FakeEngine();
+        using var m = Make(e);
+        await m.StartAsync();
+        Assert.Null(m.Strips[5].Eq);
+        m.Selected = m.Strips[4];
+        var eq = m.Selected.Eq!;
+        Assert.Equal(2, eq.Channels.Count);
+        Assert.Null(eq.Trim);
+        eq.ChannelIndex = 1;
+        await m.RefreshAsync();
+        Assert.Equal("Strip[4].EQ.channel[1].cell[5].gain", eq.Bands[5].Gain.Name);
+        Assert.Equal(1, eq.Curve[0]);
+        m.Selected = m.Buses[7];
+        eq = m.Selected.Eq!;
+        eq.ChannelIndex = 7;
+        await m.RefreshAsync();
+        Assert.Equal(7, eq.Curve[0]);
+        Assert.Equal("Bus[7].EQ.channel[7].Trim", eq.Trim!.Name);
+        eq.Delay!.Value = 42;
+        Assert.True(m.Selected.DelayDiffers);
+        m.Selected.OutputDelay!.Value = 12;
+        Assert.Equal(12, eq.Delay.Value);
+        Assert.False(m.Selected.DelayDiffers);
     }
 
     [Fact]
