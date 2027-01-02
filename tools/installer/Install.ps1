@@ -13,6 +13,7 @@
 #Requires -RunAsAdministrator
 param([string]$CableName = 'Echoline', [switch]$Yes, [switch]$Resume, [switch]$StartApp, [switch]$Unattended)
 $ErrorActionPreference = 'Stop'
+if (-not [Environment]::Is64BitProcess) { throw 'Install with 64-bit PowerShell.' }
 $src = $PSScriptRoot
 $dest = Join-Path $env:ProgramFiles 'Echoline'
 $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Echoline'
@@ -138,15 +139,48 @@ Write-Host "Certificate $thumb trusted."
 
 # 3. Copy the app.
 Step "Copying files to $dest"
-Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
+# The app and the mixer engine: Windows cannot replace a running file. The app starts the engine again.
+$running = @(Get-Process EcholineManager, echoline-engine -ErrorAction SilentlyContinue)
+$running | Stop-Process -Force
+$running | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
 # The Echoline service (M9) runs echoline.exe: stop it so the file can be replaced. (When the service
 # started this update, this stops our parent; this process carries on.) Never touch the service named
 # 'Echoline': that is the driver.
 $svc = Get-Service EcholineSvc -ErrorAction SilentlyContinue
 if ($svc -and $svc.Status -ne 'Stopped') { Stop-Service EcholineSvc -Force; $svc.WaitForStatus('Stopped', '00:00:30') }
 New-Item -ItemType Directory -Force $dest, "$dest\driver" | Out-Null
+# The DLL runs in the DAW. Verify the installed bytes before exposing the three
+# machine-wide classes. A new build gets a distinct name even for a same-version repair.
+
+$sourceDll = Join-Path $src 'echoline-asio.dll'
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid package version.' }
+$hash = (Get-FileHash -LiteralPath $sourceDll -Algorithm SHA256).Hash
+$asioDll = Join-Path $dest "echoline-asio-$version-$hash.dll"
+if (-not (Test-Path -LiteralPath $asioDll)) {
+    Copy-Item -LiteralPath $sourceDll -Destination $asioDll
+}
+$sig = Get-AuthenticodeSignature -LiteralPath $asioDll
+if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $thumb -or
+    (Get-FileHash -LiteralPath $asioDll -Algorithm SHA256).Hash -ne $hash) {
+    throw 'The virtual ASIO driver signature or signer is incorrect.'
+}
+foreach ($i in 0..2) {
+    $classId = '{87EC120' + $i + '-953B-4C12-B250-380FC429A315}'
+    $name = "Echoline Virtual $($i + 1)"
+    $server = "HKLM:\SOFTWARE\Classes\CLSID\$classId\InprocServer32"
+    $key = "HKLM:\SOFTWARE\ASIO\$name"
+    New-Item -Path $server -Force | Out-Null
+    Set-Item -LiteralPath $server -Value $asioDll
+    Set-ItemProperty -LiteralPath $server -Name ThreadingModel -Value 'Apartment'
+    New-Item -Path $key -Force | Out-Null
+    Set-ItemProperty -LiteralPath $key -Name CLSID -Value $classId
+    Set-ItemProperty -LiteralPath $key -Name Description -Value $name
+}
+# Windows may keep an older version mapped until the DAW closes.
+Get-ChildItem -LiteralPath $dest -Filter 'echoline-asio-*.dll' -File |
+    Where-Object FullName -ne $asioDll | Remove-Item -ErrorAction SilentlyContinue
 Copy-Item "$src\driver\*" "$dest\driver\" -Force
-foreach ($f in 'echoline.exe', 'EcholineManager.exe', 'Uninstall.ps1', 'echoline-test.cer', 'README.txt', 'VERSION.txt', 'LICENSE.txt', 'NOTICE.txt') {
+foreach ($f in 'echoline.exe', 'EcholineManager.exe', 'echoline-engine.exe', 'Uninstall.ps1', 'echoline-test.cer', 'README.txt', 'VERSION.txt', 'LICENSE.txt', 'NOTICE.txt') {
     if (Test-Path (Join-Path $src $f)) { Copy-Item (Join-Path $src $f) $dest -Force }
 }
 $cli = Join-Path $dest 'echoline.exe'

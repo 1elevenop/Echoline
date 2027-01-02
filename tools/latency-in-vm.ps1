@@ -8,15 +8,18 @@
 # Method: echoline_test.exe plays a signal in which every frame is unique and timestamps it
 # twice: when frame 0 left the playback stream (IAudioClock position + QPC) and when the
 # same frame arrived in a capture packet (packet QPC). This is a frame-exact version of the
-# classic click-loopback test. Each run must also pass the bit-exact check, or it is discarded.
+# classic click-loopback test. A run with lost, repeated or changed audio is discarded. In shared
+# mode the Windows mixer may change a sample by 1 step (16 bits) and fades the first 10 ms in.
 # Report: out\vm\last-latency-report.txt
 #Requires -RunAsAdministrator
 param(
     [string]$VMName = 'VCable-Test',
     [int]$Runs = 5,
-    [int]$Seconds = 5
+    [int]$Seconds = 5,
+    [double]$PeriodMs = 0        # exclusive mode only; 0 = the device's default period
 )
 $ErrorActionPreference = 'Stop'
+if ($args) { throw "Unknown option: $args" }
 $root = Split-Path $PSScriptRoot -Parent
 Import-Module Hyper-V
 
@@ -37,7 +40,7 @@ try {
     foreach ($mode in 'shared', 'exclusive') {
         for ($i = 1; $i -le $Runs; $i++) {
             $testArgs = @('--seconds', "$Seconds")
-            if ($mode -eq 'exclusive') { $testArgs += '--exclusive'; if ($PeriodMs -gt 0) { $testArgs += '--period-ms', "$PeriodMs" } }
+            if ($mode -eq 'exclusive') { $testArgs += '--exclusive'; if ($PeriodMs -gt 0) { $testArgs += '--period-ms', $PeriodMs.ToString([Globalization.CultureInfo]::InvariantCulture) } }
             $r = Invoke-Command -Session $session -ArgumentList (,$testArgs) -ScriptBlock {
                 param($a) $t = & C:\vcable\echoline_test.exe @a 2>&1 | Out-String; [pscustomobject]@{ Text = $t; Rc = $LASTEXITCODE }
             }
@@ -58,7 +61,7 @@ $table = foreach ($mode in 'shared', 'exclusive') {
     [pscustomobject]@{ Mode = $mode; Runs = $v.Count
         MinMs = ($v | Measure-Object -Minimum).Minimum; MedianMs = Median $v; MaxMs = ($v | Measure-Object -Maximum).Maximum }
 }
-$text = "Cable latency, Input -> Output (Windows audio engine + driver), $Seconds s per run`n" + ($table | Format-Table -AutoSize | Out-String)
+$text = "Cable latency, Input -> Output (Windows audio engine + driver), $Seconds s per run, exclusive period $(if ($PeriodMs -gt 0) { "$PeriodMs ms" } else { 'default' })`n" + ($table | Format-Table -AutoSize | Out-String)
 Write-Host "`n$text"
 ($text + "`n" + ($log -join "`n")) | Set-Content (Join-Path $root 'out\vm\last-latency-report.txt')
 if (@($rows).Count -lt 2 * $Runs) { Write-Host "Some runs were discarded; see out\vm\last-latency-report.txt" -ForegroundColor Yellow; exit 1 }

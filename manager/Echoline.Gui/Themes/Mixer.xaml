@@ -1,0 +1,149 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="clr-namespace:Echoline.Gui.Controls">
+    <!-- Styles of the mixer page. -->
+    <Style x:Key="Range" TargetType="ui:RangeControl">
+        <Setter Property="TrackBrush" Value="{DynamicResource Meter.Off}" />
+        <Setter Property="FillBrush" Value="{DynamicResource Accent.Edge}" />
+        <Setter Property="ThumbBrush" Value="{DynamicResource Text.Primary}" />
+        <Setter Property="MarkBrush" Value="{DynamicResource Bg.Card}" />
+        <Setter Property="FocusBrush" Value="{DynamicResource Focus}" />
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.4" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style TargetType="ui:Fader" BasedOn="{StaticResource Range}">
+        <Setter Property="Minimum" Value="-60" />
+        <Setter Property="Maximum" Value="12" />
+    </Style>
+    <Style TargetType="ui:Knob" BasedOn="{StaticResource Range}">
+        <Setter Property="Maximum" Value="10" />
+    </Style>
+    <Style TargetType="ui:LineSlider" BasedOn="{StaticResource Range}" />
+
+    <Style TargetType="ui:LevelBar">
+        <Setter Property="OffBrush" Value="{DynamicResource Meter.Off}" />
+        <Setter Property="OnBrush" Value="{DynamicResource Meter.On}" />
+        <Setter Property="WarmBrush" Value="{DynamicResource Meter.Warm}" />
+        <Setter Property="HotBrush" Value="{DynamicResource Meter.Hot}" />
+        <Setter Property="HoldBrush" Value="{DynamicResource Meter.Hold}" />
+    </Style>
+
+    <Style TargetType="ui:NumberBox">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="FontFamily" Value="{StaticResource Font.Mono}" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="TextAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource Text.Primary}" />
+        <Setter Property="SelectionBrush" Value="{DynamicResource Accent.Edge}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ui:NumberBox">
+                    <Border x:Name="Bd" CornerRadius="6" Background="{DynamicResource Bg.Sunken}" BorderThickness="1"
+                            BorderBrush="{DynamicResource Line}" Padding="3,2">
+                        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" HorizontalScrollBarVisibility="Hidden"
+                                      VerticalScrollBarVisibility="Hidden" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Line.Strong}" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Focus}" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Small buttons on a channel: bus sends, mute, solo. -->
+    <Style x:Key="Mini" TargetType="ToggleButton">
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="10.5" />
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Foreground" Value="{DynamicResource Text.Faint}" />
+        <Setter Property="Background" Value="{DynamicResource Bg.Sunken}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+        <Setter Property="Height" Value="21" />
+        <Setter Property="Margin" Value="1" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Bd" CornerRadius="5" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Focus}" />
+                            <Setter TargetName="Bd" Property="BorderThickness" Value="2" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Bd" Property="Opacity" Value="0.45" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource Line.Strong}" />
+                <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Accent}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Accent.Edge}" />
+                <Setter Property="Foreground" Value="{DynamicResource Accent.Text}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="Mini.Mute" TargetType="ToggleButton" BasedOn="{StaticResource Mini}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Bad.Soft}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Bad}" />
+                <Setter Property="Foreground" Value="{DynamicResource Bad}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="Mini.Solo" TargetType="ToggleButton" BasedOn="{StaticResource Mini}">
+        <Style.Triggers>
+            <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Background" Value="{DynamicResource Warn.Soft}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource Warn}" />
+                <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="Mini.Rec" TargetType="ToggleButton" BasedOn="{StaticResource Mini.Mute}" />
+
+    <Style x:Key="Button.Mini" TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Padding" Value="8,4" />
+        <Setter Property="MinHeight" Value="28" />
+    </Style>
+
+    <!-- A channel's name: a button without a frame. -->
+    <Style x:Key="Channel.Name" TargetType="Button">
+        <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.Ring}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border Background="Transparent">
+                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" />
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>

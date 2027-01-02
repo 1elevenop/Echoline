@@ -1,0 +1,17 @@
+[package]
+name = "echoline-asio-driver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib","rlib"]
+
+[dependencies]
+echoline-asio-abi.workspace = true
+echoline-asio-link.workspace = true
+echoline-dsp.workspace = true
+
+[lints]
+workspace = true

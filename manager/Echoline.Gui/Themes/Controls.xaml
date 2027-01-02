@@ -335,7 +335,7 @@
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border x:Name="Bd" CornerRadius="9" Background="{DynamicResource Bg.Card}"
                                             BorderBrush="{DynamicResource Line.Strong}" BorderThickness="1">
-                                        <ui:Icon Data="{StaticResource Icon.ChevronDown}" Size="15" HorizontalAlignment="Right"
+                                        <ui:Icon Data="{StaticResource Icon.ChevronDown}" Size="15" HorizontalAlignment="Right" VerticalAlignment="Center"
                                                  Margin="0,0,10,0" Foreground="{DynamicResource Text.Muted}" />
                                     </Border>
                                     <ControlTemplate.Triggers>

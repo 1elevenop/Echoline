@@ -13,6 +13,10 @@ public static class CommandLine
 @"echoline - manage Echoline virtual cables
 
   echoline list
+  echoline mixer get Strip[0].Gain
+  echoline mixer set Strip[0].Gain -6
+  echoline mixer run ""Strip[0].Gain=-12; Wait(250); Strip[0].FadeTo(-6,500);""
+  echoline mixer run --file <script.txt>
   echoline add <name> [--rate <Hz>] [--bits <16|24|32>] [--ch <n>] [--safety <frames>]
   echoline remove <name or device ID>
   echoline rename <name or device ID> <new name>

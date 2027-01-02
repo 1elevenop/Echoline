@@ -1,0 +1,65 @@
+<Window x:Class="Echoline.Gui.Mixer.MidiWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Echoline · MIDI mapping" Width="750" Height="570" MinWidth="610" MinHeight="420"
+        Background="{DynamicResource Bg.App}" Foreground="{DynamicResource Text.Primary}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <DockPanel Margin="20">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="MIDI mapping" Style="{StaticResource T.H1}" />
+            <TextBlock Text="Choose your ports, connect, then move a control while Learn is on. Keep this window open while performing."
+                       Style="{StaticResource T.Muted}" TextWrapping="Wrap" Margin="0,4,0,12" />
+            <UniformGrid Columns="3" x:Name="Devices">
+                <StackPanel Margin="0,0,6,0">
+                    <TextBlock Text="First input" />
+                    <ComboBox x:Name="First" AutomationProperties.Name="First MIDI input" />
+                </StackPanel>
+                <StackPanel Margin="0,0,6,0">
+                    <TextBlock Text="Second input" />
+                    <ComboBox x:Name="Second" AutomationProperties.Name="Second MIDI input" />
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="Feedback output" />
+                    <ComboBox x:Name="Output" AutomationProperties.Name="Feedback MIDI output" />
+                </StackPanel>
+            </UniformGrid>
+            <StackPanel Orientation="Horizontal" Margin="0,10">
+                <Button Content="Connect" x:Name="Connect" Click="Connect_Click" Margin="0,0,8,0" />
+                <Button Content="Refresh devices" x:Name="Scan" Click="Scan_Click" Margin="0,0,8,0" />
+                <Button Content="Open map" Click="Open_Click" Margin="0,0,8,0" />
+                <Button Content="Save map" Click="Save_Click" />
+            </StackPanel>
+            <UniformGrid Columns="3">
+                <StackPanel Margin="0,0,6,0">
+                    <TextBlock Text="Mixer control" />
+                    <ComboBox x:Name="Target" AutomationProperties.Name="Mixer control" SelectedIndex="0" />
+                </StackPanel>
+                <StackPanel Margin="0,0,6,0">
+                    <TextBlock Text="Mode" />
+                    <ComboBox x:Name="Mode" AutomationProperties.Name="Mode" SelectedIndex="0" />
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="Feedback" />
+                    <ComboBox x:Name="Lights" AutomationProperties.Name="Feedback" SelectedIndex="0" />
+                </StackPanel>
+            </UniformGrid>
+            <TextBlock TextWrapping="Wrap" Style="{StaticResource T.Muted}" Margin="0,6"
+                       Text="Gain uses CC · absolute, pickup or relative. Mute uses switch, hold or push-to-talk. F sends changes. FF also refreshes every second." />
+            <StackPanel Orientation="Horizontal" Margin="0,2,0,8">
+                <ToggleButton x:Name="Learn" Content="Learn next message" IsEnabled="False" Margin="0,0,8,0" />
+                <Button Content="Remove selected" Click="Remove_Click" />
+            </StackPanel>
+        </StackPanel>
+        <TextBlock DockPanel.Dock="Bottom" x:Name="Info" TextWrapping="Wrap" Margin="0,8,0,0" />
+        <ListView x:Name="Rows" AutomationProperties.Name="Mappings">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Source" DisplayMemberBinding="{Binding Source}" Width="180" />
+                    <GridViewColumn Header="Destination" DisplayMemberBinding="{Binding Target}" Width="184" />
+                    <GridViewColumn Header="Mode" DisplayMemberBinding="{Binding Mode}" Width="108" />
+                    <GridViewColumn Header="Feedback" DisplayMemberBinding="{Binding Feedback}" Width="85" />
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

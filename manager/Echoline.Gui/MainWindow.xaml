@@ -256,6 +256,13 @@
                             </Border>
                         </StackPanel>
                     </RadioButton>
+                    <RadioButton x:Name="NavMixer" Style="{StaticResource Nav.Item}" GroupName="Nav" Checked="Nav_Checked"
+                                 Visibility="Collapsed" AutomationProperties.Name="Mixer">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:Icon Data="{StaticResource Icon.AudioLines}" Size="17" />
+                            <TextBlock Text="Mixer" Margin="11,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
                     <RadioButton x:Name="NavSettings" Style="{StaticResource Nav.Item}" GroupName="Nav" Checked="Nav_Checked"
                                  AutomationProperties.Name="Settings">
                         <StackPanel Orientation="Horizontal">
@@ -294,6 +301,9 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
+
+            <!-- Mixer: made when it is opened for the first time -->
+            <ContentControl x:Name="MixerHost" Visibility="Collapsed" Focusable="False" />
 
             <!-- Cables -->
             <ScrollViewer x:Name="CablesPage" VerticalScrollBarVisibility="Auto" Focusable="False">
@@ -427,6 +437,21 @@
                                                   Click="Setting_Click" AutomationProperties.Name="Reduce motion" />
                                     </Grid>
                                 </Border>
+                                <Border x:Name="FadersJumpRow" Style="{StaticResource Row.Divider}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Margin="0,0,20,0">
+                                            <TextBlock Text="Faders jump to the mouse" FontWeight="SemiBold" FontSize="14" Foreground="{DynamicResource Text.Primary}" />
+                                            <TextBlock Style="{StaticResource T.Muted}" Margin="0,3,0,0"
+                                                       Text="A click in the mixer sets the level at once, which can be suddenly loud. When off, you drag a fader from where it is." />
+                                        </StackPanel>
+                                        <CheckBox x:Name="FadersJumpBox" Grid.Column="1" Style="{StaticResource Switch}" VerticalAlignment="Center"
+                                                  Click="Setting_Click" AutomationProperties.Name="Faders jump to the mouse" />
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
                     </Grid>
@@ -529,8 +554,8 @@
                                     <Run Text=" does the same from a command prompt: list, add, set, remove and restart cables." />
                                 </TextBlock>
                                 <ui:Caps Text="Credits" HorizontalAlignment="Left" Margin="0,24,0,8" />
-                                <TextBlock Style="{StaticResource T.Muted}" FontSize="13" LineHeight="21"
-                                           Text="Manrope and JetBrains Mono typefaces (SIL Open Font License 1.1). Lucide icons (ISC license)." />
+                                <TextBlock Style="{StaticResource T.Muted}" FontSize="13" LineHeight="21" TextWrapping="Wrap"
+                                           Text="Manrope and JetBrains Mono typefaces (SIL Open Font License 1.1). Lucide icons (ISC license). ASIO® is a registered trademark of Steinberg Media Technologies GmbH." />
                             </StackPanel>
                         </Border>
                     </Grid>

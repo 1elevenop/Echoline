@@ -144,3 +144,14 @@ Driver changes are tested only in a virtual machine (`tools\new-test-vm.ps1` and
 GPL-3.0 ([LICENSE](LICENSE)). Anyone who shares or sells Echoline, changed or not, must share the
 full source code under the same license. The driver started from Microsoft's MIT-licensed
 SimpleAudioSample; see [NOTICE.md](NOTICE.md).
+
+### ASIO
+
+Echoline's mixer supports ASIO devices and includes three virtual ASIO drivers. The ASIO interface
+definitions were derived from the Steinberg ASIO SDK 2.3.5 under the GNU General Public License
+version 3; see [NOTICE.md](NOTICE.md) and the SDK licence text in
+[engine/crates/asio-abi/LICENSE.asiosdk](engine/crates/asio-abi/LICENSE.asiosdk). The virtual ASIO
+drivers are licensed under GPL-3.0 with no linking exception.
+
+ASIO® is a registered trademark of Steinberg Media Technologies GmbH. The ASIO name and the ASIO
+Compatible Logo are not covered by the GNU General Public License.

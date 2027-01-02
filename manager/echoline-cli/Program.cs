@@ -6,6 +6,11 @@ return Run(args);
 
 static int Run(string[] args)
 {
+    if (args.Length > 0 && args[0].Equals("mixer", StringComparison.OrdinalIgnoreCase))
+    {
+        using var client = new Echoline.Core.Mixer.EngineClient();
+        return MixerCommand.Run(client, args[1..], Console.Out, Console.Error);
+    }
     Command cmd;
     try { cmd = CommandLine.Parse(args); }
     catch (ArgumentException e)
