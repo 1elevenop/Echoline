@@ -846,4 +846,348 @@ mod tests {
         assert!((tone(&channel(&a1[24000..], 0), 1000.0, rate) - 0.25).abs() < 0.002);
         assert!((tone(&channel(&a2_vban[24000..], 1), 1000.0, rate) - 0.25).abs() < 0.002);
     }
+
+    fn f32_bytes(x: &[f32]) -> Vec<u8> {
+        x.iter().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn asio_clock_carries_external_fx_to_recorder_vban_and_player() {
+        use crate::player::player_stream;
+        use echoline_io::format::Sample;
+        use echoline_testkit::{channel, no_alloc, on_channels, sine, tone};
+        use std::sync::atomic::Ordering;
+
+        let rate = 48000.0;
+        let frames = 480;
+        let blocks = 20;
+        let total = frames * blocks;
+        let (mut c, mixer) = create(State::default(), rate as f32);
+        for (name, value) in [
+            ("Strip[0].A1", 0.0),
+            ("Strip[0].Gain", -60.0),
+            ("Strip[0].PostFx1", 0.0),
+            ("Strip[0].Fx1", 10.0),
+            ("Strip[1].A1", 1.0),
+            ("Strip[1].PostFx2", 1.0),
+            ("Strip[1].Fx2", 10.0),
+            ("Strip[2].A1", 1.0),
+            ("Strip[3].A1", 0.0),
+            ("Strip[4].A1", 0.0),
+            ("Strip[5].A1", 0.0),
+            ("Strip[6].A1", 0.0),
+            ("Strip[7].A1", 0.0),
+            ("Bus[0].ReturnFx1", 10.0),
+            ("Bus[0].ReturnFx2", 0.0),
+            ("Bus[5].ReturnFx1", 0.0),
+            ("Bus[5].ReturnFx2", 10.0),
+            ("Patch.FxSend[0]", 5.0),
+            ("Patch.FxSend[1]", 6.0),
+            ("Patch.FxSend[2]", 7.0),
+            ("Patch.FxSend[3]", 8.0),
+            ("Patch.FxReturn[0]", 11.0),
+            ("Patch.FxReturn[1]", 12.0),
+            ("Patch.FxReturn[2]", 13.0),
+            ("Patch.FxReturn[3]", 14.0),
+            ("Recorder.A1", 0.0),
+            ("Recorder.B1", 1.0),
+        ] {
+            c.set_by_name(name, value).unwrap();
+        }
+        for ch in 2..8 {
+            c.set_by_name(&format!("Patch.OutA1[{ch}]"), 0.0).unwrap();
+        }
+
+        // Stereo signals keep left and right apart: a swap would show in the frequencies.
+        let s0l = sine(1000.0, 0.25, rate, total);
+        let s0r = sine(1200.0, 0.20, rate, total);
+        let s1l = sine(500.0, 0.20, rate, total);
+        let s1r = sine(600.0, 0.15, rate, total);
+        let fx1l = sine(2000.0, 0.12, rate, total);
+        let fx1r = sine(2200.0, 0.08, rate, total);
+        let fx2l = sine(3000.0, 0.06, rate, total);
+        let fx2r = sine(3200.0, 0.04, rate, total);
+        let zero = vec![0.0f32; total];
+        let signals: [&[f32]; 14] = [
+            &s0l, &s0r, &s1l, &s1r, &zero, &zero, &zero, &zero, &zero, &zero, &fx1l, &fx1r, &fx2l, &fx2r,
+        ];
+        let input_bytes: Vec<Vec<u8>> = signals.iter().map(|x| f32_bytes(x)).collect();
+        let vbl = sine(4000.0, 0.10, rate, total);
+        let vbr = sine(4200.0, 0.05, rate, total);
+        let vban_in: Vec<Frame> = vbl
+            .iter()
+            .zip(&vbr)
+            .map(|(&l, &r)| [l, r, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            .collect();
+
+        let (mut g, mut ends, mut recorder, mut player) = Graph::new(mixer);
+        let (mut vban_tx_in, vban_rx_in) = link(rate, rate, 600);
+        assert!(ends.vban_in[0].send(Some(VbanInSlot {
+            strip: 2,
+            link: vban_rx_in,
+        })));
+        let (vban_tx_a1, mut vban_rx_a1) = link(rate, rate, 600);
+        let (vban_tx_b1, mut vban_rx_b1) = link(rate, rate, 600);
+        assert!(ends.vban_out[0].send(Some(VbanOutSlot {
+            bus: 0,
+            link: vban_tx_a1,
+        })));
+        assert!(ends.vban_out[1].send(Some(VbanOutSlot {
+            bus: 5,
+            link: vban_tx_b1,
+        })));
+        let (mut prod, reader, eof) = player_stream(48000);
+        let control = reader.control.clone();
+        assert!(player.send(Some(reader)));
+        let played = on_channels(&sine(1500.0, 0.10, rate, total), &[0, 1]);
+        for f in &played {
+            prod.push(*f).unwrap();
+        }
+        eof.store(true, Ordering::Release);
+        control.playing.store(true, Ordering::Release);
+        // Strips 0, 1, 2, A1 and B1: the strip taps are before the fader, the bus taps are finished.
+        let (tap, mut tap_reader) = crate::tap::tap(vec![0, 1, 2, 8, 13], 2, total * 4);
+        assert!(recorder.send(Some(tap)));
+
+        let mut out_bufs = vec![vec![0u8; frames * 4]; 8];
+        let mut asio_out: Vec<Vec<Frame>> = (0..8).map(|_| Vec::with_capacity(total)).collect();
+        let mut vban_a1: Vec<Frame> = Vec::with_capacity(total);
+        let mut vban_b1: Vec<Frame> = Vec::with_capacity(total);
+        for k in 0..blocks {
+            let start = k * frames;
+            let end = start + frames;
+            let t = (k + 1) as f64 * (frames as f64 / rate);
+            vban_tx_in.write(&vban_in[start..end], t);
+            let inputs: Vec<ChannelIn<'_>> = input_bytes
+                .iter()
+                .map(|b| ChannelIn {
+                    sample: Sample::Float32,
+                    bytes: &b[start * 4..end * 4],
+                })
+                .collect();
+            {
+                let mut outputs: Vec<ChannelOut<'_>> = out_bufs
+                    .iter_mut()
+                    .map(|b| ChannelOut {
+                        sample: Sample::Float32,
+                        bytes: &mut b[..],
+                    })
+                    .collect();
+                no_alloc(|| g.process_channels(&inputs, &mut outputs, frames, t, rate));
+            }
+            for (ch, buf) in out_bufs.iter().enumerate() {
+                let mut tmp = vec![[0.0f32; 8]; frames];
+                read_channel(Sample::Float32, buf, &mut tmp, 0);
+                asio_out[ch].extend_from_slice(&tmp[..frames]);
+            }
+            let mut va = vec![[0.0f32; 8]; frames];
+            vban_rx_a1.read(&mut va, t + frames as f64 / rate);
+            vban_a1.extend_from_slice(&va);
+            let mut vb = vec![[0.0f32; 8]; frames];
+            vban_rx_b1.read(&mut vb, t + frames as f64 / rate);
+            vban_b1.extend_from_slice(&vb);
+        }
+
+        let start = 2400;
+        let tone_at = |x: &[Frame], ch: usize, f: f64| tone(&channel(&x[start..], ch), f, rate);
+        let near = |got: f64, want: f64, what: &str| {
+            assert!((got - want).abs() < 0.02, "{what}: {got:.4}, expected {want:.4}");
+        };
+        // A1's ASIO output has strip 1 (dry), the FX1 return and the VBAN input.
+        near(tone_at(&asio_out[0], 0, 500.0), 0.20, "A1 L strip 1");
+        near(tone_at(&asio_out[0], 0, 2000.0), 0.12, "A1 L FX1 return");
+        near(tone_at(&asio_out[0], 0, 4000.0), 0.10, "A1 L VBAN input");
+        assert!(tone_at(&asio_out[0], 0, 3000.0) < 0.005, "FX2 leaked into A1");
+        assert!(tone_at(&asio_out[0], 0, 1000.0) < 0.005, "strip 0 leaked into A1");
+        near(tone_at(&asio_out[1], 0, 600.0), 0.15, "A1 R strip 1");
+        near(tone_at(&asio_out[1], 0, 2200.0), 0.08, "A1 R FX1 return");
+        near(tone_at(&asio_out[1], 0, 4200.0), 0.05, "A1 R VBAN input");
+        assert!(tone_at(&asio_out[1], 0, 3200.0) < 0.005, "FX2 leaked into A1 R");
+        assert!(asio_out[2].iter().flatten().all(|&v| v == 0.0));
+        assert!(asio_out[3].iter().flatten().all(|&v| v == 0.0));
+        // External sends leave on channels 5-8, each side alone, and no return feeds back into them.
+        near(tone_at(&asio_out[4], 0, 1000.0), 0.25, "FX1 send L");
+        assert!(tone_at(&asio_out[4], 0, 1200.0) < 0.005, "FX1 send L has R");
+        assert!(tone_at(&asio_out[4], 0, 2000.0) < 0.005, "FX1 return fed back");
+        near(tone_at(&asio_out[5], 0, 1200.0), 0.20, "FX1 send R");
+        assert!(tone_at(&asio_out[5], 0, 1000.0) < 0.005, "FX1 send R has L");
+        near(tone_at(&asio_out[6], 0, 500.0), 0.20, "FX2 send L");
+        assert!(tone_at(&asio_out[6], 0, 600.0) < 0.005, "FX2 send L has R");
+        assert!(tone_at(&asio_out[6], 0, 3000.0) < 0.005, "FX2 return fed back");
+        near(tone_at(&asio_out[7], 0, 600.0), 0.15, "FX2 send R");
+        assert!(tone_at(&asio_out[7], 0, 500.0) < 0.005, "FX2 send R has L");
+        // VBAN out A1 and B1 carry the finished buses.
+        near(tone_at(&vban_a1, 0, 500.0), 0.20, "VBAN A1 L strip 1");
+        near(tone_at(&vban_a1, 0, 2000.0), 0.12, "VBAN A1 L FX1 return");
+        near(tone_at(&vban_a1, 0, 4000.0), 0.10, "VBAN A1 L VBAN input");
+        near(tone_at(&vban_a1, 1, 600.0), 0.15, "VBAN A1 R strip 1");
+        near(tone_at(&vban_a1, 1, 2200.0), 0.08, "VBAN A1 R FX1 return");
+        near(tone_at(&vban_a1, 1, 4200.0), 0.05, "VBAN A1 R VBAN input");
+        assert!(tone_at(&vban_a1, 0, 3000.0) < 0.005, "FX2 leaked into VBAN A1");
+        near(tone_at(&vban_b1, 0, 3000.0), 0.06, "VBAN B1 L FX2 return");
+        near(tone_at(&vban_b1, 0, 1500.0), 0.10, "VBAN B1 L player");
+        near(tone_at(&vban_b1, 1, 3200.0), 0.04, "VBAN B1 R FX2 return");
+        near(tone_at(&vban_b1, 1, 1500.0), 0.10, "VBAN B1 R player");
+        assert!(tone_at(&vban_b1, 0, 500.0) < 0.005, "strip 1 leaked into B1");
+
+        let mut got = vec![vec![]; 5];
+        while tap_reader.next(&mut got).is_some() {}
+        for (i, track) in got.iter().enumerate() {
+            assert_eq!(track.len(), total, "recorder track {i}");
+        }
+        let rec = |i: usize, ch: usize, f: f64| tone(&channel(&got[i][start..], ch), f, rate);
+        // Strip taps are before the fader: strip 0 is heard even at -60 dB.
+        near(rec(0, 0, 1000.0), 0.25, "recorder strip 0 L");
+        near(rec(0, 1, 1200.0), 0.20, "recorder strip 0 R");
+        assert!(rec(0, 0, 2000.0) < 0.005, "FX1 return reached strip 0 tap");
+        near(rec(1, 0, 500.0), 0.20, "recorder strip 1 L");
+        near(rec(1, 1, 600.0), 0.15, "recorder strip 1 R");
+        near(rec(2, 0, 4000.0), 0.10, "recorder strip 2 L (VBAN)");
+        near(rec(2, 1, 4200.0), 0.05, "recorder strip 2 R (VBAN)");
+        near(rec(3, 0, 500.0), 0.20, "recorder A1 L strip 1");
+        near(rec(3, 0, 2000.0), 0.12, "recorder A1 L FX1 return");
+        near(rec(3, 0, 4000.0), 0.10, "recorder A1 L VBAN input");
+        near(rec(3, 1, 600.0), 0.15, "recorder A1 R strip 1");
+        near(rec(3, 1, 2200.0), 0.08, "recorder A1 R FX1 return");
+        near(rec(3, 1, 4200.0), 0.05, "recorder A1 R VBAN input");
+        assert!(rec(3, 0, 3000.0) < 0.005, "FX2 leaked into recorder A1");
+        near(rec(4, 0, 3000.0), 0.06, "recorder B1 L FX2 return");
+        near(rec(4, 0, 1500.0), 0.10, "recorder B1 L player");
+        near(rec(4, 1, 3200.0), 0.04, "recorder B1 R FX2 return");
+        near(rec(4, 1, 1500.0), 0.10, "recorder B1 R player");
+    }
+
+    #[test]
+    fn asio_clock_keeps_external_fx_recorder_and_vban_aligned_across_pieces() {
+        use echoline_io::format::Sample;
+        use echoline_testkit::{channel, no_alloc, sine, tone};
+
+        let rate = 48000.0;
+        let frames = 700; // more than PIECE (512): every call mixes two pieces
+        let blocks = 14;
+        let total = frames * blocks;
+        let (mut c, mixer) = create(State::default(), rate as f32);
+        for (name, value) in [
+            ("Strip[1].A1", 0.0),
+            ("Strip[2].A1", 1.0),
+            ("Strip[3].A1", 0.0),
+            ("Strip[4].A1", 0.0),
+            ("Strip[5].A1", 0.0),
+            ("Strip[6].A1", 0.0),
+            ("Strip[7].A1", 0.0),
+            ("Strip[0].Fx1", 10.0),
+            ("Strip[0].PostFx1", 0.0),
+            ("Bus[0].ReturnFx1", 10.0),
+            ("Patch.FxSend[0]", 5.0),
+            ("Patch.FxSend[1]", 6.0),
+            ("Patch.FxReturn[0]", 11.0),
+            ("Patch.FxReturn[1]", 12.0),
+        ] {
+            c.set_by_name(name, value).unwrap();
+        }
+        for ch in 2..8 {
+            c.set_by_name(&format!("Patch.OutA1[{ch}]"), 0.0).unwrap();
+        }
+        let s0l = sine(1000.0, 0.25, rate, total);
+        let s0r = sine(1200.0, 0.20, rate, total);
+        let fx1l = sine(2000.0, 0.12, rate, total);
+        let fx1r = sine(2200.0, 0.08, rate, total);
+        let zero = vec![0.0f32; total];
+        let signals: [&[f32]; 12] = [
+            &s0l, &s0r, &zero, &zero, &zero, &zero, &zero, &zero, &zero, &zero, &fx1l, &fx1r,
+        ];
+        let input_bytes: Vec<Vec<u8>> = signals.iter().map(|x| f32_bytes(x)).collect();
+        let vbl = sine(4000.0, 0.10, rate, total);
+        let vbr = sine(4200.0, 0.05, rate, total);
+        let vban_in: Vec<Frame> = vbl
+            .iter()
+            .zip(&vbr)
+            .map(|(&l, &r)| [l, r, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            .collect();
+
+        let (mut g, mut ends, mut recorder, _player) = Graph::new(mixer);
+        let (mut vban_tx_in, vban_rx_in) = link(rate, rate, 1200);
+        assert!(ends.vban_in[0].send(Some(VbanInSlot {
+            strip: 2,
+            link: vban_rx_in,
+        })));
+        let (vban_tx_a1, mut vban_rx_a1) = link(rate, rate, 1200);
+        assert!(ends.vban_out[0].send(Some(VbanOutSlot {
+            bus: 0,
+            link: vban_tx_a1,
+        })));
+        let (tap, mut tap_reader) = crate::tap::tap(vec![0, 2, 8], 2, total * 4);
+        assert!(recorder.send(Some(tap)));
+
+        let dt = frames as f64 / rate;
+        let mut out_bufs = vec![vec![0u8; frames * 4]; 8];
+        let mut asio_out: Vec<Vec<Frame>> = (0..8).map(|_| Vec::with_capacity(total)).collect();
+        let mut vban_a1: Vec<Frame> = Vec::with_capacity(total);
+        for k in 0..blocks {
+            let start = k * frames;
+            let end = start + frames;
+            let t = (k + 1) as f64 * dt;
+            vban_tx_in.write(&vban_in[start..end], t);
+            let inputs: Vec<ChannelIn<'_>> = input_bytes
+                .iter()
+                .map(|b| ChannelIn {
+                    sample: Sample::Float32,
+                    bytes: &b[start * 4..end * 4],
+                })
+                .collect();
+            {
+                let mut outputs: Vec<ChannelOut<'_>> = out_bufs
+                    .iter_mut()
+                    .map(|b| ChannelOut {
+                        sample: Sample::Float32,
+                        bytes: &mut b[..],
+                    })
+                    .collect();
+                no_alloc(|| g.process_channels(&inputs, &mut outputs, frames, t, rate));
+            }
+            for (ch, buf) in out_bufs.iter().enumerate() {
+                let mut tmp = vec![[0.0f32; 8]; frames];
+                read_channel(Sample::Float32, buf, &mut tmp, 0);
+                asio_out[ch].extend_from_slice(&tmp[..frames]);
+            }
+            let mut va = vec![[0.0f32; 8]; frames];
+            vban_rx_a1.read(&mut va, t + dt);
+            vban_a1.extend_from_slice(&va);
+        }
+
+        let start = 3600;
+        let tone_at = |x: &[Frame], ch: usize, f: f64| tone(&channel(&x[start..], ch), f, rate);
+        let near = |got: f64, want: f64, what: &str| {
+            assert!((got - want).abs() < 0.02, "{what}: {got:.4}, expected {want:.4}");
+        };
+        assert_eq!(vban_a1.len(), total);
+        near(tone_at(&asio_out[0], 0, 1000.0), 0.25, "A1 L strip 0");
+        near(tone_at(&asio_out[0], 0, 2000.0), 0.12, "A1 L FX1 return");
+        near(tone_at(&asio_out[0], 0, 4000.0), 0.10, "A1 L VBAN input");
+        near(tone_at(&asio_out[1], 0, 1200.0), 0.20, "A1 R strip 0");
+        near(tone_at(&asio_out[1], 0, 2200.0), 0.08, "A1 R FX1 return");
+        near(tone_at(&asio_out[1], 0, 4200.0), 0.05, "A1 R VBAN input");
+        near(tone_at(&asio_out[4], 0, 1000.0), 0.25, "FX1 send L");
+        near(tone_at(&asio_out[5], 0, 1200.0), 0.20, "FX1 send R");
+        near(tone_at(&vban_a1, 0, 1000.0), 0.25, "VBAN A1 L strip 0");
+        near(tone_at(&vban_a1, 0, 2000.0), 0.12, "VBAN A1 L FX1 return");
+        near(tone_at(&vban_a1, 0, 4000.0), 0.10, "VBAN A1 L VBAN input");
+        near(tone_at(&vban_a1, 1, 1200.0), 0.20, "VBAN A1 R strip 0");
+        near(tone_at(&vban_a1, 1, 2200.0), 0.08, "VBAN A1 R FX1 return");
+        near(tone_at(&vban_a1, 1, 4200.0), 0.05, "VBAN A1 R VBAN input");
+
+        let mut got = vec![vec![]; 3];
+        while tap_reader.next(&mut got).is_some() {}
+        for (i, track) in got.iter().enumerate() {
+            assert_eq!(track.len(), total, "recorder track {i}");
+        }
+        let rec = |i: usize, ch: usize, f: f64| tone(&channel(&got[i][start..], ch), f, rate);
+        near(rec(0, 0, 1000.0), 0.25, "recorder strip 0 L");
+        near(rec(0, 1, 1200.0), 0.20, "recorder strip 0 R");
+        near(rec(1, 0, 4000.0), 0.10, "recorder strip 2 L (VBAN)");
+        near(rec(1, 1, 4200.0), 0.05, "recorder strip 2 R (VBAN)");
+        near(rec(2, 0, 1000.0), 0.25, "recorder A1 L strip 0");
+        near(rec(2, 0, 2000.0), 0.12, "recorder A1 L FX1 return");
+        near(rec(2, 0, 4000.0), 0.10, "recorder A1 L VBAN input");
+    }
 }
