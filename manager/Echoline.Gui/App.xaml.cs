@@ -135,7 +135,7 @@ public partial class App : Application
         _window.Activate();
         // Activate alone can leave the window behind others when another app has focus.
         _window.Topmost = true;
-        _window.Topmost = false;
+        _window.Topmost = _window.Settings.PinMixer;
         _window.Focus();
     }
 

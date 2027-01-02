@@ -118,6 +118,22 @@ fn commands_restart_and_a_second_copy() {
     p.child = Program::launch("commands", &p.folder);
     p.wait_until_ready();
     assert_eq!(p.ask(json!({"verb": "get", "name": "Strip[0].Gain"}))["value"], -3.0);
+    let preset = p.ask(json!({"verb":"preset","slot":"Strip[0]","scope":"channel"}));
+    assert_eq!(preset["settings"]["Gain"], -3.0);
+    p.ask(json!({"verb":"preset","slot":"Strip[1]","scope":"channel","settings":preset["settings"]}));
+    assert_eq!(p.ask(json!({"verb":"get","name":"Strip[1].Gain"}))["value"], -3.0);
+    p.ask(json!({"verb":"preset","slot":"Strip[1]","scope":"channel","settings":null}));
+    assert_eq!(p.ask(json!({"verb":"get","name":"Strip[1].Gain"}))["value"], 0.0);
+    let scene = p.ask(json!({"verb":"scene"}));
+    p.ask(json!({"verb":"set","name":"Option.RemoteGainLimit","value":1}));
+    assert_eq!(p.ask(json!({"verb":"set","name":"Bus[2].Gain","value":4}))["ok"], false);
+    p.ask(json!({"verb":"fader","name":"Strip[0].Gain","value":2}));
+    p.ask(json!({"verb":"set","name":"Bus[2].Gain","value":0}));
+    p.ask(json!({"verb":"set","name":"Strip[0].Gain","value":-12}));
+    p.ask(json!({"verb":"set","name":"Recorder.kbps","value":256}));
+    p.ask(json!({"verb":"scene","mix":scene["mix"]}));
+    assert_eq!(p.ask(json!({"verb":"get","name":"Strip[0].Gain"}))["value"], -3.0);
+    assert_eq!(p.ask(json!({"verb":"get","name":"Recorder.kbps"}))["value"], 256.0);
     p.stop();
 }
 

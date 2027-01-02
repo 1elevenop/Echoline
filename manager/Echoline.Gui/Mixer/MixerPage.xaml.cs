@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using Echoline.Core;
 using Echoline.Core.Mixer;
@@ -28,6 +29,8 @@ public partial class MixerPage : UserControl
 
     /// <summary>The user switched the mixer on (true) or off.</summary>
     public event Action<bool>? PowerChanged;
+    public event Action? OptionsRequested;
+    private void Options_Click(object sender, RoutedEventArgs e) => OptionsRequested?.Invoke();
     /// <summary>Text for the window's status line: text, ok, still working.</summary>
     public event Action<string, bool, bool>? Status;
     /// <summary>"Set up app inputs"; null in the preview.</summary>
@@ -36,6 +39,28 @@ public partial class MixerPage : UserControl
     public MixerPage(MixerModel model, IAppVolumes volumes)
     {
         _model = model;
+        _bankLoad = _bank.ReadBankAsync();
+        _buttons = new MacroPad(_macros, RunMacroAsync);
+        _buttons.Error += message => Status?.Invoke(message, false, false);
+        _macroLoad = LoadMacros();
+        Loaded += (_, _) =>
+        {
+            _host = Window.GetWindow(this);
+            if (_host != null)
+            {
+                _host.PreviewKeyDown += SceneKey;
+                _host.PreviewKeyUp += KeyReleased;
+                _host.Deactivated += HostLostFocus;
+            }
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_host == null) return;
+            _host.PreviewKeyDown -= SceneKey;
+            _host.PreviewKeyUp -= KeyReleased;
+            _host.Deactivated -= HostLostFocus;
+            _buttons.ReleaseAll();
+        };
         _apps = new AppList(volumes, a => Dispatcher.BeginInvoke(a));
         InitializeComponent();
         Panel.Apps = _apps;
@@ -62,6 +87,12 @@ public partial class MixerPage : UserControl
     {
         if (active == _active) return;
         _active = active;
+        if (!active) _effects?.Close();
+        if (!active) _network?.Close();
+        if (!active) _scenes?.Close();
+        if (!active) _streamer?.Close();
+        if (!active) { _buttons.ReleaseAll(); _macroWindow?.Close(); }
+        if (!active) _midi?.Close();
         if (active)
         {
             _last = _clock.Elapsed.TotalSeconds;
@@ -166,6 +197,133 @@ public partial class MixerPage : UserControl
     }
 
     // ---------------------------------------------------------------- app inputs
+    private EffectsWindow? _effects;
+    private NetworkWindow? _network;
+    private StreamerWindow? _streamer;
+
+    private void Views_Click(object sender, RoutedEventArgs e)
+    {
+        var button = (Button)sender;
+        button.ContextMenu.PlacementTarget = button;
+        button.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        button.ContextMenu.IsEnabled = _model.IsRunning;
+        button.ContextMenu.IsOpen = true;
+    }
+
+    private void Streamer_Click(object sender, RoutedEventArgs e)
+    {
+        if (_streamer != null) { _streamer.Activate(); return; }
+        _streamer = new StreamerWindow { Owner = Window.GetWindow(this), DataContext = _model };
+        _streamer.Closed += (_, _) => _streamer = null;
+        _streamer.Show();
+    }
+    private Window? _host;
+    private readonly MacroBank _macros = new(System.IO.Path.Combine(SceneBank.DefaultDirectory, "macros.json"));
+    private readonly MacroPad _buttons;
+    private readonly Task<string?> _macroLoad;
+    private MacroWindow? _macroWindow;
+    private MidiWindow? _midi;
+    private void Midi_Click(object sender, RoutedEventArgs e)
+    {
+        if (_midi != null) { _midi.Activate(); return; }
+        _midi = new MidiWindow(_model) { Owner = Window.GetWindow(this) };
+        _midi.Closed += (_, _) => _midi = null;
+        _midi.Show();
+    }
+
+    private async Task RunMacroAsync(string script, CancellationToken cancellation)
+    {
+        await _model.RunMacroAsync(script, cancellation);
+        if (System.Text.RegularExpressions.Regex.IsMatch(script, @"\bSave\s*\(", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            await _bank.ReadBankAsync();
+    }
+
+    private async Task<string?> LoadMacros()
+    {
+        try { await _macros.LoadAsync(); return null; }
+        catch (Exception e) when (e is EngineException or System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        { return e.Message; }
+    }
+
+    private void HostLostFocus(object? sender, EventArgs e)
+    {
+        for (int i = 0; i < MacroBank.Count; i++) _buttons.Release(i);
+    }
+
+    private void KeyReleased(object sender, KeyEventArgs e)
+    {
+        int index = _macros.KeySlot(e.Key - Key.F1 + 1);
+        if (index >= 0 && _buttons.IsOn(index)) _buttons.Release(index);
+    }
+
+    private async void Macros_Click(object sender, RoutedEventArgs e)
+    {
+        string? error = await _macroLoad;
+        if (error != null) { Status?.Invoke(error, false, false); return; }
+        if (!_active) return;
+        if (_macroWindow != null) { _macroWindow.Activate(); return; }
+        _macroWindow = new MacroWindow(_macros, _buttons) { Owner = Window.GetWindow(this) };
+        _macroWindow.Closed += (_, _) => _macroWindow = null;
+        _macroWindow.Show();
+    }
+    private ScenesWindow? _scenes;
+    private readonly SceneBank _bank = new(SceneBank.DefaultDirectory);
+    private readonly Task<List<string>> _bankLoad;
+    private bool _recalling;
+
+    private async void SceneKey(object sender, KeyEventArgs e)
+    {
+        if (_active && _model.IsRunning && _macroLoad.IsCompletedSuccessfully && !e.Handled &&
+            Keyboard.Modifiers == ModifierKeys.Control && e.Key is >= Key.F1 and <= Key.F24 &&
+            Keyboard.FocusedElement is not TextBox && _macros.KeySlot(e.Key - Key.F1 + 1) is int i && i >= 0)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) _buttons.Press(i);
+            return;
+        }
+        if (!_active || !_model.IsRunning || !_bankLoad.IsCompletedSuccessfully || e.Handled ||
+            Keyboard.Modifiers != ModifierKeys.None || e.Key < Key.F1 || e.Key > Key.F24 ||
+            Keyboard.FocusedElement is TextBox) return;
+        int slot = _bank.FindKey(e.Key - Key.F1 + 1);
+        if (slot < 0 || _bank[slot] is not { } scene) return;
+        e.Handled = true;
+        if (e.IsRepeat || _recalling) return;
+        _recalling = true;
+        try
+        {
+            await _model.RecallSceneAsync(scene);
+            Status?.Invoke($"Recalled {scene.Name}", true, false);
+        }
+        catch (EngineException ex) { Status?.Invoke(ex.Message, false, false); }
+        finally { _recalling = false; }
+    }
+
+    private async void Scenes_Click(object sender, RoutedEventArgs e)
+    {
+        var problems = await _bankLoad;
+        if (!_active) return;
+        if (_scenes != null) { _scenes.Activate(); return; }
+        _scenes = new ScenesWindow(_model, _bank, problems) { Owner = Window.GetWindow(this) };
+        _scenes.Closed += (_, _) => _scenes = null;
+        _scenes.Show();
+    }
+
+    private void Network_Click(object sender, RoutedEventArgs e)
+    {
+        if (_network != null) { _network.Activate(); return; }
+        _network = new NetworkWindow(_model) { Owner = Window.GetWindow(this) };
+        _network.Closed += (_, _) => _network = null;
+        _network.Show();
+    }
+
+    private void Effects_Click(object sender, RoutedEventArgs e)
+    {
+        if (_effects != null) { _effects.Activate(); return; }
+        _effects = new EffectsWindow { Owner = Window.GetWindow(this), DataContext = _model.Effects };
+        _effects.Closed += (_, _) => _effects = null;
+        _effects.Show();
+    }
+
     private async void SetUp_Click(object sender, RoutedEventArgs e)
     {
         if (_settingUp) return;

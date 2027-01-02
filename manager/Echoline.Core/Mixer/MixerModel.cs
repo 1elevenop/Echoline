@@ -153,12 +153,16 @@ public sealed class Channel : Observable
         Arm = new Param(kind == ChannelKind.Bus ? $"Recorder.ArmBus[{index}]" : $"Recorder.ArmStrip[{index}]", 0, model.Send);
         _all.Add(Arm);
         Limit = P("Limit", kind == ChannelKind.Bus ? 0 : 12);
+        LookAhead = new Param($"Option.LimType{(IsBus ? "Out" : "In")}[{index}]", 0, model.Send);
+        _all.Add(LookAhead);
         if (!IsApp) Eq = new Equalizer(Slot, model.Send, _delays);
         if (kind == ChannelKind.Bus)
         {
             Mode = P("mode");
             Reverb = P("ReturnReverb");
             Delay = P("ReturnDelay");
+            Fx1 = P("ReturnFx1");
+            Fx2 = P("ReturnFx2");
             if (index > 0) Monitor = P("Monitor");
             for (int c = 0; c < 8; c++)
                 _delays.Add(new Param($"{Slot}.EQ.channel[{c}].Delay", 0, p =>
@@ -186,8 +190,57 @@ public sealed class Channel : Observable
         {
             Gate = P("Gate");
             Comp = P("Comp");
+            Binaural = P("Binaural");
+            PitchEnabled = P("Pitch.On");
+            NoiseBypass = P("Denoiser.Bypass");
+            Denoising = [
+                new("Amount", P("Denoiser"), 0, 10, 0, 0.1),
+                new("Threshold", P("Denoiser.Threshold", 5), 0, 10, 5, 0.1)
+            ];
+            VoicePreset = P("Pitch.RecallPreset");
+            PitchControls = [
+                new("Pitch", P("Pitch.PitchValue"), -12, 12, 0, 0.1),
+                new("Low", P("Pitch.LoFormant"), -12, 12, 0, 0.1),
+                new("Middle", P("Pitch.MedFormant"), -12, 12, 0, 0.1),
+                new("High", P("Pitch.HiFormant"), -12, 12, 0, 0.1),
+                new("Mix %", P("Pitch.DryWet", 100), -100, 100, 100, 1)
+            ];
+            Depth = P("Pan_y", 0.5);
+            Height = P("Pan_z");
+            Modulation = [
+                new("Tone dB", P("Color"), -6, 6, 0, 0.1),
+                new("Chorus", P("Chorus"), 0, 1, 0, 0.01),
+                new("Phaser", P("Phaser"), 0, 1, 0, 0.01),
+                new("Rate Hz", P("ModRate", 0.5), 0.05, 8, 0.5, 0.05)
+            ];
+            ColorX = P("Color_x");
+            ColorY = P("Color_y", 0.5);
+            FxX = P("fx_x");
+            FxY = P("fx_y");
+            Compressor = [
+                new("Input", P("Comp.GainIn"), -24, 24),
+                new("Output", P("Comp.GainOut"), -24, 24),
+                new("Ratio", P("Comp.Ratio", 1), 1, 8, 1, 0.1),
+                new("Threshold", P("Comp.Threshold", -20), -40, -3, -20),
+                new("Attack", P("Comp.Attack", 10), 0, 200, 10, 1),
+                new("Release", P("Comp.Release", 100), 0, 5000, 100, 1),
+                new("Knee", P("Comp.Knee", 0.5), 0, 1, 0.5, 0.01)
+            ];
+            MakeUp = P("Comp.MakeUp", 1);
+            NoiseGate = [
+                new("Threshold", P("Gate.Threshold", -60), -60, -10, -60),
+                new("Damping", P("Gate.Damping", -60), -60, -10, -60),
+                new("BP (Hz)", P("Gate.BPSidechain"), 0, 4000, 0, 1),
+                new("Attack", P("Gate.Attack", 1), 0, 1000, 1, 1),
+                new("Hold", P("Gate.Hold", 100), 0, 5000, 100, 1),
+                new("Release", P("Gate.Release", 200), 0, 5000, 200, 1)
+            ];
             Reverb = P("Reverb");
             Delay = P("Delay");
+            Fx1 = P("Fx1");
+            Fx2 = P("Fx2");
+            PostFx1 = P("PostFx1", 1);
+            PostFx2 = P("PostFx2", 1);
             PostReverb = P("PostReverb", 1);
             PostDelay = P("PostDelay", 1);
             AsioInLeft = PatchParam($"Patch.asio[{2 * index}]", 2 * index + 1);
@@ -196,6 +249,7 @@ public sealed class Channel : Observable
         else
         {
             Bass = P("EQGain1");
+            Karaoke = P("Karaoke");
             Middle = P("EQGain2");
             Treble = P("EQGain3");
             Mode = P("Mode");
@@ -216,6 +270,13 @@ public sealed class Channel : Observable
     public Param Mono { get; }
     public Param Arm { get; }
     public Param Limit { get; }
+    public Param LookAhead { get; }
+    public MixerPatch Patch => _model.Patch;
+    public Task<ChannelPreset> CaptureAsync(bool eqOnly) => _model.CaptureAsync(this, eqOnly);
+    public Task RestoreAsync(bool eqOnly, ChannelPreset? preset) => _model.RestoreAsync(this, eqOnly, preset);
+    public Param? MakeUp { get; }
+    public IReadOnlyList<MixerSetting> Compressor { get; } = [];
+    public IReadOnlyList<MixerSetting> NoiseGate { get; } = [];
     public Param? Solo { get; }
     public Param? PanX { get; }
     public Param? PanY { get; }
@@ -226,6 +287,10 @@ public sealed class Channel : Observable
     public Param? Delay { get; }
     public Param? PostReverb { get; }
     public Param? PostDelay { get; }
+    public Param? PostFx1 { get; }
+    public Param? PostFx2 { get; }
+    public Param? Fx1 { get; }
+    public Param? Fx2 { get; }
     public Param? AsioInLeft { get; }
     public Param? AsioInRight { get; }
     public IReadOnlyList<AsioOutRow> AsioOutRows { get; } = [];
@@ -235,6 +300,22 @@ public sealed class Channel : Observable
     public bool ShowAsioOutPatch => AsioOutRows.Count > 0 && _model.IsAsioActive;
     internal void RaisePatch() { Raise(nameof(ShowAsioInPatch)); Raise(nameof(ShowAsioOutPatch)); }
     public Param? Bass { get; }
+    public Param? Karaoke { get; }
+    public Param? Binaural { get; }
+    public Param? PitchEnabled { get; }
+    public Param? NoiseBypass { get; }
+    public IReadOnlyList<MixerSetting> Denoising { get; } = [];
+    public Param? VoicePreset { get; }
+    public IReadOnlyList<string> Voices { get; } = ["Natural", "Warm", "Bright", "Deep", "Light", "Octave down", "Octave up", "Nasal"];
+    public IReadOnlyList<MixerSetting> PitchControls { get; } = [];
+    public Param? Depth { get; }
+    public Param? Height { get; }
+    public IReadOnlyList<string> KaraokeModes { get; } = ["Off", "Remove center", "Keep bass", "Voice range", "Adaptive center"];
+    public IReadOnlyList<MixerSetting> Modulation { get; } = [];
+    public Param? ColorX { get; }
+    public Param? ColorY { get; }
+    public Param? FxX { get; }
+    public Param? FxY { get; }
     public Param? Middle { get; }
     public Param? Treble { get; }
     public Param? Mode { get; }
@@ -445,18 +526,55 @@ public sealed class MixerModel : Observable, IDisposable
     public MixerModel(IEngine engine, IEngineLevels levels, Action startEngine, Action<Action> post)
     {
         (_engine, _levels, _startEngine, _post) = (engine, levels, startEngine, post);
-        _sender = new ValueSender(engine.Set, Failed);
+        _sender = new ValueSender(engine.MoveControl, Failed);
         Strips = Enumerable.Range(0, 8).Select(i => new Channel(this, i < 5 ? ChannelKind.Hardware : ChannelKind.App, i)).ToList();
         Buses = Enumerable.Range(0, 8).Select(i => new Channel(this, ChannelKind.Bus, i)).ToList();
         Channels = [.. Strips, .. Buses];
         Recorder = new RecorderModel(this);
-        AllParams = [.. Channels.SelectMany(c => c.AllParams), .. Recorder.AllParams];
+        Patch = new MixerPatch(Send);
+        Effects = new StudioEffects(Send);
+        NetworkAudio = new NetworkAudio(Send);
+        RemoteGainLimit = new Param("Option.RemoteGainLimit", 0, Send);
+        AllParams = [.. Channels.SelectMany(c => c.AllParams), .. Recorder.AllParams, .. Patch.Parameters, .. Effects.Parameters, .. NetworkAudio.Parameters, RemoteGainLimit];
     }
 
     public IReadOnlyList<Channel> Strips { get; }
     public IReadOnlyList<Channel> Buses { get; }
     public IReadOnlyList<Channel> Channels { get; }
     public RecorderModel Recorder { get; }
+    public MixerPatch Patch { get; }
+    public Param RemoteGainLimit { get; }
+    public async Task RunMacroAsync(string script, CancellationToken cancellation)
+    {
+        await OrderedCallAsync(() =>
+        {
+            MixerScript.Run(_engine, script, stop: cancellation);
+            return true;
+        });
+        _seen = -1;
+        await RefreshAsync();
+    }
+    public StudioEffects Effects { get; }
+    public NetworkStatus? Network { get; private set; }
+    public NetworkAudio NetworkAudio { get; }
+    public Task<System.Text.Json.Nodes.JsonObject> CaptureSceneAsync() => OrderedCallAsync(_engine.CaptureScene);
+
+    public async Task RecallSceneAsync(Scene scene)
+    {
+        await OrderedCallAsync(() =>
+        {
+            _engine.RecallScene(scene.Mix);
+            return true;
+        });
+        _seen = -1;
+        await RefreshAsync();
+    }
+    public Task ConfigureEndpoint(bool output, int index, string name, string address) =>
+        OrderedCallAsync(() =>
+        {
+            _engine.Endpoint(output, index, name, address);
+            return true;
+        });
     public IReadOnlyList<Param> AllParams { get; }
 
     public MixerState State { get => _state; private set { if (Change(ref _state, value)) { Raise(nameof(IsRunning)); Raise(nameof(StateText)); } } }
@@ -570,6 +688,8 @@ public sealed class MixerModel : Observable, IDisposable
     {
         if (State is MixerState.Off or MixerState.Stopped) return;
         _devices = devices;
+        Network = s.Network;
+        Raise(nameof(Network));
         bool all = true;
         if (values != null)
         {
@@ -645,12 +765,48 @@ public sealed class MixerModel : Observable, IDisposable
     private void RaiseListening() { Raise(nameof(Listening)); Raise(nameof(IsListening)); }
 
     /// <summary>Runs one engine call on a worker thread, in order.</summary>
+    internal async Task<ChannelPreset> CaptureAsync(Channel channel, bool eqOnly)
+    {
+        var values = await OrderedCallAsync(() => _engine.GetPreset(channel.Slot, eqOnly ? "eq" : "channel"));
+        return new ChannelPreset(channel.Kind, eqOnly, values);
+    }
+
+    internal async Task RestoreAsync(Channel channel, bool eqOnly, ChannelPreset? preset)
+    {
+        if (preset != null && (preset.Kind != channel.Kind || preset.EqOnly != eqOnly || preset.Settings == null))
+            throw new EngineException("Choose a matching channel type and preset scope.");
+        await OrderedCallAsync(() =>
+        {
+            _engine.ApplyPreset(channel.Slot, eqOnly ? "eq" : "channel", preset?.Settings);
+            return true;
+        });
+        _seen = -1;
+        await RefreshAsync();
+    }
+
+    private async Task<T> OrderedCallAsync<T>(Func<T> call)
+    {
+        await _calls.WaitAsync();
+        try
+        {
+            return await Task.Run(() =>
+            {
+                if (!_sender.Flush(TimeSpan.FromSeconds(3))) throw new EngineException("Mixer controls are still busy.");
+                return call();
+            });
+        }
+        finally { _calls.Release(); }
+    }
+
     internal void Do(Action<IEngine> call)
     {
         Interlocked.Increment(ref _pendingCalls);
+        // Join the queue on the caller's thread. Workers can start in a different order,
+        // which used to let an older device choice undo a newer buffer change.
+        var turn = _calls.WaitAsync();
         _ = Task.Run(async () =>
         {
-            await _calls.WaitAsync().ConfigureAwait(false);
+            await turn.ConfigureAwait(false);
             try { call(_engine); }
             catch (EngineException e) { Failed(e); }
             finally

@@ -62,6 +62,18 @@ impl Controller {
     }
 
     /// Sets by name: `Strip[0].Gain`, `Bus[1].mode.Amix`.
+    /// The automation limit applies to strip and bus faders, including per-bus layers.
+    pub fn set_remote(&mut self, name: &str, value: f32) -> Result<(), ParamError> {
+        use crate::P;
+        if value > 0.0 && self.state.get(P::RemoteGainLimit.id(&[])) != 0.0
+            && let Some(id) = params::find(name)
+            && matches!(params::decode(id).0, P::StripGain | P::BusGain | P::StripLayer)
+        {
+            return Err(ParamError::Range {name: name.into(), value, min: -60.0, max: 0.0});
+        }
+        self.set_by_name(name, value)
+    }
+
     pub fn set_by_name(&mut self, name: &str, value: f32) -> Result<(), ParamError> {
         if let Some(id) = params::find(name) {
             return self.set(id, value);
@@ -88,10 +100,20 @@ impl Controller {
     /// Replaces all settings. On an error the old settings stay.
     pub fn load(&mut self, json: &str) -> Result<(), LoadError> {
         let new = State::from_json(json)?;
+        self.replace_state(new);
+        Ok(())
+    }
+
+    pub fn recall_scene(&mut self, scene: &serde_json::Value) -> Result<(), LoadError> {
+        let new = self.state.recall_scene(scene)?;
+        self.replace_state(new);
+        Ok(())
+    }
+
+    fn replace_state(&mut self, new: State) {
         let changes: Vec<Id> = new.changes_from(&self.state).map(|(id, _)| id).collect();
         self.state = new;
         self.send(changes);
-        Ok(())
     }
 
     fn send(&mut self, ids: Vec<Id>) {

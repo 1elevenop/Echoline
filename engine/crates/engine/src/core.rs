@@ -1,10 +1,11 @@
 //! The running engine: threads, devices and settings.
 
 use crate::asio::AsioController;
-use crate::config::{CrashMarker, DeviceChoice, FIRST_BUS, SLOTS, Saved, SettingsFile, slot_name};
-use crate::graph::{Graph, GraphEnds};
+use crate::config::{CrashMarker, DeviceChoice, FIRST_BUS, SLOTS, Saved, SettingsFile, VbanSaved, slot_name};
+use crate::graph::{Graph, GraphEnds, VBAN_STREAMS};
 use crate::player::Player;
 use crate::recorder::{Recorder, default_folder};
+use crate::vban::Vban;
 use echoline_dsp::Frame;
 use echoline_io::link::LinkStats;
 use echoline_io::time::now;
@@ -122,6 +123,7 @@ impl Shared {
             devices: std::array::from_fn(|i| lock(&self.slots[i].choice).clone()),
             record_folder: None, // `Engine::saved` knows it
             record_prefix: None,
+            vban: VbanSaved::default(),
         }
     }
 
@@ -152,8 +154,10 @@ pub struct Engine {
     virtual_ports: Option<crate::virtual_io::Ports>,
     recorder: Recorder,
     player: Player,
+    vban: Vban,
     record_folder: Mutex<Option<PathBuf>>,
     record_prefix: Mutex<Option<String>>,
+    vban_saved: Mutex<VbanSaved>,
     threads: Vec<JoinHandle<()>>,
     /// The threads to wake when a device choice changes, by slot.
     wake: Vec<Thread>,
@@ -185,11 +189,13 @@ impl Engine {
         }
         let record_folder = Mutex::new(saved.record_folder.take());
         let record_prefix = Mutex::new(saved.record_prefix.take());
+        let vban_saved = Mutex::new(std::mem::take(&mut saved.vban));
         let (shared, mixer) = Shared::new(saved, warning.clone(), marker);
         if cleared_crash {
             shared.dirty.store(true, Release);
         }
-        let (graph, ends, recorder_end, player_end) = Graph::new(mixer);
+        let (graph, mut ends, recorder_end, player_end) = Graph::new(mixer);
+        let vban = Vban::new(std::mem::take(&mut ends.vban_in), std::mem::take(&mut ends.vban_out));
         #[cfg(windows)]
         let (graph, virtual_ports) = {
             let mut graph = graph;
@@ -212,14 +218,17 @@ impl Engine {
             file,
             recorder: Recorder::new(recorder_end),
             player: Player::new(player_end, INTERNAL_RATE),
+            vban,
             record_folder,
             record_prefix,
+            vban_saved,
             threads: vec![],
             wake: vec![],
         };
         e.start_devices(graph, ends)?;
         e.sync_prerecord();
         e.sync_player();
+        e.sync_vban();
         Ok((e, warning))
     }
 
@@ -282,6 +291,17 @@ impl Engine {
         self.wake[slot].unpark();
     }
 
+    /// Reopen the selected audio endpoints while keeping the current mix.
+    pub fn restart_audio(&self) {
+        for (index, slot) in self.shared.slots.iter().enumerate() {
+            if lock(&slot.choice).is_some() {
+                slot.generation.fetch_add(1, Release);
+                self.wake[index].unpark();
+            }
+        }
+        self.shared.touch();
+    }
+
     pub fn asio_control_panel(&self) -> Result<(), String> {
         if self.shared.asio.control_panel() {
             Ok(())
@@ -298,11 +318,13 @@ impl Engine {
             .map_err(|e| e.to_string())?;
         *lock(&self.record_folder) = saved.record_folder;
         *lock(&self.record_prefix) = saved.record_prefix;
+        *lock(&self.vban_saved) = saved.vban;
         for (slot, d) in saved.devices.into_iter().enumerate() {
             if *lock(&self.shared.slots[slot].choice) != d {
                 self.choose(slot, d);
             }
         }
+        self.sync_vban();
         self.shared.touch();
         Ok(())
     }
@@ -311,6 +333,7 @@ impl Engine {
         Saved {
             record_folder: lock(&self.record_folder).clone(),
             record_prefix: lock(&self.record_prefix).clone(),
+            vban: lock(&self.vban_saved).clone(),
             ..self.shared.saved()
         }
     }
@@ -339,6 +362,50 @@ impl Engine {
             s.get(P::RecLoop.id(&[])) != 0.0,
             s.get(P::RecPlayOnLoad.id(&[])) != 0.0,
         );
+    }
+
+    pub(crate) fn network(&self) -> &Vban {
+        &self.vban
+    }
+
+    pub fn sync_vban(&self) {
+        let state = self.shared.control().state().clone();
+        let names = lock(&self.vban_saved).clone();
+        self.vban.sync(
+            &state,
+            &names,
+            self.shared.rate.load(Relaxed),
+            self.shared.block.load(Relaxed) as usize,
+        );
+    }
+
+    pub fn set_vban_endpoint(
+        &self,
+        outgoing: bool,
+        index: usize,
+        name: Option<String>,
+        ip: Option<String>,
+    ) -> Result<(), String> {
+        if index >= VBAN_STREAMS {
+            return Err(format!("VBAN stream index {index} is out of range (0..7)."));
+        }
+        {
+            let mut saved = lock(&self.vban_saved);
+            let slot = if outgoing {
+                &mut saved.outstreams[index]
+            } else {
+                &mut saved.instreams[index]
+            };
+            if let Some(n) = name {
+                slot.name = n;
+            }
+            if let Some(addr) = ip {
+                slot.ip = addr;
+            }
+        }
+        self.sync_vban();
+        self.shared.touch();
+        Ok(())
     }
 
     pub fn player(&self) -> &Player {
@@ -417,6 +484,7 @@ impl Engine {
             "virtualAsio":clients,
             "recorder": recorder,
             "player": self.player.status(),
+            "vban": self.vban.status(),
         })
     }
 
@@ -435,6 +503,7 @@ impl Engine {
             self.shared.control().flush();
             self.sync_prerecord();
             self.sync_player();
+            self.sync_vban();
             each(&self.shared);
             if last_save.elapsed() > Duration::from_secs(1) {
                 last_save = Instant::now();
@@ -463,6 +532,7 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         // While the clock still runs, so that nothing at the end is missing.
+        self.vban.close();
         self.recorder.close();
         self.player.close();
         self.ask_to_stop();
@@ -521,6 +591,7 @@ mod tests {
             devices,
             record_folder: None,
             record_prefix: None,
+            vban: Default::default(),
         }
     }
 

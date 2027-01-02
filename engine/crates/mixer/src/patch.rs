@@ -102,6 +102,12 @@ impl FadeRoute {
 /// Fade state for all 10 hardware-strip ASIO inputs and 5x8 bus ASIO outputs.
 #[derive(Clone, Debug)]
 pub struct AsioPatch {
+    pub fx_inputs: [FadeRoute; 4],
+    pub fx_outputs: [FadeRoute; 4],
+    /// The first four channels carry FX1 L/R and FX2 L/R.
+    pub incoming: Vec<echoline_dsp::Frame>,
+    pub outgoing: Vec<echoline_dsp::Frame>,
+    pub external_frames: usize,
     pub inputs: [FadeRoute; ASIO_INPUTS],
     pub outputs: [[FadeRoute; CHANNELS]; ASIO_BUSES],
 }
@@ -110,6 +116,11 @@ impl AsioPatch {
     pub fn new(rate: f32) -> Self {
         Self {
             inputs: std::array::from_fn(|i| FadeRoute::new(i + 1, rate)),
+            fx_inputs: std::array::from_fn(|_| FadeRoute::new(0, rate)),
+            fx_outputs: std::array::from_fn(|_| FadeRoute::new(0, rate)),
+            incoming: vec![[0.0; CHANNELS]; 512],
+            outgoing: vec![[0.0; CHANNELS]; 512],
+            external_frames: 0,
             outputs: std::array::from_fn(|b| {
                 std::array::from_fn(|c| FadeRoute::new(if b == 0 { c + 1 } else { 0 }, rate))
             }),

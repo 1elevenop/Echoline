@@ -25,6 +25,7 @@ pub mod requests;
 mod security;
 pub mod take;
 pub mod tap;
+pub mod vban;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[cfg(windows)]

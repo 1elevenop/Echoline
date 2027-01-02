@@ -23,3 +23,7 @@ pub mod matrix;
 pub mod multiband;
 pub mod multitap;
 pub mod reverb;
+pub mod voice;
+pub mod spatial;
+pub mod pitch;
+pub mod denoise;

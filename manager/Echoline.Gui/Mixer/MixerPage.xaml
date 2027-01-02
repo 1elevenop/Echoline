@@ -36,7 +36,20 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Text="Mixer" Style="{StaticResource T.H1}" />
+            <Button Content="Mixer ▾" Style="{StaticResource Button.Ghost}" Click="Views_Click" ToolTip="Mixer views and tools">
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="Streamer view" Click="Streamer_Click" />
+                        <MenuItem Header="Scenes" Click="Scenes_Click" />
+                        <MenuItem Header="Macro buttons" Click="Macros_Click" />
+                        <MenuItem Header="MIDI mapping" Click="Midi_Click" />
+                        <MenuItem Header="Studio effects" Click="Effects_Click" />
+                        <MenuItem Header="Network audio" Click="Network_Click" />
+                        <Separator />
+                        <MenuItem Header="Mixer options" Click="Options_Click" />
+                    </ContextMenu>
+                </Button.ContextMenu>
+            </Button>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="20,6,12,0" VerticalAlignment="Center">
                 <Ellipse Width="7" Height="7" VerticalAlignment="Center">
                     <Ellipse.Style>

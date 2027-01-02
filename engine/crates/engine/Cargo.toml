@@ -12,6 +12,7 @@ echoline-dsp.workspace = true
 echoline-io.workspace = true
 echoline-mixer.workspace = true
 echoline-record.workspace = true
+echoline-vban.workspace = true
 rtrb = "0.3"
 serde_json = { version = "1", features = ["preserve_order"] }
 

@@ -4,10 +4,14 @@
 # Adds the cables "Eng A" and "Eng B" and removes them at the end. Nothing is installed on this PC.
 #
 #   .\tools\engine-in-vm.ps1 [-Seconds 60]
+#   .\tools\engine-in-vm.ps1 -Endurance   # four 15-minute runs, exclusive A1 at 128 frames under load
 #
 # Report: out\vm\last-engine-report.txt
 #Requires -RunAsAdministrator
-param([string]$VMName = 'VCable-Test', [ValidateRange(5, 3600)][int]$Seconds = 15)
+[CmdletBinding(DefaultParameterSetName = 'Routing')]
+param([string]$VMName = 'VCable-Test',
+      [Parameter(ParameterSetName = 'Routing')][ValidateRange(5, 1194)][int]$Seconds = 15,
+      [Parameter(ParameterSetName = 'Endurance', Mandatory)][switch]$Endurance)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Import-Module Hyper-V
@@ -36,8 +40,10 @@ try {
     }
     if (-not $id) { throw 'The new cable has no device ID.' }
     Start-Sleep 10        # Windows builds the endpoints
-    $cmd = "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:ENG_A_ID='$id'; & C:\vcable\engine-check.ps1 -Seconds $Seconds; exit `$LASTEXITCODE`""
-    $r = Invoke-Command -Session $session -ArgumentList $cmd, $user, (200 + 5 * $Seconds) {
+    $options = if ($Endurance) { '-Endurance' } else { "-Seconds $Seconds" }
+    $limit = if ($Endurance) { 3900 } else { 200 + 5 * $Seconds }
+    $cmd = "-NoProfile -ExecutionPolicy Bypass -Command `"`$env:ENG_A_ID='$id'; & C:\vcable\engine-check.ps1 $options; exit `$LASTEXITCODE`""
+    $r = Invoke-Command -Session $session -ArgumentList $cmd, $user, $limit {
         param($a, $u, $limit)
         # Called directly: Windows PowerShell loses the quotes in $a when it starts another powershell.exe.
         Set-ExecutionPolicy -Scope Process Bypass -Force

@@ -10,6 +10,7 @@ pub mod control;
 pub mod meters;
 pub mod mix;
 pub mod params;
+mod preset;
 pub mod patch;
 pub mod state;
 

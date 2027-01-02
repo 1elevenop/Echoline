@@ -82,6 +82,29 @@ public class MixerModelTests
     }
 
     [Fact]
+    public async Task Dynamics_and_composite_patch_follow_the_engine()
+    {
+        var e = new FakeEngine();
+        e.Values["Strip[4].Comp.Ratio"] = 4;
+        e.Values["Patch.composite[7]"] = 34;
+        using var m = Make(e);
+        await m.StartAsync();
+        Assert.Equal(4, m.Strips[4].Compressor.Single(x => x.Caption == "Ratio").Param.Value);
+        Assert.Empty(m.Strips[5].NoiseGate);
+        Assert.Equal(35, m.Patch.Sources.Count);
+        Assert.Equal(34, m.Patch.Outputs[7].Source.Index);
+        Assert.Same(m.Buses[0].Patch, m.Buses[7].Patch);
+        m.Strips[4].NoiseGate.Single(x => x.Caption == "Hold").Param.Value = 250;
+        m.Buses[6].LookAhead.On = true;
+        m.Strips[7].LookAhead.On = true;
+        m.Patch.Outputs[7].Source.Index = 11;
+        WaitFor(() => e.Values.GetValueOrDefault("Patch.composite[7]") == 11);
+        Assert.Equal(250, e.Values["Strip[4].Gate.Hold"]);
+        Assert.Equal(1, e.Values["Option.LimTypeOut[6]"]);
+        Assert.Equal(1, e.Values["Option.LimTypeIn[7]"]);
+    }
+
+    [Fact]
     public async Task Start_reads_values_labels_and_devices()
     {
         var e = new FakeEngine();
@@ -328,6 +351,25 @@ public class OutputTests
         m.Buses[1].OutputDelay!.Value = 3;
         Assert.False(m.Buses[1].DelayDiffers);
         WaitFor(() => e.Values.GetValueOrDefault("Bus[1].EQ.channel[4].Delay") == 3);
+    }
+
+    [Fact]
+    public async Task Rapid_buffer_changes_reach_the_device_in_order()
+    {
+        var (e, m) = await Start();
+        using var model = m;
+        var strip = m.Strips[3];
+        strip.Device = new DeviceItem("mic", "Mic");
+        for (int i = 0; i < 20; i++)
+        {
+            strip.BufferIndex = 1;
+            strip.BufferIndex = 3;
+        }
+        List<string> Calls() => e.Log.Where(line => line.StartsWith("open Strip[3]")).ToList();
+        WaitFor(() => Calls().Count == 41);
+        Assert.Equal("open Strip[3] mic False", Calls()[0]);
+        Assert.Equal(Enumerable.Repeat(new[] { "open Strip[3] mic False 3 ms", "open Strip[3] mic False 10 ms" }, 20)
+                               .SelectMany(pair => pair), Calls().Skip(1));
     }
 
     [Fact]
@@ -645,6 +687,40 @@ public class EngineClientTests
                          m.AllParams.Select(p => (p.Name, p.Value)));
             // Every parameter that the page can change is accepted by the engine.
             foreach (var p in m.AllParams) c.Set(p.Name, p.Value);
+            var snapshot = await m.Strips[0].CaptureAsync(false);
+            Assert.Equal(8, c.Status().Network!.Instreams.Length);
+            Assert.Equal(8, c.Status().Network!.Outstreams.Length);
+            await m.ConfigureEndpoint(true, 7, "Studio", "localhost");
+            var scene = await m.CaptureSceneAsync();
+            c.Set("Strip[2].Gain", -9);
+            await m.RecallSceneAsync(new Scene("Default", "", 0, scene));
+            Assert.Equal(0, c.Get(["Strip[2].Gain"])[0]);
+            await m.Strips[1].RestoreAsync(false, snapshot);
+            Assert.Equal(snapshot.Settings, (await m.Strips[1].CaptureAsync(false)).Settings);
+            await m.Strips[1].RestoreAsync(false, null);
+            await Assert.ThrowsAsync<EngineException>(() => m.Buses[0].RestoreAsync(false, snapshot));
+
+            // Read the highest channel and band over the pipe and compare the plotted peak.
+            m.Selected = m.Buses[7];
+            var eq = m.Selected.Eq!;
+            eq.ChannelIndex = 7;
+            await m.RefreshAsync();
+            Assert.True(eq.Ready, m.Message);
+            var band = eq.Bands[5];
+            c.Set(band.Frequency.Name, 200);
+            c.Set(band.Gain.Name, 6);
+            c.Set(band.Enabled.Name, 1);
+            await m.RefreshAsync();
+            Assert.Equal(301, eq.Curve.Length);
+            Assert.Equal(6, eq.Curve[100], 2);
+            c.Set(eq.Memory.Name, 1);
+            await m.RefreshAsync();
+            Assert.False(band.Enabled.On);
+            Assert.Equal(0, eq.Curve[100]);
+            m.Selected = m.Strips[0];
+            await m.RefreshAsync();
+            Assert.True(m.Selected.Eq!.Ready, m.Message);
+            m.Selected = null;
 
             c.SetRecordingPrefix("Live");
             Assert.Equal("Live", c.Status().Recorder?.Prefix);

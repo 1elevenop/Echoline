@@ -41,9 +41,8 @@ public sealed record PlayerState(string State, string? File, double Position, do
 
 public sealed record EngineStatus(long Changes, int Rate, bool InternalClock, string? Problem,
                                   IReadOnlyDictionary<string, string> Labels, IReadOnlyList<SlotState> Devices,
-                                  RecorderState? Recorder = null, PlayerState? Player = null,
+                                RecorderState? Recorder = null, PlayerState? Player = null, NetworkStatus? Network = null,
                                   IReadOnlyList<VirtualClient>? VirtualAsio = null);
-
 public sealed record VirtualClient(int Device, uint Pid, int Frames, int Delay, long Late);
 
 /// <summary>The commands of echoline-engine.exe that the app uses (docs/ROADMAP-MIXER.md, "Engine commands").</summary>
@@ -54,6 +53,12 @@ public interface IEngine
     double[] Get(IReadOnlyList<string> names);
     double[] EqCurve(string slot, int channel);
     void Set(string name, double value);
+    void MoveControl(string name, double value) => Set(name, value);
+    JsonObject CaptureScene() => throw new EngineException("Scenes require the mixer engine.");
+    void RecallScene(JsonObject mix) => throw new EngineException("Scenes require the mixer engine.");
+    void Endpoint(bool output, int index, string name, string address) => throw new EngineException("Network audio requires the engine.");
+    Dictionary<string, float> GetPreset(string slot, string scope) => throw new EngineException("Presets require the mixer engine.");
+    void ApplyPreset(string slot, string scope, Dictionary<string, float>? settings) => throw new EngineException("Presets require the mixer engine.");
     void Label(string slot, string text);
     /// <summary>No device ID = no device; no period = the shortest buffer that the device allows.</summary>
     void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null);
@@ -118,11 +123,11 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
                 (long)r["changes"]!, (int)r["rate"]!, (string?)r["clock"] == "internal", (string?)r["problem"],
                 r["labels"]!.AsObject().ToDictionary(l => l.Key, l => (string)l.Value!),
                 r["devices"]!.AsArray().Select(d => new SlotState((string)d!["slot"]!, (string)d["id"]!, (bool)d["exclusive"]!,
-                    (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"],
-                    (bool?)d["asio"] ?? false, (int?)d["asioRate"], (int?)d["asioFrames"])).ToList(),
-                rec, play,
+                (string)d["state"]!, (double)d["latencyMs"]!, (long)d["dropouts"]!, (double?)d["periodMs"],
+                (bool?)d["asio"] ?? false, (int?)d["asioRate"], (int?)d["asioFrames"])).ToList(),
+                rec, play, r["vban"]?.Deserialize<NetworkStatus>(NetworkStatus.Options),
                 r["virtualAsio"]?.AsArray().Select(c => new VirtualClient((int)c!["device"]!, (uint)c["pid"]!,
-                    (int)c["frames"]!, (int)c["delay"]!, (long)c["late"]!)).ToList());
+                (int)c["frames"]!, (int)c["delay"]!, (long)c["late"]!)).ToList());
         });
     }
 
@@ -154,6 +159,22 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
     }
 
     public void Set(string name, double value) => Ask("set", ("name", name), ("value", value));
+    public void MoveControl(string name, double value) => Ask("fader", ("name", name), ("value", value));
+    public JsonObject CaptureScene()
+    {
+        var r = Ask("scene");
+        return Read(() => r["mix"]!.DeepClone().AsObject());
+    }
+    public void RecallScene(JsonObject mix) => Ask("scene", ("mix", mix.DeepClone()));
+    public void Endpoint(bool output, int index, string name, string address) =>
+        Ask("vban", ("direction", output ? "out" : "in"), ("index", index), ("name", name), ("ip", address));
+    public Dictionary<string, float> GetPreset(string slot, string scope)
+    {
+        var r = Ask("preset", ("slot", slot), ("scope", scope));
+        return Read(() => r["settings"]!.Deserialize<Dictionary<string, float>>() ?? throw new EngineException("Empty preset."));
+    }
+    public void ApplyPreset(string slot, string scope, Dictionary<string, float>? settings) =>
+        Ask("preset", ("slot", slot), ("scope", scope), ("settings", JsonSerializer.SerializeToNode(settings)));
     public void Label(string slot, string text) => Ask("label", ("slot", slot), ("text", text));
     public void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null)
     {
@@ -170,6 +191,7 @@ public sealed class EngineClient(string? pipeName = null, TimeSpan? timeout = nu
     public void PlayerAction(string action) => Ask("player", ("action", action));
     public void PlayerSeek(string time) => Ask("player", ("goto", time));
     public void Stop() => Ask("stop");
+    public void RestartAudio() => Ask("restart");
 
     private JsonObject Ask(string verb, params (string Key, JsonNode? Value)[] fields) => Ask(verb, ConnectMs, fields);
 

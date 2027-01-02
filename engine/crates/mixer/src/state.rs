@@ -82,6 +82,8 @@ impl Default for State {
         // A new mixer makes sound: every strip and the player play on the main output.
         for i in 0..STRIPS {
             s.values[usize::from(P::StripBus.id(&[i, 0]))] = 1.0;
+            s.values[usize::from(P::VbanInRoute.id(&[i]))] = i as f32;
+            s.values[usize::from(P::VbanOutRoute.id(&[i]))] = i as f32;
         }
         s.values[usize::from(P::RecBus.id(&[0]))] = 1.0;
         // Default ASIO patch: hardware strips take inputs 1-10; A1 takes outputs 1-8.
@@ -144,6 +146,24 @@ impl State {
         match p {
             P::StripComp => self.comp_knob(i, value, &mut changed),
             P::StripGate => self.gate_knob(i, value, &mut changed),
+            P::StripColorX => self.put(P::StripColor.id(&[i]), value * 12.0, &mut changed),
+            P::StripColor => self.put(P::StripColorX.id(&[i]), value / 12.0, &mut changed),
+            P::StripFxX | P::StripFxY => {
+                let x = self.get(P::StripFxX.id(&[i])) + 0.5;
+                let wet = self.get(P::StripFxY.id(&[i]));
+                self.put(P::StripChorus.id(&[i]), wet * (1.0 - x), &mut changed);
+                self.put(P::StripPhaser.id(&[i]), wet * x, &mut changed);
+            }
+            P::PitchRecall => {
+                let preset = [
+                    [0.0, 0.0, 0.0, 0.0], [-3.0, -3.0, -2.0, -1.0], [3.0, 2.0, 3.0, 4.0],
+                    [-7.0, -5.0, -5.0, -4.0], [7.0, 6.0, 4.0, 5.0], [-12.0, -8.0, -6.0, -4.0],
+                    [12.0, 8.0, 7.0, 6.0], [0.0, -5.0, 5.0, 7.0],
+                ][value as usize];
+                for (p, v) in [P::PitchShift, P::PitchLow, P::PitchMid, P::PitchHigh].into_iter().zip(preset) {
+                    self.put(p.id(&[i]), v, &mut changed);
+                }
+            }
             P::StripEqAb | P::BusEqAb | P::ReverbAb | P::DelayAb if old != value => {
                 let by_index = matches!(p, P::StripEqAb | P::BusEqAb);
                 for id in 0..self.values.len() as Id {
@@ -262,6 +282,34 @@ impl State {
         serde_json::to_string_pretty(&v).expect("plain JSON values")
     }
 
+    /// A scene recalls the mix and both EQ memories. Local device patches, the
+    /// monitor, file transports and network state belong to the running session.
+    pub fn scene(&self) -> Value {
+        let mut value: Value = serde_json::from_str(&self.to_json()).expect("mixer JSON");
+        for key in ["params", "other"] {
+            value[key].as_object_mut().unwrap().retain(|name, _| scene_field(name));
+        }
+        value
+    }
+
+    pub fn recall_scene(&self, scene: &Value) -> Result<Self, LoadError> {
+        let mut state = Self::from_json(&scene.to_string())?;
+        for key in ["params", "other"] {
+            for name in object(scene, key)?.keys() {
+                if !scene_field(name) {
+                    return Err(LoadError::Bad(name.clone()));
+                }
+            }
+        }
+        for id in 0..params::count() as Id {
+            if !scene_field(&params::name(id)) {
+                state.values[id as usize] = self.values[id as usize];
+                state.other[id as usize] = self.other[id as usize];
+            }
+        }
+        Ok(state)
+    }
+
     /// Reads a file made by [`State::to_json`]. On any error nothing is changed: the caller keeps its state.
     pub fn from_json(text: &str) -> Result<Self, LoadError> {
         let v: Value = serde_json::from_str(text).map_err(|e| LoadError::NotJson(e.to_string()))?;
@@ -314,6 +362,13 @@ impl State {
 }
 
 /// The shortest decimal that reads back as the same f32 (0.1, not 0.10000000149).
+fn scene_field(name: &str) -> bool {
+    (name.starts_with("Strip[") || name.starts_with("Bus[") || name.starts_with("Fx.")
+          || name.starts_with("Option.LimType") || name.starts_with("Patch.composite[")
+        || matches!(name, "Option.InternalFx" | "Option.OutLimiter" | "Patch.PostFaderComposite"))
+        && !name.ends_with(".Monitor")
+}
+
 fn number(x: f32) -> Value {
     json!(x.to_string().parse::<f64>().expect("a number"))
 }
@@ -388,6 +443,22 @@ mod tests {
         assert!(err(&file(1, r#""Strip[9].Gain": 0"#)).contains("no parameter"));
         assert!(err(r#"{"kind":"echoline-mixer","version":1}"#).contains("params"));
         assert!(err(&file(1, "").replace(r#""labels":{}"#, r#""labels":{"Strip[8]":"x"}"#)).contains("Strip[8]"));
+    }
+
+    #[test]
+    fn effects_pads_and_voice_presets_update_the_selected_input() {
+        let mut s = State::default();
+        set(&mut s, "Strip[3].Color_x", 0.25);
+        assert_eq!(get(&s, "Strip[3].Color"), 3.0);
+        set(&mut s, "Strip[3].fx_y", 0.8);
+        set(&mut s, "Strip[3].fx_x", -0.5);
+        assert_eq!(get(&s, "Strip[3].Chorus"), 0.8);
+        assert_eq!(get(&s, "Strip[3].Phaser"), 0.0);
+        set(&mut s, "Strip[3].Pitch.RecallPreset", 6.0);
+        assert_eq!(get(&s, "Strip[3].Pitch.PitchValue"), 12.0);
+        assert_eq!(get(&s, "Strip[0].Pitch.PitchValue"), 0.0);
+        assert_eq!(get(&s, "Strip[2].Pan_y"), 0.5);
+        assert_eq!(get(&s, "Strip[5].Pan_y"), 0.0);
     }
 
     #[test]

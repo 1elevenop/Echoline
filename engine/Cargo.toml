@@ -16,6 +16,7 @@ echoline-io = { path = "crates/io" }
 echoline-mixer = { path = "crates/mixer" }
 echoline-record = { path = "crates/record" }
 echoline-testkit = { path = "crates/testkit" }
+echoline-vban = { path = "crates/vban" }
 windows = "0.101"
 
 [workspace.lints.clippy]

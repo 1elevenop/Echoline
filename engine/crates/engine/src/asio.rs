@@ -898,6 +898,7 @@ mod tests {
             devices,
             record_folder: None,
             record_prefix: None,
+            vban: Default::default(),
         };
         let (s, mixer) = Shared::new(saved, None, CrashMarker::none());
         let (graph, _ends, _rec, _player) = Graph::new(mixer);

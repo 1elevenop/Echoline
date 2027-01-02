@@ -42,6 +42,7 @@ dependencies = [
  "echoline-mixer",
  "echoline-record",
  "echoline-testkit",
+ "echoline-vban",
  "rtrb",
  "serde_json",
  "windows",
@@ -79,6 +80,14 @@ dependencies = [
 [[package]]
 name = "echoline-testkit"
 version = "0.1.0"
+
+[[package]]
+name = "echoline-vban"
+version = "0.1.0"
+dependencies = [
+ "echoline-dsp",
+ "echoline-testkit",
+]
 
 [[package]]
 name = "equivalent"

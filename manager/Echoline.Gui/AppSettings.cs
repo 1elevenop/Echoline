@@ -16,6 +16,9 @@ public sealed class AppSettings
     public bool MixerOn { get; set; }
     /// <summary>The Mixer page was opened before, so <see cref="MixerOn"/> is the user's own choice.</summary>
     public bool MixerWasOpened { get; set; }
+    public bool PinMixer { get; set; }
+    public bool LockWindow { get; set; }
+    public int VolumeBus { get; set; } = -1;
     /// <summary>A click on a fader moves it to the mouse at once.</summary>
     public bool FadersJump { get; set; }
     /// <summary>Asks GitHub once a day whether a newer Echoline is out (Updater).</summary>

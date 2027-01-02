@@ -1,10 +1,13 @@
 //! Which device belongs to which strip and bus, and the settings file.
 
+use crate::graph::VBAN_STREAMS;
 use crate::recorder::{check_folder, check_prefix};
 use echoline_mixer::State;
+use echoline_vban::StreamName;
 use serde_json::{Map, Value, json};
 use std::fs::{self, File};
 use std::io::{self, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 const FILE_KIND: &str = "echoline-engine";
@@ -107,6 +110,112 @@ impl DeviceChoice {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VbanEndpoint {
+    pub name: String,
+    pub ip: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VbanSaved {
+    pub instreams: [VbanEndpoint; VBAN_STREAMS],
+    pub outstreams: [VbanEndpoint; VBAN_STREAMS],
+}
+
+pub fn check_vban_name(v: &Value) -> Result<String, String> {
+    let s = v.as_str().ok_or("VBAN stream name must be text.")?.trim();
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    StreamName::new(s)
+        .map(|n| n.as_str().to_string())
+        .map_err(|_| "VBAN stream name must be 1 to 16 ASCII characters.".to_string())
+}
+
+pub fn check_vban_ip(v: &Value) -> Result<String, String> {
+    let s = v.as_str().ok_or("VBAN IP address must be text.")?.trim();
+    if s.is_empty() {
+        return Ok(String::new());
+    }
+    s.parse::<IpAddr>()
+        .map(|ip| ip.to_string())
+        .map_err(|_| format!("'{s}' is not a valid IP address."))
+}
+
+/// Incoming filters use literal addresses. Only outgoing streams resolve DNS names.
+pub fn check_vban_destination(v: &Value) -> Result<String, String> {
+    if let Ok(ip) = check_vban_ip(v) {
+        return Ok(ip);
+    }
+    let host = v.as_str().ok_or("Expected a destination host.")?.trim();
+    if host.len() > 253
+        || !host.bytes().any(|c| c.is_ascii_alphabetic())
+        || !host.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+    {
+        return Err("Invalid destination host name.".into());
+    }
+    Ok(host.to_ascii_lowercase())
+}
+
+impl VbanSaved {
+    fn is_empty(&self) -> bool {
+        self.instreams
+            .iter()
+            .chain(&self.outstreams)
+            .all(|e| e.name.is_empty() && e.ip.is_empty())
+    }
+
+    fn to_json(&self) -> Value {
+        let pack = |list: &[VbanEndpoint; VBAN_STREAMS]| -> Map<String, Value> {
+            list.iter()
+                .enumerate()
+                .filter(|(_, e)| !e.name.is_empty() || !e.ip.is_empty())
+                .map(|(i, e)| (i.to_string(), json!({ "name": e.name, "ip": e.ip })))
+                .collect()
+        };
+        json!({
+            "instreams": pack(&self.instreams),
+            "outstreams": pack(&self.outstreams),
+        })
+    }
+
+    fn from_json(v: &Value) -> Result<Self, String> {
+        let mut out = Self::default();
+        let obj = v.as_object().ok_or("'vban' must be an object.")?;
+        for (key, target) in [("instreams", &mut out.instreams), ("outstreams", &mut out.outstreams)] {
+            if let Some(entries) = obj.get(key) {
+                let entries = entries
+                    .as_object()
+                    .ok_or_else(|| format!("'vban.{key}' must be an object."))?;
+                for (idx_str, item) in entries {
+                    let idx: usize = idx_str
+                        .parse()
+                        .ok()
+                        .filter(|&i| i < VBAN_STREAMS)
+                        .ok_or_else(|| format!("Invalid VBAN stream index '{idx_str}'."))?;
+                    let item = item.as_object().ok_or("VBAN stream entry must be an object.")?;
+                    let name = match item.get("name") {
+                        Some(n) => check_vban_name(n)?,
+                        None => String::new(),
+                    };
+                    let ip = match item.get("ip") {
+                        Some(i) if key == "outstreams" => check_vban_destination(i)?,
+                        Some(i) => check_vban_ip(i)?,
+                        None => String::new(),
+                    };
+                    target[idx] = VbanEndpoint { name, ip };
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 /// Everything the engine remembers.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
@@ -116,6 +225,7 @@ pub struct Saved {
     pub record_folder: Option<PathBuf>,
     /// Text placed before the date in recording file names.
     pub record_prefix: Option<String>,
+    pub vban: VbanSaved,
 }
 
 impl Saved {
@@ -137,6 +247,9 @@ impl Saved {
         }
         if !rec.is_empty() {
             v["recorder"] = Value::Object(rec);
+        }
+        if !self.vban.is_empty() {
+            v["vban"] = self.vban.to_json();
         }
         serde_json::to_string_pretty(&v).expect("plain JSON values")
     }
@@ -168,11 +281,16 @@ impl Saved {
             Some(p) => check_prefix(p)?,
             None => None,
         };
+        let vban = match v.get("vban") {
+            Some(vb) => VbanSaved::from_json(vb)?,
+            None => VbanSaved::default(),
+        };
         Ok(Self {
             state,
             devices,
             record_folder,
             record_prefix,
+            vban,
         })
     }
 }

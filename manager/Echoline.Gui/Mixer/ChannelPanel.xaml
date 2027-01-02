@@ -39,6 +39,25 @@
 
             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Margin="0,4,0,8">
                 <StackPanel Margin="16,0,12,8">
+                    <StackPanel.Resources>
+                        <DataTemplate x:Key="Detail">
+                            <m:ParamRow Caption="{Binding Caption}" Param="{Binding Param}" Minimum="{Binding Minimum}"
+                                        Maximum="{Binding Maximum}" DefaultValue="{Binding DefaultValue}" Step="{Binding Step}" />
+                        </DataTemplate>
+                    </StackPanel.Resources>
+                    <Expander Header="Channel presets" Margin="0,8,0,4" ToolTip="Includes the active EQ memory. Device selection, routing, monitoring and recording stay local.">
+                        <StackPanel x:Name="PresetActions">
+                            <CheckBox x:Name="OnlyEq" Content="Equalizer only · active memory" Margin="0,6" />
+                            <UniformGrid Columns="2">
+                                <Button Content="Copy" Click="Copy_Click" />
+                                <Button Content="Paste" Click="Paste_Click" />
+                                <Button Content="Save" Click="Save_Click" />
+                                <Button Content="Load" Click="Load_Click" />
+                            </UniformGrid>
+                            <Button Content="Reset to defaults" Click="Reset_Click" />
+                            <TextBlock x:Name="PresetResult" TextWrapping="Wrap" Style="{StaticResource T.Muted}" />
+                        </StackPanel>
+                    </Expander>
                     <!-- device -->
                     <ui:Caps Text="Device" Style="{StaticResource Part}" Margin="0,10,0,6" />
                     <ComboBox ItemsSource="{Binding DeviceItems}" SelectedItem="{Binding Device}" DisplayMemberPath="Name"
@@ -79,6 +98,8 @@
                         <ui:Caps Text="Equalizer" Style="{StaticResource Part}" />
                         <m:EqPanel DataContext="{Binding Eq}" />
                     </StackPanel>
+                    <CheckBox Content="5 ms look-ahead limiter" IsChecked="{Binding LookAhead.On}" Margin="0,10,0,4"
+                              ToolTip="Off uses the fast limiter. Look-ahead adds 5 ms of latency per stage." />
                     <!-- microphone or line input -->
                     <StackPanel Visibility="{Binding IsHardware, Converter={StaticResource Visible}}">
                         <ui:Caps Text="Sound" Style="{StaticResource Part}" />
@@ -86,6 +107,50 @@
                             <m:ParamKnob Caption="Gate" Param="{Binding Gate}" />
                             <m:ParamKnob Caption="Compressor" Param="{Binding Comp}" />
                         </UniformGrid>
+                        <Expander Header="Noise reduction · 10 ms" Margin="0,8,0,0">
+                            <StackPanel>
+                                <CheckBox Content="Bypass noise reduction" IsChecked="{Binding NoiseBypass.On}" Margin="0,6" />
+                                <ItemsControl ItemsSource="{Binding Denoising}" ItemTemplate="{StaticResource Detail}" />
+                                <TextBlock Text="Amount 0 bypasses the delay. Raise threshold for louder background noise." TextWrapping="Wrap" Style="{StaticResource T.Muted}" />
+                            </StackPanel>
+                        </Expander>
+                        <Expander Header="Color and modulation" Margin="0,8,0,0">
+                            <StackPanel>
+                                <m:PositionPad Horizontal="{Binding ColorX}" Vertical="{Binding ColorY}" StartY="0.5"
+                                               LeftText="Warm" RightText="Bright" TopText="Presence" BottomText="Scoop"
+                                               AutomationProperties.Name="Tone and presence" />
+                                <m:PositionPad Horizontal="{Binding FxX}" Vertical="{Binding FxY}"
+                                               LeftText="Chorus" RightText="Phaser" TopText="Wet" BottomText="Dry"
+                                               AutomationProperties.Name="Chorus and phaser" />
+                                <ItemsControl ItemsSource="{Binding Modulation}" ItemTemplate="{StaticResource Detail}" />
+                            </StackPanel>
+                        </Expander>
+                        <Expander Header="Voice changer · semitones" Margin="0,8,0,0">
+                            <StackPanel>
+                                <CheckBox Content="Enable voice changer" IsChecked="{Binding PitchEnabled.On}" Margin="0,6" />
+                                <ComboBox ItemsSource="{Binding Voices}" SelectedIndex="{Binding VoicePreset.Index}" AutomationProperties.Name="Voice preset" />
+                                <ItemsControl ItemsSource="{Binding PitchControls}" ItemTemplate="{StaticResource Detail}" />
+                                <TextBlock Style="{StaticResource T.Muted}" TextWrapping="Wrap" Text="Low, middle and high shape the three formants. Mix ranges from dry (−100) to wet (+100)." />
+                            </StackPanel>
+                        </Expander>
+                        <Expander Header="3D position · headphones" Margin="0,8,0,0">
+                            <StackPanel>
+                                <CheckBox Content="Binaural position" IsChecked="{Binding Binaural.On}" Margin="0,4"
+                                          ToolTip="Places this input as one sound source. Use headphones to hear the position." />
+                                <m:ParamRow Caption="Left-right" Param="{Binding PanX}" Minimum="-0.5" Maximum="0.5" Step="0.01" />
+                                <m:ParamRow Caption="Back-front" Param="{Binding Depth}" Minimum="0" Maximum="1" DefaultValue="0.5" Step="0.01" />
+                                <m:ParamRow Caption="Height" Param="{Binding Height}" Minimum="-0.5" Maximum="0.5" Step="0.01" />
+                            </StackPanel>
+                        </Expander>
+                        <Expander Header="Gate details · dB and ms" Margin="0,8,0,0">
+                            <ItemsControl ItemsSource="{Binding NoiseGate}" ItemTemplate="{StaticResource Detail}" />
+                        </Expander>
+                        <Expander Header="Compressor details · dB and ms" Margin="0,8,0,0">
+                            <StackPanel>
+                                <ItemsControl ItemsSource="{Binding Compressor}" ItemTemplate="{StaticResource Detail}" />
+                                <CheckBox Content="Automatic make-up gain" IsChecked="{Binding MakeUp.On}" />
+                            </StackPanel>
+                        </Expander>
                         <ui:Caps Text="Effects" Style="{StaticResource Part}" />
                         <UniformGrid Rows="1">
                             <m:ParamKnob Caption="Reverb" Param="{Binding Reverb}" />
@@ -98,6 +163,15 @@
                                           ToolTip="On: the fader also changes the effect." AutomationProperties.Name="Delay after the fader" />
                         </UniformGrid>
                         <StackPanel Visibility="{Binding ShowAsioInPatch, Converter={StaticResource Visible}}">
+                            <ui:Caps Text="External sends" Style="{StaticResource Part}" />
+                            <UniformGrid Rows="1">
+                                <m:ParamKnob Caption="FX 1" Param="{Binding Fx1}" />
+                                <m:ParamKnob Caption="FX 2" Param="{Binding Fx2}" />
+                            </UniformGrid>
+                            <UniformGrid Rows="1">
+                                <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding PostFx1.On}" Content="After fader" AutomationProperties.Name="FX 1 after fader" />
+                                <ToggleButton Style="{DynamicResource Mini}" IsChecked="{Binding PostFx2.On}" Content="After fader" AutomationProperties.Name="FX 2 after fader" />
+                            </UniformGrid>
                             <ui:Caps Text="ASIO® input patch" Style="{StaticResource Part}" />
                             <Grid Margin="0,2,0,0">
                                 <TextBlock Text="Left" Style="{StaticResource SwitchRow}" />
@@ -149,6 +223,8 @@
                         <m:ParamRow Caption="Bass" Param="{Binding Bass}" Minimum="-12" Maximum="12" />
                         <m:ParamRow Caption="Middle" Param="{Binding Middle}" Minimum="-12" Maximum="12" />
                         <m:ParamRow Caption="Treble" Param="{Binding Treble}" Minimum="-12" Maximum="12" />
+                        <ui:Caps Text="Karaoke · stereo" Style="{StaticResource Part}" />
+                        <ComboBox ItemsSource="{Binding KaraokeModes}" SelectedIndex="{Binding Karaoke.Index}" AutomationProperties.Name="Vocal reduction" />
                         <ui:Caps Text="Channels" Style="{StaticResource Part}" />
                         <ComboBox ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding Mode.Index}" AutomationProperties.Name="Channel mode" />
                         <Grid Margin="0,8,0,0">
@@ -186,6 +262,23 @@
                                       ToolTip="A1 plays only this bus until you switch it off. The other outputs do not change." />
                         <ui:Caps Text="Channels" Style="{StaticResource Part}" />
                         <ComboBox ItemsSource="{Binding ModeNames}" SelectedIndex="{Binding Mode.Index}" AutomationProperties.Name="Bus mode" />
+                        <Expander Header="Composite routing · all buses" DataContext="{Binding Patch}" Margin="0,8,0,0">
+                            <StackPanel>
+                                <CheckBox Content="Take inputs after fader" IsChecked="{Binding AfterFader.On}" Margin="0,6" />
+                                <ItemsControl ItemsSource="{Binding Outputs}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,2">
+                                                <TextBlock Width="54" Text="{Binding Label}" VerticalAlignment="Center" />
+                                                <ComboBox ItemsSource="{Binding DataContext.Sources, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                          SelectedIndex="{Binding Source.Index}" AutomationProperties.Name="{Binding Label}" />
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Expander>
+                        <CheckBox Content="Limit all outputs" IsChecked="{Binding Patch.OutputLimiter.On}" Margin="0,8,0,0" />
                         <ComboBox ItemsSource="{Binding MonoNames}" SelectedIndex="{Binding Mono.Index}" Margin="0,8,0,0" AutomationProperties.Name="Stereo or mono" />
                         <ui:Caps Text="Level" Style="{StaticResource Part}" />
                         <m:ParamRow Caption="Limit" Param="{Binding Limit}" Minimum="-20" Maximum="0" />
@@ -199,6 +292,11 @@
                             <m:ParamKnob Caption="Delay" Param="{Binding Delay}" />
                         </UniformGrid>
                         <StackPanel Visibility="{Binding ShowAsioOutPatch, Converter={StaticResource Visible}}">
+                            <ui:Caps Text="External ASIO returns" Style="{StaticResource Part}" />
+                            <UniformGrid Rows="1">
+                                <m:ParamKnob Caption="FX 1" Param="{Binding Fx1}" />
+                                <m:ParamKnob Caption="FX 2" Param="{Binding Fx2}" />
+                            </UniformGrid>
                             <ui:Caps Text="ASIO® output patch" Style="{StaticResource Part}" />
                             <ItemsControl ItemsSource="{Binding AsioOutRows}" Focusable="False">
                                 <ItemsControl.ItemTemplate>

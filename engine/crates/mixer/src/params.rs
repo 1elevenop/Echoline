@@ -84,6 +84,28 @@ families! {
     CompKnee: "Strip[].Comp.Knee", 0, &[5], Float, 0.0, 1.0, 0.5, "";
     CompMakeUp: "Strip[].Comp.MakeUp", 0, &[5], Bool, 0.0, 1.0, 1.0, "";
     StripGate: "Strip[].Gate", 0, &[5], Float, 0.0, 10.0, 0.0, "";
+    StripColor: "Strip[].Color", 0, &[5], Float, -6.0, 6.0, 0.0, "dB";
+    StripColorX: "Strip[].Color_x", 0, &[5], Float, -0.5, 0.5, 0.0, "";
+    StripColorY: "Strip[].Color_y", 0, &[5], Float, 0.0, 1.0, 0.5, "";
+    StripFxX: "Strip[].fx_x", 0, &[5], Float, -0.5, 0.5, 0.0, "";
+    StripFxY: "Strip[].fx_y", 0, &[5], Float, 0.0, 1.0, 0.0, "";
+    StripChorus: "Strip[].Chorus", 0, &[5], Float, 0.0, 1.0, 0.0, "";
+    StripPhaser: "Strip[].Phaser", 0, &[5], Float, 0.0, 1.0, 0.0, "";
+    StripModRate: "Strip[].ModRate", 0, &[5], Float, 0.05, 8.0, 0.5, "Hz";
+    StripKaraoke: "Strip[].Karaoke", 5, &[3], Int, 0.0, 4.0, 0.0, "";
+    StripSpatial: "Strip[].Binaural", 0, &[5], Bool, 0.0, 1.0, 0.0, "";
+    PitchOn: "Strip[].Pitch.On", 0, &[5], Bool, 0.0, 1.0, 0.0, "";
+    NoiseAmount: "Strip[].Denoiser", 0, &[5], Float, 0.0, 10.0, 0.0, "";
+    NoiseThreshold: "Strip[].Denoiser.Threshold", 0, &[5], Float, 0.0, 10.0, 5.0, "";
+    NoiseBypass: "Strip[].Denoiser.Bypass", 0, &[5], Bool, 0.0, 1.0, 0.0, "";
+    PitchMix: "Strip[].Pitch.DryWet", 0, &[5], Float, -100.0, 100.0, 100.0, "%";
+    PitchShift: "Strip[].Pitch.PitchValue", 0, &[5], Float, -12.0, 12.0, 0.0, "st";
+    PitchLow: "Strip[].Pitch.LoFormant", 0, &[5], Float, -12.0, 12.0, 0.0, "st";
+    PitchMid: "Strip[].Pitch.MedFormant", 0, &[5], Float, -12.0, 12.0, 0.0, "st";
+    PitchHigh: "Strip[].Pitch.HiFormant", 0, &[5], Float, -12.0, 12.0, 0.0, "st";
+    PitchRecall: "Strip[].Pitch.RecallPreset", 0, &[5], Int, 0.0, 7.0, 0.0, "";
+    StripDepth: "Strip[].Pan_y", 0, &[5], Float, 0.0, 1.0, 0.5, "";
+    StripHeight: "Strip[].Pan_z", 0, &[5], Float, -0.5, 0.5, 0.0, "";
     GateThreshold: "Strip[].Gate.Threshold", 0, &[5], Float, -60.0, -10.0, -60.0, "dB";
     GateDamping: "Strip[].Gate.Damping", 0, &[5], Float, -60.0, -10.0, -60.0, "dB";
     GateSidechain: "Strip[].Gate.BPSidechain", 0, &[5], Float, 0.0, 4000.0, 0.0, "Hz";
@@ -99,8 +121,12 @@ families! {
     StripCellQ: "Strip[].EQ.channel[].cell[].q", 0, &[5, 2, 6], Float, 0.1, 100.0, 1.0, "";
     SendReverb: "Strip[].Reverb", 0, &[5], Float, 0.0, 10.0, 0.0, "";
     SendDelay: "Strip[].Delay", 0, &[5], Float, 0.0, 10.0, 0.0, "";
+    SendFx1: "Strip[].Fx1", 0, &[5], Float, 0.0, 10.0, 0.0, "";
+    SendFx2: "Strip[].Fx2", 0, &[5], Float, 0.0, 10.0, 0.0, "";
     PostReverb: "Strip[].PostReverb", 0, &[5], Bool, 0.0, 1.0, 1.0, "";
     PostDelay: "Strip[].PostDelay", 0, &[5], Bool, 0.0, 1.0, 1.0, "";
+    PostFx1: "Strip[].PostFx1", 0, &[5], Bool, 0.0, 1.0, 1.0, "";
+    PostFx2: "Strip[].PostFx2", 0, &[5], Bool, 0.0, 1.0, 1.0, "";
     BusGain: "Bus[].Gain", 0, &[8], Float, -60.0, 12.0, 0.0, "dB";
     BusMute: "Bus[].Mute", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
     BusMono: "Bus[].Mono", 0, &[8], Int, 0.0, 2.0, 0.0, "";
@@ -119,6 +145,8 @@ families! {
     BusCellQ: "Bus[].EQ.channel[].cell[].q", 0, &[8, 8, 6], Float, 0.1, 100.0, 1.0, "";
     ReturnReverb: "Bus[].ReturnReverb", 0, &[8], Float, 0.0, 10.0, 0.0, "";
     ReturnDelay: "Bus[].ReturnDelay", 0, &[8], Float, 0.0, 10.0, 0.0, "";
+    ReturnFx1: "Bus[].ReturnFx1", 0, &[8], Float, 0.0, 10.0, 0.0, "";
+    ReturnFx2: "Bus[].ReturnFx2", 0, &[8], Float, 0.0, 10.0, 0.0, "";
     ReverbOn: "Fx.Reverb.On", 0, &[], Bool, 0.0, 1.0, 1.0, "";
     ReverbAb: "Fx.Reverb.AB", 0, &[], Int, 0.0, 1.0, 0.0, "";
     // echoline_dsp::reverb::preset_name gives the names.
@@ -166,6 +194,8 @@ families! {
     C5Mute: "Fx.C5.Band[].Mute", 0, &[5], Bool, 0.0, 1.0, 0.0, "";
     InternalFx: "Option.InternalFx", 0, &[], Int, 0.0, 1.0, 0.0, "";
     PatchAsio: "Patch.asio[]", 0, &[10], Int, 0.0, 64.0, 0.0, "";
+    PatchFxSend: "Patch.FxSend[]", 0, &[4], Int, 0.0, 64.0, 0.0, "";
+    PatchFxReturn: "Patch.FxReturn[]", 0, &[4], Int, 0.0, 64.0, 0.0, "";
     PatchOutA1: "Patch.OutA1[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
     PatchOutA2: "Patch.OutA2[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
     PatchOutA3: "Patch.OutA3[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
@@ -176,6 +206,7 @@ families! {
     LimTypeIn: "Option.LimTypeIn[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     LimTypeOut: "Option.LimTypeOut[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     OutLimiter: "Option.OutLimiter", 0, &[], Bool, 0.0, 1.0, 1.0, "";
+    RemoteGainLimit: "Option.RemoteGainLimit", 0, &[], Bool, 0.0, 1.0, 0.0, "";
     // The recorder reads these at its next start.
     RecArmStrip: "Recorder.ArmStrip[]", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
     RecArmBus: "Recorder.ArmBus[]", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
@@ -198,6 +229,18 @@ families! {
     RecBus: "Recorder.{bus}", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
     RecLoop: "Recorder.mode.Loop", 0, &[], Bool, 0.0, 1.0, 0.0, "";
     RecPlayOnLoad: "Recorder.mode.PlayOnLoad", 0, &[], Bool, 0.0, 1.0, 0.0, "";
+    VbanEnable: "vban.Enable", 0, &[], Bool, 0.0, 1.0, 0.0, "";
+    VbanInOn: "vban.instream[].on", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    VbanInPort: "vban.instream[].port", 0, &[8], Int, 1.0, 65535.0, 6980.0, "";
+    VbanInQuality: "vban.instream[].quality", 0, &[8], Int, 0.0, 4.0, 1.0, "";
+    VbanInRoute: "vban.instream[].route", 0, &[8], Int, 0.0, 7.0, 0.0, "";
+    VbanOutOn: "vban.outstream[].on", 0, &[8], Bool, 0.0, 1.0, 0.0, "";
+    VbanOutPort: "vban.outstream[].port", 0, &[8], Int, 1.0, 65535.0, 6980.0, "";
+    VbanOutQuality: "vban.outstream[].quality", 0, &[8], Int, 0.0, 4.0, 1.0, "";
+    VbanOutRoute: "vban.outstream[].route", 0, &[8], Int, 0.0, 7.0, 0.0, "";
+    VbanOutSr: "vban.outstream[].sr", 0, &[8], Int, 11025.0, 96000.0, 48000.0, "Hz";
+    VbanOutChannel: "vban.outstream[].channel", 0, &[8], Int, 1.0, 8.0, 2.0, "";
+    VbanOutBit: "vban.outstream[].bit", 0, &[8], Int, 16.0, 24.0, 16.0, "bit";
 }
 
 pub const BUS_NAMES: [&str; 8] = ["A1", "A2", "A3", "A4", "A5", "B1", "B2", "B3"];
@@ -388,6 +431,9 @@ mod tests {
         assert_eq!(find("Bus[7].EQ.channel[7].cell[5].q"), Some(P::BusCellQ.id(&[7, 7, 5])));
         assert_eq!(find_mode("Bus[2].mode.LFEOnly"), Some((P::BusMode.id(&[2]), 12.0)));
         assert_eq!(find_mode("Strip[2].Gain.Amix"), None);
+        let vban = find("vban.Enable").unwrap();
+        assert_eq!(vban, P::VbanEnable.id(&[]));
+        assert_eq!(P::VbanEnable.family().default, 0.0);
     }
 
     #[test]

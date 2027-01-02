@@ -22,9 +22,25 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M11.10 | Built: "Listen to this bus on A1" (`Bus[].Monitor`, not saved), delay per output, buffer size per device (3-20 ms), setting "Faders jump to the mouse" | Real devices |
 | M11.11 | Built: package, installer, uninstaller, update check. CI builds and checks a package. No release yet. | Update from the published 1.2.1 to a newer release (`tools/upgrade-in-vm.ps1`), once there is one. `installer-in-vm.ps1` passed on 2026-12-27. |
 | M11.12 | Ran in the VM on 2026-12-27 (`676cf77`): sound passes through the engine and both cables in all 4 modes, but with dropouts | The dropouts: see below |
+| M12.1-12.5 | ASIO device controls, 64-channel patch, three virtual devices, test host and installer code integrated. The standalone host loaded the DLL directly. | VM installer, upgrade and uninstall, real interface, DAW and endurance gates in [the ASIO plan](PLAN-M12-ASIO.md) |
 | M13.1-13.6 | Built: WAV/BWF/AIFF/MP3 writers, disk thread with a 10 s buffer, arm switches, start/stop/pause, one file per track or one mixed file, pre-record buffer, stop timer, prefix, file sample rate, player (WAV/RF64/AIFF/MP3/Media Foundation, seek, loop, gain, play-on-load), Recorder & Player panel + channel arm buttons ([design](superpowers/specs/2026-12-27-m13-recorder-design.md)). | Passed the eight-track test and shared-device round trip. See M13 for test conditions. |
-| M14.1-14.8 | Audio part built (`engine/crates/dsp`, `mixer`) | EQ window, tuning by ear, copy/paste/reset |
-| M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Windows for them in the app, tap-tempo button, tuning by ear |
+| M14.1 | Six-band EQ and independent A/B memories tested through the mixer at 128 frames. All seven filter types have response tests. | Listening check with real devices |
+| M14.2 | Channel panel has six bands, a frequency graph and A/B selection on hardware inputs and buses. Each bus channel has its own trim and delay. The app and engine test checks a 6 dB peak and a bank change. | Check the controls on screen and listen on real devices |
+| M14.3-14.8 | DSP, channel controls and presets integrated. EQ-only recall preserves the fader. | Verify all control ranges, channel transfers and reset behavior. Tune by ear. |
+| M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Check effect controls and tap tempo against the engine and tune by ear |
+| M16 | Voice DSP and controls integrated. Tests cover denoising, modulation, karaoke and voice presets. | Check isolation, latency and sound on devices. |
+| M17 | Scenes, macros, MIDI mapping, streamer controls and mixer CLI integrated. Scene recall and script timing have automated coverage. | Check physical MIDI devices, triggers and remote workflows. |
+| M18.1 | Built (`engine/crates/vban`): clean-room VBAN protocol codec, fuzz tests, `vban.Enable` parameter (default off), no firewall changes | See the transport and message checks below |
+| M18.2 | Built (`engine/crates/engine/src/vban.rs`, `graph.rs`, `mixer`): 8 in / 8 out UDP audio streams, 1-8 ch, 16/24-bit, 11-96 kHz, 5 quality levels, error lights; tested over UDP loopback | Test with a second endpoint, verify broadcast and ping, finish password streams |
+
+## Consolidation checks (2027-01-02, Windows x64)
+
+The local integration uses `m14-eq` at `12a26646cb16` as its parent. It keeps the newer recorder, effects, network and manager changes. The EQ editor now waits for A/B writes and discards stale responses. The band selector displays the band number.
+
+- **Build and software tests.** The engine, CLI and WPF manager built in the isolated checkout and in the main folder. Ring and cable simulation passed. The release Rust workspace reported 200 passes in each checkout. The two sound-device tests return early without their opt-in variables. The ASIO linker emitted LNK4104 for the two COM exports. The standalone ASIO host passed 100 lifecycles and 4096 sample-exact loopback frames in each checkout. No host registration.
+- **Manager.** 189 of 196 tests reported passing with `ECHOLINE_ENGINE` set. The six service pipe server failures and one service command round trip also failed on the original M14 snapshot. Windows denied creation of additional pipe instances in this session. Rerun them under the service test account or an administrator token. The focused run passed 22/22, including live EQ recall and the first read after a bank change. Release ZIP and Internet checks were opt-in and were not exercised. Preview generated 58 images, including both mixer themes.
+- **Network.** UDP audio loopback, error indicators, persistence, explicit message senders and rate/quality checks passed. After an initial timeout, the packet-gap test now waits for the receiver to bind. All five network tests passed four more times in isolation and three more times in the destination. The app includes stream settings and discovery on open ports.
+- **Open checks.** Hyper-V denied access to VCable-Test. VM cable routing, signed install/upgrade/removal, real-device playback and recording, external network interoperability, DAW operation and the one-hour run remain open. Earlier VM measurements below describe older builds.
 
 **VM runs, 2026-12-27** (`fef6e2b` and `676cf77`; reports on the PC in `out\pc-report` and `out\vm`):
 - **CI:** all checks of `676cf77` passed.
@@ -41,7 +57,7 @@ Next, in this order:
 1. Run `engine-in-vm.ps1` again (elevated) with the fixed engine. Dropouts from the VM's pauses can remain; in the two exclusive runs, the count of `Bus[0]` must stay small after a miss, not reach thousands. A count of 0 proves nothing.
 2. VM pauses: cause found (above). Run timing tests only with no build and no busy browser page on this PC. The user decides whether to turn on the other processor cores. Then run `latency-in-vm.ps1` and `latency-in-vm.ps1 -PeriodMs 3` again, with `pauses-in-vm.ps1` before them.
 3. Done 2026-12-27: `tools\installer-in-vm.ps1` passed, 27 of 27 checks (install, repair, unattended update, uninstall; the update and the uninstaller stop a running engine). Built from `d6362b6` plus the uncommitted engine changes of that day. Not proven: that an update replaces the engine file, because the test installs and updates from the same files.
-4. Real devices and real apps with the user; then a 1-hour run (`engine-in-vm.ps1 -Seconds 900`, four runs of 15 minutes) and the gate of M11.
+4. Real devices and real apps with the user. Run `tools/engine-in-vm.ps1 -Endurance` in elevated PowerShell after the short routing check. It measures four 15-minute windows with one CPU worker in the guest. A1 must report 144 frames (3 ms, the cable's minimum exclusive period) at 48 kHz. Check the dropout counts and the gate of M11. Device buffer times in the report are separate from measured end-to-end latency.
 
 ## Decisions by the user (2026-12-27)
 
@@ -257,6 +273,7 @@ Each step is one small pull request. Each milestone ends with something usable, 
 | `devices` | | `devices`: `id`, `name`, `input`, `default` |
 | `open` | `slot` (`Strip[0]`, `Bus[0]`), `id` or null, `exclusive`, `periodMs` | |
 | `get`, `set` | `name`, `value` (table below) | `value` |
+| `eq` | `slot` (hardware strip or bus), `channel` (zero-based) | `db` has 301 filter response samples from 20 Hz to 20 kHz, 100 per decade, before bypass, trim and delay |
 | `label` | `slot`, `text` | |
 | `save`, `load` | `settings` | `settings` |
 | `status` | | `rate`, `clock`, `frames`, `devices` with `state`, `latencyMs`, `dropouts`, `periodMs` |

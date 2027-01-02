@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     public MainWindow(AppSettings settings)
     {
         Settings = settings;
+        Topmost = settings.PinMixer;
         InitializeComponent();
         CableList.ItemsSource = _rows;
         FitToScreen();
@@ -105,6 +106,25 @@ public partial class MainWindow : Window
     /// <summary>Windows sends WM_DEVICECHANGE / DBT_DEVNODES_CHANGED to every window when a device comes, goes or changes.</summary>
     private IntPtr OnMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
+        // Block only user-initiated move and resize. Windows can still reposition
+        // the app when a display goes away, and the tray can still restore it.
+        if (Settings.LockWindow && msg == 0x0112 && (wParam.ToInt32() & 0xfff0) is 0xf000 or 0xf010)
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+        if (msg == 0x0319 && _mixer is { IsRunning: true } model && Settings.VolumeBus is >= 0 and < 8)
+        {
+            int command = (int)((lParam.ToInt64() >> 16) & 0xfff);
+            if (command is 8 or 9 or 10)
+            {
+                var channel = model.Buses[Settings.VolumeBus];
+                if (command == 8) channel.Mute.On = !channel.Mute.On;
+                else channel.Gain.Value = Math.Clamp(channel.Gain.Value + (command == 10 ? 1 : -1), -60, 12);
+                handled = true;
+                return new IntPtr(1);
+            }
+        }
         if (msg == 0x0219 && wParam == 7)
         {
             _deviceTimer.Stop();
@@ -398,6 +418,13 @@ public partial class MainWindow : Window
         };
         _mixerPage.Status += (text, ok, working) => Status(text, ok, working);
         _mixerPage.PowerChanged += SetMixerPower;
+        _mixerPage.OptionsRequested += () =>
+        {
+            var window = new MixerOptionsWindow(Settings, model, Preview) { Owner = this };
+            if (window.ShowDialog() != true) return;
+            Topmost = Settings.PinMixer;
+            SaveSettings();
+        };
         MixerHost.Content = _mixerPage;
         // The first visit turns the mixer on; after that the user's choice counts.
         if (Preview || !Settings.MixerWasOpened) SetMixerPower(true);

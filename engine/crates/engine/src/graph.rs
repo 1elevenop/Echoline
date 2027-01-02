@@ -66,18 +66,34 @@ impl<T> SlotEnd<T> {
     }
 }
 
+/// Number of VBAN incoming and outgoing streams.
+pub const VBAN_STREAMS: usize = 8;
+
+pub struct VbanInSlot {
+    pub strip: usize,
+    pub link: LinkReader,
+}
+
+pub struct VbanOutSlot {
+    pub bus: usize,
+    pub link: LinkWriter,
+}
+
 pub struct Graph {
     pub mixer: Mixer,
     inputs: [Slot<LinkReader>; STRIPS],
     /// Buses A2-A5 and B1-B3. A1 (index 0) is the clock's own output.
     outputs: [Slot<LinkWriter>; BUSES],
+    vban_in: [Slot<VbanInSlot>; VBAN_STREAMS],
+    vban_out: [Slot<VbanOutSlot>; VBAN_STREAMS],
     recorder: Slot<Tap>,
     player: Slot<PlayerReader>,
+    from: Vec<Vec<Frame>>,
+    to: Vec<Vec<Frame>>,
+    vban_buf: Vec<Frame>,
     player_buf: Vec<Frame>,
     #[cfg(windows)]
     pub virtual_io: Option<crate::virtual_io::Virtual>,
-    from: Vec<Vec<Frame>>,
-    to: Vec<Vec<Frame>>,
     scratch: Vec<f32>,
     asio_out: Vec<Vec<f32>>,
     taps: Taps,
@@ -86,6 +102,8 @@ pub struct Graph {
 pub struct GraphEnds {
     pub inputs: Vec<SlotEnd<LinkReader>>,
     pub outputs: Vec<SlotEnd<LinkWriter>>,
+    pub vban_in: Vec<SlotEnd<VbanInSlot>>,
+    pub vban_out: Vec<SlotEnd<VbanOutSlot>>,
 }
 
 impl Graph {
@@ -95,6 +113,8 @@ impl Graph {
         let mut ends = GraphEnds {
             inputs: vec![],
             outputs: vec![],
+            vban_in: vec![],
+            vban_out: vec![],
         };
         let inputs = std::array::from_fn(|_| {
             let (s, e) = slot();
@@ -106,19 +126,32 @@ impl Graph {
             ends.outputs.push(e);
             s
         });
+        let vban_in = std::array::from_fn(|_| {
+            let (s, e) = slot();
+            ends.vban_in.push(e);
+            s
+        });
+        let vban_out = std::array::from_fn(|_| {
+            let (s, e) = slot();
+            ends.vban_out.push(e);
+            s
+        });
         let silent = || vec![vec![[0.0; CHANNELS]; PIECE]; STRIPS];
         (
             Self {
                 mixer,
                 inputs,
                 outputs,
+                vban_in,
+                vban_out,
                 recorder,
                 player,
+                from: silent(),
+                to: silent(),
+                vban_buf: vec![[0.0; CHANNELS]; PIECE],
                 player_buf: vec![[0.0; CHANNELS]; PIECE],
                 #[cfg(windows)]
                 virtual_io: None,
-                from: silent(),
-                to: silent(),
                 scratch: vec![0.0; PIECE],
                 asio_out: vec![vec![0.0; PIECE]; MAX_ASIO_CHANNELS],
                 taps: Taps::new(PIECE),
@@ -132,6 +165,8 @@ impl Graph {
     fn update_slots(&mut self) {
         self.inputs.iter_mut().for_each(Slot::update);
         self.outputs.iter_mut().for_each(Slot::update);
+        self.vban_in.iter_mut().for_each(Slot::update);
+        self.vban_out.iter_mut().for_each(Slot::update);
         self.recorder.update();
         self.player.update();
     }
@@ -143,14 +178,25 @@ impl Graph {
         if let Some(v) = &mut self.virtual_io {
             v.receive(&mut self.from, n);
         }
-        let input: [&[Frame]; STRIPS] = std::array::from_fn(|i| &self.from[i][..n]);
-        let mut it = self.to.iter_mut();
-        let mut output: [&mut [Frame]; BUSES] =
-            std::array::from_fn(|_| &mut it.next().expect("one buffer per bus")[..n]);
+        for slot in &mut self.vban_in {
+            if let Some(vin) = &mut slot.now {
+                vin.link.read(&mut self.vban_buf[..n], *time);
+                let dst = &mut self.from[vin.strip][..n];
+                for (d, s) in dst.iter_mut().zip(&self.vban_buf[..n]) {
+                    for c in 0..CHANNELS {
+                        d[c] += s[c];
+                    }
+                }
+            }
+        }
         let player = match &mut self.player.now {
             Some(p) => p.read(&mut self.player_buf[..n]).then_some(&self.player_buf[..n]),
             None => None,
         };
+        let input: [&[Frame]; STRIPS] = std::array::from_fn(|i| &self.from[i][..n]);
+        let mut it = self.to.iter_mut();
+        let mut output: [&mut [Frame]; BUSES] =
+            std::array::from_fn(|_| &mut it.next().expect("one buffer per bus")[..n]);
         let taps = self.recorder.now.is_some().then_some(&mut self.taps);
         self.mixer.process_with_player(&input, player, &mut output, taps);
         #[cfg(windows)]
@@ -161,6 +207,11 @@ impl Graph {
             tap.push(&self.taps, &self.to, n, rate as u32);
         }
         *time += n as f64 / rate;
+        for slot in &mut self.vban_out {
+            if let Some(vout) = &mut slot.now {
+                vout.link.write(&self.to[vout.bus][..n], *time);
+            }
+        }
         for (slot, x) in self.outputs.iter_mut().zip(&self.to) {
             if let Some(link) = &mut slot.now {
                 link.write(&x[..n], *time);
@@ -219,7 +270,7 @@ impl Graph {
         let out_count = outputs.len().min(MAX_ASIO_CHANNELS);
         let mut at = 0;
         while at < frames {
-            let n = PIECE.min(frames - at);
+            let n = PIECE.min(frames - at).min(self.mixer.asio_patch_mut().incoming.len());
             self.mixer.sync_changes();
             let patch = self.mixer.asio_patch_mut();
             for (i, (slot, x)) in self.inputs.iter_mut().zip(&mut self.from).enumerate() {
@@ -245,6 +296,23 @@ impl Graph {
                     }
                 }
             }
+            patch.external_frames = n;
+            patch.incoming[..n].fill([0.0; CHANNELS]);
+            for (c, route) in patch.fx_inputs.iter_mut().enumerate() {
+                route.drive(&mut self.scratch[..n], |ch, off, gain| {
+                    let Some(src) = inputs.get(ch - 1) else { return };
+                    let bps = src.sample.bytes();
+                    let length = gain.map_or(n, |g| g.len());
+                    let bytes = &src.bytes[(at + off) * bps..(at + off + length) * bps];
+                    let part = &mut patch.incoming[off..off + length];
+                    read_channel(src.sample, bytes, part, c);
+                    if let Some(g) = gain {
+                        for (frame, &k) in part.iter_mut().zip(g) {
+                            frame[c] *= k;
+                        }
+                    }
+                });
+            }
             self.mix_and_send(n, &mut time, rate);
             for buf in &mut self.asio_out[..out_count] {
                 buf[..n].fill(0.0);
@@ -268,6 +336,15 @@ impl Graph {
                         }
                     });
                 }
+            }
+            for (c, route) in patch.fx_outputs.iter_mut().enumerate() {
+                route.drive(&mut self.scratch[..n], |ch, off, gain| {
+                    let Some(dst) = self.asio_out[..out_count].get_mut(ch - 1) else { return };
+                    let length = gain.map_or(n, |g| g.len());
+                    for k in 0..length {
+                        dst[off + k] += patch.outgoing[off + k][c] * gain.map_or(1.0, |g| g[k]);
+                    }
+                });
             }
             for (ch, out) in outputs.iter_mut().enumerate() {
                 let bps = out.sample.bytes();
@@ -395,6 +472,49 @@ mod tests {
         no_alloc(|| g.process(&mut out, 0.0, rate));
         assert!(control.eof_seen.load(std::sync::atomic::Ordering::Acquire));
         assert!(!control.playing.load(std::sync::atomic::Ordering::Acquire));
+    }
+
+    #[test]
+    fn external_returns_use_their_own_channels_without_a_digital_feedback_path() {
+        use echoline_io::format::Sample;
+        let (mut controller, mixer) = create(State::default(), 48000.0);
+        for (name, value) in [
+            ("Strip[0].A1", 0.0),
+            ("Strip[1].A1", 0.0),
+            ("Strip[2].A1", 0.0),
+            ("Strip[0].Fx1", 10.0),
+            ("Strip[0].Fx2", 10.0),
+            ("Strip[0].PostFx1", 0.0),
+            ("Strip[0].Gain", -60.0),
+            ("Bus[0].ReturnFx1", 10.0),
+            ("Patch.FxSend[0]", 3.0),
+            ("Patch.FxSend[1]", 4.0),
+            ("Patch.FxSend[2]", 5.0),
+            ("Patch.FxReturn[0]", 3.0),
+            ("Patch.FxReturn[1]", 4.0),
+            ("Patch.FxReturn[2]", 5.0),
+            ("Patch.FxReturn[3]", 64.0),
+        ] {
+            controller.set_by_name(name, value).unwrap();
+        }
+        let (mut g, _ends, _rec, _player) = Graph::new(mixer);
+        let samples = [0.25_f32, -0.125, 0.2, -0.3, 0.9];
+        let n = 1213;
+        let raw = samples.map(|x| x.to_le_bytes().repeat(n));
+        let inputs = raw.each_ref().map(|bytes| ChannelIn { sample: Sample::Float32, bytes });
+        let mut data = vec![vec![0u8; n * 4]; 5];
+        let mut outputs: Vec<_> = data.iter_mut().map(|bytes| ChannelOut { sample: Sample::Float32, bytes }).collect();
+        no_alloc(|| g.process_channels(&inputs, &mut outputs, n, 0.025, 48000.0));
+        for (buf, want) in data.iter().zip([0.2, -0.3, 0.25, -0.125, 0.0]) {
+            for word in buf[4 * 650..].chunks_exact(4) {
+                let got = f32::from_le_bytes(word.try_into().unwrap());
+                assert!((got - want).abs() < 0.0001, "{got} vs {want}");
+            }
+        }
+        // Switching the clock back to shared mode cannot replay the last ASIO return.
+        let mut silence = [[0.0; 8]; 256];
+        no_alloc(|| g.process(&mut silence, 0.05, 48000.0));
+        assert!(silence[220..].iter().flatten().all(|v| v.abs() < 1e-5));
     }
 
     #[test]
@@ -673,5 +793,43 @@ mod tests {
             steady_step
         );
         assert!((tone(&channel(&got[600..], 0), 500.0, rate) - 0.25).abs() < 0.002);
+    }
+
+    #[test]
+    fn vban_slots_pass_audio_without_allocating() {
+        let rate = 48000.0;
+        let (mut c, mixer) = create(State::default(), 48000.0);
+        c.set_by_name("Strip[0].A1", 0.0).unwrap();
+        c.set_by_name("Strip[3].A1", 1.0).unwrap();
+        c.set_by_name("Strip[0].A2", 1.0).unwrap();
+        let (mut g, mut ends, _recorder, _player) = Graph::new(mixer);
+        let (mut vban_tx_in, vban_rx_in) = link(rate, rate, 600);
+        let (vban_tx_out, mut vban_rx_out) = link(rate, rate, 600);
+        assert!(ends.vban_in[0].send(Some(VbanInSlot {
+            strip: 3,
+            link: vban_rx_in,
+        })));
+        assert!(ends.vban_out[0].send(Some(VbanOutSlot {
+            bus: 1,
+            link: vban_tx_out,
+        })));
+        let (mut strip0_w, strip0_r) = link(rate, rate, 600);
+        assert!(ends.inputs[0].send(Some(strip0_r)));
+
+        let x = on_channels(&sine(1000.0, 0.25, rate, 48000), &[0, 1]);
+        let (mut a1, mut a2_vban) = (vec![], vec![]);
+        for (k, block) in x.as_chunks::<480>().0.iter().enumerate() {
+            let t = (k + 1) as f64 * 0.01;
+            vban_tx_in.write(block, t);
+            strip0_w.write(block, t);
+            let mut out = [[0.0; 8]; 480];
+            no_alloc(|| g.process(&mut out, t, rate));
+            a1.extend(out);
+            let mut vout = [[0.0; 8]; 480];
+            vban_rx_out.read(&mut vout, t + 0.01);
+            a2_vban.extend(vout);
+        }
+        assert!((tone(&channel(&a1[24000..], 0), 1000.0, rate) - 0.25).abs() < 0.002);
+        assert!((tone(&channel(&a2_vban[24000..], 1), 1000.0, rate) - 0.25).abs() < 0.002);
     }
 }

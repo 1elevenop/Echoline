@@ -19,6 +19,10 @@ use echoline_dsp::matrix::{self, BusMode, Matrix, MatrixStage};
 use echoline_dsp::multiband::{BandSettings, Multiband};
 use echoline_dsp::multitap::{DelaySettings, MultiTap, TapSettings};
 use echoline_dsp::reverb::Reverb;
+use echoline_dsp::voice::{Karaoke, Modulation};
+use echoline_dsp::spatial::Headphones;
+use echoline_dsp::pitch::Pitch;
+use echoline_dsp::denoise::Denoiser;
 use echoline_dsp::{CHANNELS, Frame};
 use rtrb::Consumer;
 use std::sync::Arc;
@@ -50,12 +54,19 @@ impl Taps {
 
 /// Processing that only hardware strips have.
 struct Voice {
+    noise: Denoiser,
+    pitch: Pitch,
+    spatial: Headphones,
+    enabled: bool,
+    height: f32,
+    modulation: Modulation,
     gate: Gate,
     comp: Compressor,
     eq: Eq<2>,
 }
 
 struct Strip {
+    karaoke: Option<Karaoke>,
     voice: Option<Voice>,
     tone: ToneControl,
     tools: MatrixStage,
@@ -74,9 +85,9 @@ struct Strip {
     /// Fader and mute without a submix, for the meter and the post-fader patch.
     fader: Ramp,
     /// Reverb and delay: the knob, "post fader", and the gains of the two ways.
-    fx_knob: [f32; 2],
-    fx_post: [bool; 2],
-    fx_send: [[Ramp; 2]; 2],
+    fx_knob: [f32; 4],
+    fx_post: [bool; 4],
+    fx_send: [[Ramp; 2]; 4],
 }
 
 struct Bus {
@@ -91,7 +102,7 @@ struct Bus {
     gain: f32,
     mute: bool,
     limit_db: f32,
-    fx_return: [Ramp; 2],
+    fx_return: [Ramp; 4],
     /// How much of this bus A1 plays instead of its own mix.
     listen: Ramp,
 }
@@ -104,7 +115,7 @@ struct Effects {
     /// 0 = delay, 1 = compressor.
     use_multiband: Ramp,
     /// Inputs, then outputs, of this piece: reverb, delay or compressor.
-    block: [Block; 2],
+    block: [Block; 4],
     spare: Block,
 }
 
@@ -176,11 +187,18 @@ impl Mixer {
         let strips = (0..STRIPS)
             .map(|i| Strip {
                 voice: (i < HARDWARE_STRIPS).then(|| Voice {
+                    modulation: Modulation::new(rate),
+                    spatial: Headphones::new(rate),
+                    pitch: Pitch::new(rate),
+                    noise: Denoiser::new(rate),
+                    enabled: false,
+                    height: 0.0,
                     gate: Gate::new(rate),
                     comp: Compressor::new(rate),
                     eq: Eq::new(rate),
                 }),
                 tone: ToneControl::new(rate),
+                karaoke: (i >= HARDWARE_STRIPS).then(|| Karaoke::new(rate)),
                 tools: MatrixStage::new(rate),
                 limiter: Limiter::new(rate),
                 gain: 0.0,
@@ -194,9 +212,9 @@ impl Mixer {
                 pan: (0.0, 0.0),
                 send: [Ramp::new(0.0, rate); BUSES],
                 fader: Ramp::new(0.0, rate),
-                fx_knob: [0.0; 2],
-                fx_post: [true; 2],
-                fx_send: [[Ramp::new(0.0, rate); 2]; 2],
+                fx_knob: [0.0; 4],
+                fx_post: [true; 4],
+                fx_send: [[Ramp::new(0.0, rate); 2]; 4],
             })
             .collect();
         let buses = (0..=OWN_A1)
@@ -212,7 +230,7 @@ impl Mixer {
                 gain: 0.0,
                 mute: false,
                 limit_db: 0.0,
-                fx_return: [Ramp::new(0.0, rate); 2],
+                fx_return: [Ramp::new(0.0, rate); 4],
                 listen: Ramp::new(0.0, rate),
             })
             .collect();
@@ -230,7 +248,7 @@ impl Mixer {
                 delay: MultiTap::new(rate),
                 multiband: Multiband::new(rate),
                 use_multiband: Ramp::new(0.0, rate),
-                block: [SILENT; 2],
+                block: [SILENT; 4],
                 spare: SILENT,
             }),
             patch: [0; CHANNELS],
@@ -254,7 +272,8 @@ impl Mixer {
 
     /// The delay of the look-ahead limiters in use, from strip `strip` to bus `bus`.
     pub fn latency_frames(&self, strip: usize, bus: usize) -> usize {
-        self.strips[strip].limiter.latency_frames() + self.buses[bus].limiter.latency_frames()
+        let voice = self.strips[strip].voice.as_ref().map_or(0, |v| v.noise.latency_frames());
+        voice + self.strips[strip].limiter.latency_frames() + self.buses[bus].limiter.latency_frames()
     }
 
     /// Applies queued parameter changes before reading direct ASIO input channels.
@@ -314,7 +333,7 @@ impl Mixer {
             } else {
                 false
             };
-            self.effects(n);
+            self.effects(at, n);
             let [a1, rest @ ..] = &mut *outputs;
             for (b, out) in rest.iter_mut().enumerate() {
                 self.sum(b + 1, has_player, &mut out[at..at + n]);
@@ -334,6 +353,7 @@ impl Mixer {
             }
             at += n;
         }
+        self.asio_patch.external_frames = 0;
         self.meters.add_frames(total);
     }
 
@@ -353,12 +373,19 @@ impl Mixer {
             for f in x.iter_mut() {
                 f[2..].fill(0.0);
             }
+            v.noise.process(x);
             v.gate.process(x);
             v.comp.process(x);
             v.eq.process(x);
+            v.modulation.process(x);
+            v.pitch.process(x);
+            v.spatial.process(x);
             self.meters.put_dynamics(i, v.comp.reduction_db(), v.gate.gain());
         } else {
             s.tone.process(x);
+            if let Some(karaoke) = &mut s.karaoke {
+                karaoke.process(x);
+            }
         }
         s.tools.process(x);
         s.limiter.process(x);
@@ -368,7 +395,7 @@ impl Mixer {
         self.meters.put_strip_out(i, &peaks(y));
     }
 
-    fn effects(&mut self, n: usize) {
+    fn effects(&mut self, at: usize, n: usize) {
         let fx = &mut *self.fx;
         for (k, x) in fx.block.iter_mut().enumerate() {
             x[..n].fill([0.0; CHANNELS]);
@@ -381,7 +408,21 @@ impl Mixer {
         for f in fx.block.iter_mut().flat_map(|x| &mut x[..n]) {
             f[2..].fill(0.0);
         }
-        let [reverb, second] = &mut fx.block;
+        let [reverb, second, ext1, ext2] = &mut fx.block;
+        let patch = &mut self.asio_patch;
+        if at + n <= patch.external_frames {
+            for t in 0..n {
+                let send = &mut patch.outgoing[at + t];
+                send[..2].copy_from_slice(&ext1[t][..2]);
+                send[2..4].copy_from_slice(&ext2[t][..2]);
+                let ret = &patch.incoming[at + t];
+                ext1[t][..2].copy_from_slice(&ret[..2]);
+                ext2[t][..2].copy_from_slice(&ret[2..4]);
+            }
+        } else {
+            ext1[..n].fill([0.0; CHANNELS]);
+            ext2[..n].fill([0.0; CHANNELS]);
+        }
         fx.reverb.process(&mut reverb[..n]);
         let (x, y) = (&mut second[..n], &mut fx.spare[..n]);
         if fx.use_multiband.is_off() {
@@ -505,7 +546,7 @@ impl Mixer {
             s.fader.set(gain);
             // A pre-fader send ignores the fader and mute, but not another strip's solo.
             let audible = f32::from(u8::from(!solo || s.solo));
-            for k in 0..2 {
+            for k in 0..s.fx_knob.len() {
                 let g = knob_to_gain(s.fx_knob[k]);
                 s.fx_send[k][0].set(if s.fx_post[k] { 0.0 } else { g * audible });
                 s.fx_send[k][1].set(if s.fx_post[k] { g } else { 0.0 });
@@ -550,20 +591,76 @@ impl Mixer {
             P::StripMono => self.strips[i].mono = on,
             P::StripPanX => self.strips[i].pan.0 = v,
             P::StripPanY => self.strips[i].pan.1 = v,
+            P::StripDepth => self.strips[i].pan.1 = v - 0.5,
+            P::PitchOn | P::PitchMix | P::PitchShift | P::PitchLow | P::PitchMid | P::PitchHigh => {
+                if let Some(voice) = &mut self.strips[i].voice {
+                    match p {
+                        P::PitchOn => voice.pitch.enable(on),
+                        P::PitchMix => voice.pitch.mix(v),
+                        P::PitchShift => voice.pitch.shift(v),
+                        P::PitchLow => voice.pitch.formant(0, v),
+                        P::PitchMid => voice.pitch.formant(1, v),
+                        _ => voice.pitch.formant(2, v),
+                    }
+                }
+            }
+            P::PitchRecall => {}
+            P::StripColorX | P::StripFxX | P::StripFxY => {}
+            P::StripColorY => {
+                if let Some(voice) = &mut self.strips[i].voice {
+                    voice.modulation.set_body(v);
+                }
+            }
+            P::NoiseAmount | P::NoiseThreshold | P::NoiseBypass => {
+                if let Some(voice) = &mut self.strips[i].voice {
+                    match p {
+                        P::NoiseAmount => voice.noise.set_amount(v),
+                        P::NoiseThreshold => voice.noise.set_threshold(v),
+                        _ => voice.noise.set_bypass(on),
+                    }
+                }
+            }
+            P::StripSpatial => {
+                if let Some(voice) = &mut self.strips[i].voice { voice.enabled = on; }
+            }
+            P::StripHeight => {
+                if let Some(voice) = &mut self.strips[i].voice { voice.height = v; }
+            }
             P::StripMode => self.strips[i].mode = v as usize,
             P::StripMc => self.strips[i].center_off = on,
             P::StripBass => self.strips[i].tone.set(0, v),
             P::StripMid => self.strips[i].tone.set(1, v),
             P::StripTreble => self.strips[i].tone.set(2, v),
+            P::StripKaraoke => {
+                if let Some(karaoke) = &mut self.strips[i].karaoke {
+                    karaoke.select(v as usize);
+                }
+            }
+            P::StripColor | P::StripChorus | P::StripPhaser | P::StripModRate => {
+                if let Some(voice) = &mut self.strips[i].voice {
+                    match p {
+                        P::StripColor => voice.modulation.set_color(v),
+                        P::StripChorus => voice.modulation.set_chorus(v),
+                        P::StripPhaser => voice.modulation.set_phaser(v),
+                        _ => voice.modulation.set_speed(v),
+                    }
+                }
+            }
             // The simple knobs and A/B act through the detailed settings (State::set).
             P::StripComp | P::StripGate | P::StripEqAb | P::BusEqAb | P::ReverbAb | P::DelayAb => {}
             P::DelayTempo | P::DelayAutoFit | P::C5Link => {}
             P::SendReverb => self.strips[i].fx_knob[0] = v,
             P::SendDelay => self.strips[i].fx_knob[1] = v,
+            P::SendFx1 => self.strips[i].fx_knob[2] = v,
+            P::SendFx2 => self.strips[i].fx_knob[3] = v,
             P::PostReverb => self.strips[i].fx_post[0] = on,
             P::PostDelay => self.strips[i].fx_post[1] = on,
+            P::PostFx1 => self.strips[i].fx_post[2] = on,
+            P::PostFx2 => self.strips[i].fx_post[3] = on,
             P::ReturnReverb => self.buses[i].fx_return[0].set(knob_to_gain(v)),
             P::ReturnDelay => self.buses[i].fx_return[1].set(knob_to_gain(v)),
+            P::ReturnFx1 => self.buses[i].fx_return[2].set(knob_to_gain(v)),
+            P::ReturnFx2 => self.buses[i].fx_return[3].set(knob_to_gain(v)),
             P::InternalFx => self.fx.use_multiband.set(v),
             P::ReverbOn
             | P::ReverbPreset
@@ -674,6 +771,8 @@ impl Mixer {
             P::BusCellGain => self.bus_band(i, j, k, |b| b.gain_db = v),
             P::BusCellQ => self.bus_band(i, j, k, |b| b.q = v),
             P::PatchAsio => self.asio_patch.inputs[i].set(v as usize),
+            P::PatchFxSend => self.asio_patch.fx_outputs[i].set(v as usize),
+            P::PatchFxReturn => self.asio_patch.fx_inputs[i].set(v as usize),
             P::PatchOutA1 => self.asio_patch.outputs[0][i].set(v as usize),
             P::PatchOutA2 => self.asio_patch.outputs[1][i].set(v as usize),
             P::PatchOutA3 => self.asio_patch.outputs[2][i].set(v as usize),
@@ -682,6 +781,7 @@ impl Mixer {
             P::PatchComposite => self.patch[i] = v as usize,
             P::PatchPostFader => self.post_patch = on,
             P::OutLimiter => self.out_limiter = on,
+            P::RemoteGainLimit => {}
             P::RecArmBus if i == 0 => self.a1_armed = on,
             P::RecGain => self.player.gain = v,
             P::RecBus => self.player.on_bus[i] = on,
@@ -696,11 +796,23 @@ impl Mixer {
             | P::RecPreRecord
             | P::RecStopAfter
             | P::RecLoop
-            | P::RecPlayOnLoad => {}
+            | P::RecPlayOnLoad
+            | P::VbanEnable
+            | P::VbanInOn
+            | P::VbanInPort
+            | P::VbanInQuality
+            | P::VbanInRoute
+            | P::VbanOutOn
+            | P::VbanOutPort
+            | P::VbanOutQuality
+            | P::VbanOutRoute
+            | P::VbanOutSr
+            | P::VbanOutChannel
+            | P::VbanOutBit => {}
         }
         if matches!(
             p,
-            P::StripMono | P::StripPanX | P::StripPanY | P::StripMode | P::StripMc
+            P::StripMono | P::StripPanX | P::StripPanY | P::StripMode | P::StripMc | P::StripDepth | P::StripHeight | P::StripSpatial
         ) {
             let s = &mut self.strips[i];
             let mut m = strip_mode(s.mode);
@@ -710,7 +822,14 @@ impl Mixer {
             if s.mono {
                 m = m.then(&matrix::mono());
             }
-            s.tools.set(m.then(&matrix::pan_surround(s.pan.0, s.pan.1)));
+            if let Some(voice) = &mut s.voice {
+                voice.spatial.set(2.0 * s.pan.0, 2.0 * s.pan.1, 2.0 * voice.height, voice.enabled);
+                if voice.enabled {
+                    s.tools.set(m);
+                    return;
+                }
+            }
+            s.tools.set(m.then(&matrix::pan_surround(s.pan.0, if s.voice.is_some() { 0.0 } else { s.pan.1 })));
         }
     }
 

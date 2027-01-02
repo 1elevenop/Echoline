@@ -3,8 +3,9 @@
 //! modifies existing files.
 
 use crate::VERSION;
-use crate::config::{DeviceChoice, FIRST_BUS, Saved, find_slot};
+use crate::config::{DeviceChoice, FIRST_BUS, Saved, check_vban_ip, check_vban_name, find_slot};
 use crate::core::Engine;
+use crate::graph::VBAN_STREAMS;
 use crate::player::{Action as PlayAction, check_file, parse_goto};
 use crate::recorder::{check_folder, check_prefix};
 use serde_json::{Map, Value, json};
@@ -52,12 +53,19 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
         "get" => &["name", "names"],
         "eq" => &["slot", "channel"],
         "set" => &["name", "value"],
+        "fader" => &["name", "value"],
+        "preset" => &["slot", "scope", "settings"],
+        "scene" => &["mix"],
+        "restart" => &[],
         "label" => &["slot", "text"],
         "open" => &["slot", "id", "exclusive", "periodMs", "asio", "rate", "frames"],
         "load" => &["settings"],
         "record" => &["action"],
         "recorder" => &["folder", "prefix"],
         "player" => &["file", "action", "goto"],
+        "vban" => &["direction", "index", "name", "ip"],
+        "vban-send" => &["index", "channel", "data"],
+        "vban-receive" => &[],
         "asio" => &["action"],
         _ => return Err(format!("There is no command '{verb}'.")),
     };
@@ -87,18 +95,57 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
                 .collect();
             Ok(json!({ "values": values? }))
         }
-        "set" => {
+        "set" | "fader" => {
             let value = r
                 .get("value")
                 .and_then(Value::as_f64)
                 .ok_or("'value' must be a number.")?;
-            e.shared()
-                .control()
-                .set_by_name(text(r, "name")?, value as f32)
-                .map_err(|e| e.to_string())?;
+            let name = text(r, "name")?;
+            {
+                let mut controller = e.shared().control();
+                if verb == "fader" {
+                    controller.set_by_name(name, value as f32)
+                } else {
+                    controller.set_remote(name, value as f32)
+                }.map_err(|e| e.to_string())?;
+            }
             e.shared().touch();
             e.sync_prerecord();
             e.sync_player();
+            e.sync_vban();
+            Ok(Value::Null)
+        }
+        "restart" => {
+            e.restart_audio();
+            Ok(Value::Null)
+        }
+        "scene" => {
+            if let Some(mix) = r.get("mix") {
+                e.shared().control().recall_scene(mix).map_err(|err| err.to_string())?;
+                e.shared().touch();
+                Ok(Value::Null)
+            } else {
+                let state = e.shared().control().state().clone();
+                Ok(json!({"mix":state.scene()}))
+            }
+        }
+        "preset" => {
+            let s = slot(r)?;
+            let bus = s >= FIRST_BUS;
+            let index = if bus { s - FIRST_BUS } else { s };
+            let eq = match text(r, "scope")? {
+                "eq" => true,
+                "channel" => false,
+                _ => return Err("Choose eq or channel.".into()),
+            };
+            let Some(settings) = r.get("settings") else {
+                let values = e.shared().control().preset(bus, index, eq);
+                return Ok(json!({"settings": values}));
+            };
+            let values: Option<std::collections::BTreeMap<String, f32>> =
+                serde_json::from_value(settings.clone()).map_err(|e| e.to_string())?;
+            e.shared().control().apply_preset(bus, index, eq, values.as_ref())?;
+            e.shared().touch();
             Ok(Value::Null)
         }
         "label" => {
@@ -137,6 +184,7 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
             e.load(Saved::from_json(&settings.to_string())?)?;
             e.sync_prerecord();
             e.sync_player();
+            e.sync_vban();
             Ok(Value::Null)
         }
         "record" => {
@@ -201,6 +249,46 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
             }
             Ok(Value::Null)
         }
+        "vban-receive" => Ok(json!({"message": e.network().receive_message()})),
+        "vban-send" => {
+            let index = r
+                .get("index")
+                .and_then(Value::as_u64)
+                .filter(|&i| i < VBAN_STREAMS as u64)
+                .ok_or("Choose an output from 0 to 7.")?;
+            let channel = r
+                .get("channel")
+                .map_or(Some(0), Value::as_u64)
+                .and_then(|v| u8::try_from(v).ok())
+                .ok_or("Choose a channel from 0 to 255.")?;
+            e.network()
+                .send_message(index as usize, channel, r.get("data").ok_or("Missing data.")?)?;
+            Ok(Value::Null)
+        }
+        "vban" => {
+            let outgoing = match text(r, "direction")? {
+                "in" => false,
+                "out" => true,
+                d => return Err(format!("There is no direction '{d}'. Use 'in' or 'out'.")),
+            };
+            let index = r
+                .get("index")
+                .and_then(Value::as_u64)
+                .filter(|&i| i < VBAN_STREAMS as u64)
+                .ok_or("'index' must be between 0 and 7.")? as usize;
+            let name = r.get("name").map(check_vban_name).transpose()?;
+            let validate = if outgoing {
+                crate::config::check_vban_destination
+            } else {
+                check_vban_ip
+            };
+            let ip = r.get("ip").map(validate).transpose()?;
+            if name.is_none() && ip.is_none() {
+                return Err("Give 'name' or 'ip'.".into());
+            }
+            e.set_vban_endpoint(outgoing, index, name, ip)?;
+            Ok(Value::Null)
+        }
         "asio" => {
             match text(r, "action")? {
                 "panel" => e.asio_control_panel()?,
@@ -225,9 +313,8 @@ fn eq_curve(e: &Engine, r: &Map<String, Value>) -> Result<Value, String> {
         FIRST_BUS.. => 8,
         _ => return Err("App inputs use the three tone controls.".into()),
     };
-    let channel = r
-        .get("channel")
-        .and_then(Value::as_u64)
+    let channel = r["channel"]
+        .as_u64()
         .filter(|&n| n < channels)
         .ok_or("Invalid EQ channel.")?;
     let prefix = format!("{}.EQ.channel[{channel}]", text(r, "slot")?);
