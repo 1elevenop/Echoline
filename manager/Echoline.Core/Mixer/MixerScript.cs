@@ -69,8 +69,7 @@ public static partial class MixerScript
                     if (stop.WaitHandle.WaitOne(step.Duration)) stop.ThrowIfCancellationRequested();
                     break;
                 case "restart":
-                    if (engine is not EngineClient client) throw new EngineException("Restart requires a running engine.");
-                    client.RestartAudio();
+                    engine.RestartAudio();
                     break;
                 case "save":
                 case "load":

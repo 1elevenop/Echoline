@@ -5,7 +5,9 @@ use crate::tap::Tap;
 use echoline_dsp::{CHANNELS, Frame};
 use echoline_io::format::{ChannelIn, ChannelOut, read_channel, write_channel};
 use echoline_io::link::{LinkReader, LinkWriter};
-use echoline_mixer::{ASIO_BUSES, BUSES, HARDWARE_STRIPS, MAX_ASIO_CHANNELS, Mixer, STRIPS, Taps};
+use echoline_mixer::{
+    ASIO_BUSES, BUSES, HARDWARE_STRIPS, INSERT_CHANNELS, InsertIo, MAX_ASIO_CHANNELS, Mixer, STRIPS, Taps,
+};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// Longest piece mixed at once.
@@ -96,6 +98,8 @@ pub struct Graph {
     pub virtual_io: Option<crate::virtual_io::Virtual>,
     scratch: Vec<f32>,
     asio_out: Vec<Vec<f32>>,
+    insert_send: Vec<[f32; INSERT_CHANNELS]>,
+    insert_ret: Vec<[f32; INSERT_CHANNELS]>,
     taps: Taps,
 }
 
@@ -154,6 +158,8 @@ impl Graph {
                 virtual_io: None,
                 scratch: vec![0.0; PIECE],
                 asio_out: vec![vec![0.0; PIECE]; MAX_ASIO_CHANNELS],
+                insert_send: vec![[0.0; INSERT_CHANNELS]; PIECE],
+                insert_ret: vec![[0.0; INSERT_CHANNELS]; PIECE],
                 taps: Taps::new(PIECE),
             },
             ends,
@@ -198,7 +204,26 @@ impl Graph {
         let mut output: [&mut [Frame]; BUSES] =
             std::array::from_fn(|_| &mut it.next().expect("one buffer per bus")[..n]);
         let taps = self.recorder.now.is_some().then_some(&mut self.taps);
-        self.mixer.process_with_player(&input, player, &mut output, taps);
+        #[cfg(windows)]
+        let insert_active = if let Some(v) = &mut self.virtual_io {
+            v.read_insert(&mut self.insert_ret[..n], n)
+        } else {
+            false
+        };
+        #[cfg(not(windows))]
+        let insert_active = false;
+        self.insert_send[..n].fill([0.0; INSERT_CHANNELS]);
+        let insert = InsertIo {
+            send: &mut self.insert_send[..n],
+            ret: &self.insert_ret[..n],
+            active: insert_active,
+        };
+        self.mixer
+            .process_with_player_and_insert(&input, player, &mut output, taps, Some(insert));
+        #[cfg(windows)]
+        if let Some(v) = &mut self.virtual_io {
+            v.write_insert(&self.insert_send[..n], n);
+        }
         #[cfg(windows)]
         if let Some(v) = &mut self.virtual_io {
             v.send(&self.to, n);
@@ -807,6 +832,113 @@ mod tests {
             steady_step
         );
         assert!((tone(&channel(&got[600..], 0), 500.0, rate) - 0.25).abs() < 0.002);
+    }
+
+    #[test]
+    fn asio_clock_feeds_the_recorder_player_external_fx_and_vban() {
+        use echoline_io::format::{Sample, read_channel, write_channel};
+        use echoline_testkit::{channel, on_channels, sine, tone};
+
+        let rate = 48000.0;
+        let frames = 480;
+        let blocks = 16;
+        let total = frames * blocks;
+        let (mut c, mixer) = create(State::default(), rate as f32);
+        for (name, value) in [
+            ("Strip[0].Fx1", 10.0),
+            ("Strip[0].PostFx1", 0.0),
+            ("Patch.FxSend[0]", 5.0),
+            ("Patch.FxSend[1]", 6.0),
+            ("Patch.FxReturn[0]", 7.0),
+            ("Patch.FxReturn[1]", 8.0),
+            ("Bus[0].ReturnFx1", 10.0),
+            ("Patch.asio[6]", 0.0),
+            ("Patch.asio[7]", 0.0),
+            ("Strip[3].A1", 1.0),
+            ("Recorder.B1", 1.0),
+        ] {
+            c.set_by_name(name, value).unwrap();
+        }
+        let (mut g, mut ends, mut recorder, mut player) = Graph::new(mixer);
+        let (tap, mut tap_reader) = crate::tap::tap(vec![8, 13, 0], 2, total * 4);
+        assert!(recorder.send(Some(tap)));
+        let (mut prod, reader, eof) = crate::player::player_stream(48000);
+        let control = reader.control.clone();
+        assert!(player.send(Some(reader)));
+        let played = on_channels(&sine(1500.0, 0.1, rate, total), &[0, 1]);
+        for f in &played {
+            prod.push(*f).unwrap();
+        }
+        eof.store(true, std::sync::atomic::Ordering::Release);
+        control.playing.store(true, std::sync::atomic::Ordering::Release);
+        let (mut vban_tx_in, vban_rx_in) = link(rate, rate, 600);
+        let (vban_tx_out, mut vban_rx_out) = link(rate, rate, 600);
+        assert!(ends.vban_in[0].send(Some(VbanInSlot {
+            strip: 3,
+            link: vban_rx_in,
+        })));
+        assert!(ends.vban_out[0].send(Some(VbanOutSlot {
+            bus: 5,
+            link: vban_tx_out,
+        })));
+
+        let strip = on_channels(&sine(1000.0, 0.25, rate, total), &[0, 1]);
+        let fx_return = sine(2000.0, 0.2, rate, total);
+        let vban_in = on_channels(&sine(3000.0, 0.15, rate, frames), &[0, 1]);
+        let mut ins = vec![vec![0u8; frames * 4]; 8];
+        let mut outs = vec![vec![0u8; frames * 4]; 8];
+        let (mut a1, mut fx_send, mut vban_out) = (vec![], vec![], vec![]);
+        for k in 0..blocks {
+            let at = k * frames..(k + 1) * frames;
+            let t = (k + 1) as f64 * (frames as f64 / rate);
+            vban_tx_in.write(&vban_in, t);
+            write_channel(Sample::Float32, &channel(&strip[at.clone()], 0), &mut ins[0]);
+            write_channel(Sample::Float32, &channel(&strip[at.clone()], 1), &mut ins[1]);
+            write_channel(Sample::Float32, &fx_return[at.clone()], &mut ins[6]);
+            write_channel(Sample::Float32, &fx_return[at], &mut ins[7]);
+            let inputs: Vec<ChannelIn<'_>> = ins
+                .iter()
+                .map(|bytes| ChannelIn {
+                    sample: Sample::Float32,
+                    bytes,
+                })
+                .collect();
+            let mut outputs: Vec<ChannelOut<'_>> = outs
+                .iter_mut()
+                .map(|bytes| ChannelOut {
+                    sample: Sample::Float32,
+                    bytes,
+                })
+                .collect();
+            no_alloc(|| g.process_channels(&inputs, &mut outputs, frames, t, rate));
+            let mut buf = [[0.0; 8]; 480];
+            read_channel(Sample::Float32, &outs[0], &mut buf, 0);
+            read_channel(Sample::Float32, &outs[1], &mut buf, 1);
+            a1.extend_from_slice(&buf[..frames]);
+            read_channel(Sample::Float32, &outs[4], &mut buf, 0);
+            read_channel(Sample::Float32, &outs[5], &mut buf, 1);
+            fx_send.extend_from_slice(&buf[..frames]);
+            let mut v = [[0.0; 8]; 480];
+            vban_rx_out.read(&mut v, t + 0.01);
+            vban_out.extend_from_slice(&v[..frames]);
+        }
+        // A1 has the patched strip, the external FX return and the VBAN input.
+        assert!((tone(&channel(&a1[total / 2..], 0), 1000.0, rate) - 0.25).abs() < 0.01);
+        assert!((tone(&channel(&a1[total / 2..], 0), 2000.0, rate) - 0.2).abs() < 0.01);
+        assert!((tone(&channel(&a1[total / 2..], 0), 3000.0, rate) - 0.15).abs() < 0.01);
+        // The external FX send leaves on ASIO channels 5 and 6.
+        assert!((tone(&channel(&fx_send[240..], 0), 1000.0, rate) - 0.25).abs() < 0.01);
+        assert!((tone(&channel(&fx_send[240..], 1), 1000.0, rate) - 0.25).abs() < 0.01);
+        // The player and the VBAN output use B1.
+        assert!((tone(&channel(&vban_out[240..], 0), 1500.0, rate) - 0.1).abs() < 0.01);
+
+        let mut got = vec![vec![]; 3];
+        while tap_reader.next(&mut got).is_some() {}
+        assert!((tone(&channel(&got[0][240..], 0), 1000.0, rate) - 0.25).abs() < 0.01);
+        assert!((tone(&channel(&got[0][240..], 0), 2000.0, rate) - 0.2).abs() < 0.01);
+        assert!((tone(&channel(&got[0][240..], 0), 3000.0, rate) - 0.15).abs() < 0.01);
+        assert!((tone(&channel(&got[1][240..], 0), 1500.0, rate) - 0.1).abs() < 0.01);
+        assert!((tone(&channel(&got[2][240..], 0), 1000.0, rate) - 0.25).abs() < 0.01);
     }
 
     #[test]

@@ -119,26 +119,28 @@ impl Client {
         self.0.data().lease.load(Acquire) == self.1
     }
     pub fn claim(device: usize, frames: usize) -> Option<Self> {
-        for i in device * 4..device * 4 + 4 {
-            let Ok(port) = Port::open(i, None) else { continue };
-            let s = port.data();
-            if s.state
-                .compare_exchange(slot_state::FREE, slot_state::CLAIMED, Acquire, Relaxed)
-                .is_ok()
-            {
-                let lease = s.lease.load(Acquire);
-                s.client_pid.store(std::process::id(), Relaxed);
-                s.daw_block.store(frames as u32, Relaxed);
-                if s.state
-                    .compare_exchange(slot_state::CLAIMED, slot_state::ACTIVE, Release, Relaxed)
-                    .is_err()
-                {
-                    continue;
-                }
-                return Some(Self(port, lease));
-            }
+        (device * 4..device * 4 + 4).find_map(|i| Self::claim_slot(i, frames))
+    }
+    /// Claims one specific shared-memory slot (used by the insert device's lanes).
+    pub fn claim_slot(index: usize, frames: usize) -> Option<Self> {
+        let port = Port::open(index, None).ok()?;
+        let s = port.data();
+        if s.state
+            .compare_exchange(slot_state::FREE, slot_state::CLAIMED, Acquire, Relaxed)
+            .is_err()
+        {
+            return None;
         }
-        None
+        let lease = s.lease.load(Acquire);
+        s.client_pid.store(std::process::id(), Relaxed);
+        s.daw_block.store(frames as u32, Relaxed);
+        if s.state
+            .compare_exchange(slot_state::CLAIMED, slot_state::ACTIVE, Release, Relaxed)
+            .is_err()
+        {
+            return None;
+        }
+        Some(Self(port, lease))
     }
 }
 impl Drop for Client {

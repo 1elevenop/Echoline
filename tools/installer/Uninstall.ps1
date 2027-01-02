@@ -12,9 +12,10 @@ Set-Location $env:TEMP          # nothing may hold the install folder open
 
 if (-not [Environment]::Is64BitProcess) { throw 'Uninstall with 64-bit PowerShell.' }
 # Remove only our registrations. A running DAW can finish with its loaded DLL.
-foreach ($i in 0..2) {
+foreach ($i in 0..3) {
     $classId = '{87EC120' + $i + '-953B-4C12-B250-380FC429A315}'
-    $key = "HKLM:\SOFTWARE\ASIO\Echoline Virtual $($i + 1)"
+    $name = if ($i -eq 3) { 'Echoline Insert' } else { "Echoline Virtual $($i + 1)" }
+    $key = "HKLM:\SOFTWARE\ASIO\$name"
     if ((Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).CLSID -eq $classId) {
         Remove-Item -LiteralPath $key -Recurse -Force
     }

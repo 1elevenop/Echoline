@@ -1,7 +1,7 @@
 //! The whole mixer, rendered offline.
 
 use echoline_mixer::params::{self, Kind};
-use echoline_mixer::{BUSES, Controller, Mixer, STRIPS, State, Taps, create};
+use echoline_mixer::{BUSES, Controller, INSERT_CHANNELS, InsertIo, Mixer, STRIPS, State, Taps, create};
 use echoline_testkit::*;
 
 #[global_allocator]
@@ -553,6 +553,104 @@ fn voice_effects_stay_on_their_strip_and_report_their_latency() {
     let after = run_karaoke(1.0);
     assert!(after[5] != before[5], "Karaoke did not change strip 6");
     assert!(after[0] == before[0], "Karaoke changed strip 1");
+}
+
+#[test]
+fn insert_replaces_enabled_channels_before_or_after_effects() {
+    let n = 4800;
+    let x = on_channels(&sine(1000.0, 0.25, RATE, n), &[0, 1]);
+    let silent = vec![[0.0; 8]; n];
+    let run = |post: bool, active: bool| {
+        let set: [(&str, f32); 6] = [
+            ("Strip[0].EQ.on", 1.0),
+            ("Strip[0].EQ.channel[0].cell[2].on", 1.0),
+            ("Strip[0].EQ.channel[0].cell[2].f", 1000.0),
+            ("Strip[0].EQ.channel[0].cell[2].gain", 6.0),
+            ("Patch.insert[0]", 1.0),
+            ("Patch.PostFxInsert", f32::from(u8::from(post))),
+        ];
+        let (_c, mut m) = new(&set);
+        let inputs: [&[Frame]; STRIPS] = std::array::from_fn(|i| if i == 0 { &x[..] } else { &silent[..] });
+        let mut out = vec![vec![[0.0; 8]; n]; BUSES];
+        let mut it = out.iter_mut();
+        let mut o: [&mut [Frame]; BUSES] = std::array::from_fn(|_| &mut it.next().unwrap()[..]);
+        let mut send = vec![[0.0; INSERT_CHANNELS]; n];
+        let mut ret = vec![[0.0; INSERT_CHANNELS]; n];
+        let ret_sine = sine(1000.0, 0.2, RATE, n);
+        let post_sine = sine(1000.0, 0.5, RATE, n);
+        for (t, frame) in ret.iter_mut().enumerate() {
+            frame[0] = if post { post_sine[t] } else { ret_sine[t] };
+        }
+        let io = InsertIo {
+            send: &mut send,
+            ret: &ret,
+            active,
+        };
+        no_alloc(|| m.process_with_player_and_insert(&inputs, None, &mut o, None, Some(io)));
+        (out, send)
+    };
+    let frames = |x: &[[f32; INSERT_CHANNELS]], ch: usize| -> Vec<Frame> {
+        x.iter()
+            .map(|f| {
+                let mut out = [0.0; 8];
+                out[0] = f[ch];
+                out
+            })
+            .collect()
+    };
+    let pre = run(false, true);
+    // The left channel is replaced by the return before the strip effects; EQ then lifts it 6 dB.
+    let boosted = |a: f64| 20.0 * (a * 10f64.powf(6.0 / 20.0)).log10();
+    assert!((tone_db(&pre.0[0], 0, 1000.0) - boosted(0.2)).abs() < 0.15);
+    // The untouched right channel keeps the dry input.
+    assert!((tone_db(&pre.0[0], 1, 1000.0) + 12.04).abs() < 0.1);
+    // The send carries the dry input before the effects.
+    for t in 2400..n {
+        assert_eq!(pre.1[t][0], x[t][0]);
+    }
+
+    let post = run(true, true);
+    // After effects the send carries the EQ-boosted signal, and the return replaces it.
+    let sent = frames(&post.1, 0);
+    assert!(
+        (tone_db(&sent, 0, 1000.0) + 12.04 - 6.0).abs() < 0.15,
+        "post send {} dB",
+        tone_db(&sent, 0, 1000.0)
+    );
+    assert!((tone_db(&post.0[0], 0, 1000.0) - 20.0 * 0.5f64.log10()).abs() < 0.15);
+
+    // With no host connected the signal passes through unchanged and nothing is sent.
+    let off = run(false, false);
+    assert!(off.1.iter().all(|f| f.iter().all(|&v| v == 0.0)));
+    assert!((tone_db(&off.0[0], 0, 1000.0) + 12.04 - 6.0).abs() < 0.15);
+
+    // Insert channel 33 is virtual strip 7 channel 7; channel 10 is virtual strip 5 channel 0.
+    let mut v7 = vec![[0.0; 8]; n];
+    let s = sine(1000.0, 0.25, RATE, n);
+    for (i, f) in v7.iter_mut().enumerate() {
+        f[7] = s[i];
+    }
+    let (_c, mut m) = new(&[("Strip[7].A1", 1.0), ("Patch.insert[33]", 1.0)]);
+    let inputs: [&[Frame]; STRIPS] = std::array::from_fn(|i| if i == 7 { &v7[..] } else { &silent[..] });
+    let mut out = vec![vec![[0.0; 8]; n]; BUSES];
+    let mut it = out.iter_mut();
+    let mut o: [&mut [Frame]; BUSES] = std::array::from_fn(|_| &mut it.next().unwrap()[..]);
+    let mut send = vec![[0.0; INSERT_CHANNELS]; n];
+    let mut ret = vec![[0.0; INSERT_CHANNELS]; n];
+    for frame in &mut ret {
+        frame[33] = 0.125;
+    }
+    let io = InsertIo {
+        send: &mut send,
+        ret: &ret,
+        active: true,
+    };
+    no_alloc(|| m.process_with_player_and_insert(&inputs, None, &mut o, None, Some(io)));
+    for (t, f) in send[2400..].iter().enumerate() {
+        assert_eq!(f[33], s[2400 + t]);
+    }
+    assert!(channel(&out[0], 7)[2400..].iter().all(|&v| v == 0.125));
+    assert_eq!(send[100][10], 0.0, "channel 10 was not enabled");
 }
 
 #[test]

@@ -11,7 +11,7 @@ use crate::meters::{Meters, peaks};
 use crate::params::{self, Id, P};
 use crate::patch::AsioPatch;
 use crate::state::State;
-use crate::{BUSES, HARDWARE_STRIPS, STRIPS};
+use crate::{BUSES, HARDWARE_STRIPS, INSERT_CHANNELS, STRIPS};
 use echoline_dsp::denoise::Denoiser;
 use echoline_dsp::dynamics::{CompSettings, Compressor, Gate, GateSettings, Limiter, LimiterKind};
 use echoline_dsp::eq::{Band, Eq, FilterType, ToneControl};
@@ -33,6 +33,47 @@ type Block = [Frame; BLOCK];
 const SILENT: Block = [[0.0; CHANNELS]; BLOCK];
 /// One more bus that nobody hears: A1's own mix for the recorder, while "Listen" replaces A1.
 const OWN_A1: usize = BUSES;
+
+/// One block of the insert ASIO device's 34 channels: `send` holds the tap signal for the
+/// plug-in host, `ret` holds what the host returned. With `active == false` the strips pass
+/// through unchanged.
+pub struct InsertIo<'a> {
+    pub send: &'a mut [[f32; INSERT_CHANNELS]],
+    pub ret: &'a [[f32; INSERT_CHANNELS]],
+    pub active: bool,
+}
+
+struct InsertCtx<'a> {
+    send: &'a mut [[f32; INSERT_CHANNELS]],
+    ret: &'a [[f32; INSERT_CHANNELS]],
+    at: usize,
+}
+
+/// The insert channel of one strip channel, or `None` for hardware-strip channels 2..8.
+fn insert_slot(strip: usize, channel: usize) -> Option<usize> {
+    if strip < HARDWARE_STRIPS {
+        (channel < 2).then_some(strip * 2 + channel)
+    } else {
+        (channel < CHANNELS).then_some(HARDWARE_STRIPS * 2 + (strip - HARDWARE_STRIPS) * CHANNELS + channel)
+    }
+}
+
+fn apply_insert(on: &[bool; INSERT_CHANNELS], ctx: &mut InsertCtx<'_>, strip: usize, frames: &mut [Frame]) {
+    let n = frames.len();
+    for channel in 0..CHANNELS {
+        let Some(slot) = insert_slot(strip, channel) else {
+            continue;
+        };
+        if !on[slot] {
+            continue;
+        }
+        for t in 0..n {
+            ctx.send[ctx.at + t][slot] = frames[t][channel];
+            let returned = ctx.ret[ctx.at + t][slot];
+            frames[t][channel] = if returned.is_finite() { returned } else { 0.0 };
+        }
+    }
+}
 
 /// What the recorder takes from inside the mixer. The other buses are in the outputs.
 pub struct Taps {
@@ -134,6 +175,8 @@ pub struct Mixer {
     /// Composite patch: 0 = the bus's own channel, 1.. = an input channel.
     patch: [usize; CHANNELS],
     post_patch: bool,
+    insert_on: [bool; INSERT_CHANNELS],
+    insert_post: bool,
     asio_patch: AsioPatch,
     out_limiter: bool,
     /// A1 is armed in the recorder, and `OWN_A1` ran in the last piece.
@@ -253,6 +296,8 @@ impl Mixer {
             }),
             patch: [0; CHANNELS],
             post_patch: false,
+            insert_on: [false; INSERT_CHANNELS],
+            insert_post: false,
             asio_patch: AsioPatch::new(rate),
             out_limiter: true,
             a1_armed: false,
@@ -309,7 +354,19 @@ impl Mixer {
         inputs: &[&[Frame]; STRIPS],
         player: Option<&[Frame]>,
         outputs: &mut [&mut [Frame]; BUSES],
+        taps: Option<&mut Taps>,
+    ) {
+        self.process_with_player_and_insert(inputs, player, outputs, taps, None);
+    }
+
+    /// As [`Mixer::process_with_player`], with the insert ASIO device's 34 channels.
+    pub fn process_with_player_and_insert(
+        &mut self,
+        inputs: &[&[Frame]; STRIPS],
+        player: Option<&[Frame]>,
+        outputs: &mut [&mut [Frame]; BUSES],
         mut taps: Option<&mut Taps>,
+        mut insert: Option<InsertIo<'_>>,
     ) {
         let total = outputs[0].len();
         assert!(
@@ -317,12 +374,20 @@ impl Mixer {
                 && player.is_none_or(|p| p.len() == total)
                 && outputs.iter().all(|x| x.len() == total)
         );
+        if let Some(io) = &insert {
+            assert!(io.send.len() >= total && io.ret.len() >= total);
+        }
         let mut at = 0;
         while at < total {
             let n = BLOCK.min(total - at);
             self.take_changes();
             for i in 0..STRIPS {
-                self.strip(i, &inputs[i][at..at + n]);
+                let ctx = insert.as_mut().filter(|x| x.active).map(|x| InsertCtx {
+                    send: &mut *x.send,
+                    ret: x.ret,
+                    at,
+                });
+                self.strip(i, &inputs[i][at..at + n], ctx);
             }
             let has_player = if let Some(p) = player {
                 let x = &mut self.player.block[..n];
@@ -360,7 +425,7 @@ impl Mixer {
         self.meters.add_frames(total);
     }
 
-    fn strip(&mut self, i: usize, input: &[Frame]) {
+    fn strip(&mut self, i: usize, input: &[Frame], mut insert: Option<InsertCtx<'_>>) {
         let s = &mut self.strips[i];
         let n = input.len();
         let x = &mut self.pre[i][..n];
@@ -370,6 +435,11 @@ impl Mixer {
             if !v.is_finite() {
                 *v = 0.0;
             }
+        }
+        let insert_on = self.insert_on;
+        let insert_post = self.insert_post;
+        if !insert_post && let Some(ctx) = &mut insert {
+            apply_insert(&insert_on, ctx, i, x);
         }
         self.meters.put_strip_in(i, &peaks(x));
         if let Some(v) = &mut s.voice {
@@ -392,6 +462,9 @@ impl Mixer {
         }
         s.tools.process(x);
         s.limiter.process(x);
+        if insert_post && let Some(ctx) = &mut insert {
+            apply_insert(&insert_on, ctx, i, x);
+        }
         let y = &mut self.post[i][..n];
         y.copy_from_slice(x);
         s.fader.apply(y);
@@ -787,6 +860,8 @@ impl Mixer {
             P::PatchOutA5 => self.asio_patch.outputs[4][i].set(v as usize),
             P::PatchComposite => self.patch[i] = v as usize,
             P::PatchPostFader => self.post_patch = on,
+            P::PatchInsert => self.insert_on[i] = on,
+            P::PatchPostFxInsert => self.insert_post = on,
             P::OutLimiter => self.out_limiter = on,
             P::RemoteGainLimit => {}
             P::RecArmBus if i == 0 => self.a1_armed = on,

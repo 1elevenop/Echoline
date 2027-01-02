@@ -1,5 +1,5 @@
 //! IClassFactory and IUnknown share the first three ABI slots.
-//! The three classes have independent device indices and one common driver table.
+//! The four classes have independent device indices and one common driver table.
 use super::*;
 pub(super) const UNKNOWN: Guid = Guid(0, 0, 0, [192, 0, 0, 0, 0, 0, 0, 70]);
 const FACTORY: Guid = Guid(1, 0, 0, UNKNOWN.3);
@@ -87,7 +87,7 @@ unsafe extern "system" fn DllGetClassObject(id: *const Guid, iid: *const Guid, o
         return POINTER;
     }
     *out = null_mut();
-    let Some(device) = (0..3).find(|&i| class(i) == *id) else {
+    let Some(device) = (0..=echoline_asio_link::INSERT_DEVICE).find(|&i| class(i) == *id) else {
         return 0x80040111u32 as i32;
     };
     OBJECTS.fetch_add(1, Relaxed);

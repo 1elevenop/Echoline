@@ -64,6 +64,7 @@ public interface IEngine
     void Open(string slot, string? deviceId, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null);
     void OpenAsioPanel();
     void Record(string action);
+    void RestartAudio() => throw new EngineException("Restart requires the mixer engine.");
     void SetRecordingFolder(string? folder);
     void SetRecordingPrefix(string? prefix);
     void LoadPlayer(string? file);

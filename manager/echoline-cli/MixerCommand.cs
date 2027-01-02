@@ -6,7 +6,7 @@ namespace Echoline.Cli;
 
 public static class MixerCommand
 {
-    public static int Run(EngineClient client, string[] args, TextWriter output, TextWriter error)
+    public static int Run(IEngine client, string[] args, TextWriter output, TextWriter error)
     {
         try
         {

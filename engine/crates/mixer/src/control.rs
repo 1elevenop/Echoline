@@ -150,3 +150,36 @@ impl Controller {
         self.waiting_count
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_gain_limit_caps_gains_but_not_the_app_or_other_controls() {
+        let (mut c, _) = create(State::default(), 48000.0);
+        c.set_remote("Strip[0].Gain", 6.0).unwrap(); // off by default
+        c.set_by_name("Strip[0].Gain", 0.0).unwrap();
+
+        c.set_by_name("Option.RemoteGainLimit", 1.0).unwrap();
+        for name in ["Strip[0].Gain", "Strip[4].GainLayer[2]", "Bus[3].Gain"] {
+            let err = c.set_remote(name, 0.5).unwrap_err().to_string();
+            assert!(err.contains("between -60 and 0"), "{name}: {err}");
+            c.set_remote(name, 0.0).unwrap();
+            c.set_remote(name, -30.0).unwrap();
+            assert_eq!(c.get_by_name(name).unwrap(), -30.0);
+            // The app's own fader is not limited.
+            c.set_by_name(name, 6.0).unwrap();
+            assert_eq!(c.get_by_name(name).unwrap(), 6.0);
+            c.set_by_name(name, 0.0).unwrap();
+        }
+        // Controls that are not gains keep their own range.
+        c.set_remote("Strip[0].Comp", 10.0).unwrap();
+        assert_eq!(c.get_by_name("Strip[0].Comp").unwrap(), 10.0);
+        assert!(c.set_remote("No[such].Gain", 1.0).is_err());
+
+        c.set_by_name("Option.RemoteGainLimit", 0.0).unwrap();
+        c.set_remote("Strip[0].Gain", 6.0).unwrap();
+        assert_eq!(c.get_by_name("Strip[0].Gain").unwrap(), 6.0);
+    }
+}

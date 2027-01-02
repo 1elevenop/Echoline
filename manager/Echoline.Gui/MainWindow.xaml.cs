@@ -449,6 +449,18 @@ public partial class MainWindow : Window
     /// <summary>Shows or hides the mixer's recorder and player panel; used by the screenshot tool.</summary>
     public void ShowMixerRecorder(bool on) => _mixerPage?.ShowRecorder(on);
 
+    /// <summary>Opens the streamer view on the mixer; used by the screenshot tool.</summary>
+    public StreamerWindow ShowStreamer()
+    {
+        var window = new StreamerWindow
+        {
+            DataContext = Mixer(), Owner = this, WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = -20000, Top = 0, ShowActivated = false,
+        };
+        window.Show();
+        return window;
+    }
+
     // ---------------------------------------------------------------- settings
     private void LoadSettingsUi()
     {

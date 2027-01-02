@@ -1,8 +1,9 @@
 //! The only OS call on the clock path is a nonblocking event signal per ready client
 //! after the complete device block. All handles, links and scratch are prepared before start.
 use crate::security::Access;
-use echoline_asio_link::{EngineLink, SLOTS, ipc::Port, slot_state};
+use echoline_asio_link::{EngineLink, INSERT_LANES, SLOTS, VIRTUAL_SLOTS, ipc::Port, slot_state};
 use echoline_dsp::Frame;
+use echoline_mixer::INSERT_CHANNELS;
 use std::sync::{Arc, atomic::Ordering::*};
 
 pub type Ports = Arc<Vec<Port>>;
@@ -83,7 +84,7 @@ impl Virtual {
         }
     }
     pub fn receive(&mut self, strips: &mut [Vec<Frame>], n: usize) {
-        for (i, p) in self.ports.iter().enumerate() {
+        for (i, p) in self.ports.iter().take(VIRTUAL_SLOTS).enumerate() {
             let s = p.data();
             let tmp = &mut self.scratch[..n];
             if self.links[i].read_from_daw(s, tmp, self.block) {
@@ -96,8 +97,53 @@ impl Virtual {
         }
     }
     pub fn send(&mut self, buses: &[Vec<Frame>], n: usize) {
-        for (i, p) in self.ports.iter().enumerate() {
+        for (i, p) in self.ports.iter().take(VIRTUAL_SLOTS).enumerate() {
             self.ready[i] |= self.links[i].write_to_daw(p.data(), &buses[5 + i / 4][..n]);
+        }
+    }
+    /// Reads the insert host's 34 returned channels. Returns false while no program is
+    /// connected, so the mixer passes the strips through unchanged.
+    pub fn read_insert(&mut self, out: &mut [[f32; INSERT_CHANNELS]], n: usize) -> bool {
+        if n > self.scratch.len() || out.len() < n {
+            return false;
+        }
+        let mut active = false;
+        for l in 0..INSERT_LANES {
+            let i = VIRTUAL_SLOTS + l;
+            let p = &self.ports[i];
+            let tmp = &mut self.scratch[..n];
+            let ok = self.links[i].read_from_daw(p.data(), tmp, self.block);
+            if l == 0 {
+                active = ok;
+            }
+            for (t, frame) in tmp.iter().enumerate() {
+                for c in 0..echoline_dsp::CHANNELS {
+                    let g = l * echoline_dsp::CHANNELS + c;
+                    if g < INSERT_CHANNELS {
+                        out[t][g] = frame[c];
+                    }
+                }
+            }
+        }
+        active
+    }
+    /// Sends the 34 insert channel samples to the connected host.
+    pub fn write_insert(&mut self, input: &[[f32; INSERT_CHANNELS]], n: usize) {
+        if n > self.scratch.len() || input.len() < n {
+            return;
+        }
+        for l in 0..INSERT_LANES {
+            let i = VIRTUAL_SLOTS + l;
+            let p = &self.ports[i];
+            let tmp = &mut self.scratch[..n];
+            for (t, frame) in tmp.iter_mut().enumerate() {
+                for c in 0..echoline_dsp::CHANNELS {
+                    let g = l * echoline_dsp::CHANNELS + c;
+                    frame[c] = if g < INSERT_CHANNELS { input[t][g] } else { 0.0 };
+                }
+            }
+            let ready = self.links[i].write_to_daw(p.data(), tmp);
+            self.ready[i] |= ready;
         }
     }
     pub fn finish(&self) {
@@ -134,6 +180,9 @@ pub fn status(ports: &Ports) -> serde_json::Value {
             .iter()
             .enumerate()
             .filter_map(|(i, p)| {
+                if i > VIRTUAL_SLOTS {
+                    return None;
+                }
                 let s = p.data();
                 (s.state.load(Acquire) == slot_state::ACTIVE).then(|| {
                     serde_json::json!({
@@ -150,6 +199,66 @@ pub fn status(ports: &Ports) -> serde_json::Value {
 mod tests {
     use super::*;
     use echoline_asio_link::ipc::Client;
+
+    #[test]
+    fn insert_lanes_measure_their_round_trip_delay_and_return_all_34_channels() {
+        use echoline_mixer::INSERT_CHANNELS;
+        let base = std::process::id() as usize + 2000;
+        let mut graph = Virtual::open(base * 4).unwrap();
+        let ports = graph.ports();
+        let clients: Vec<Client> = (0..INSERT_LANES)
+            .map(|l| Client::claim_slot(base * 4 + VIRTUAL_SLOTS + l, 128).unwrap())
+            .collect();
+        let mut input = vec![[0.0f32; INSERT_CHANNELS]; 128];
+        let mut returned = vec![[0.0f32; INSERT_CHANNELS]; 128];
+        let mut seen = vec![[0.0f32; 8]; 128];
+        let mut offset: Option<usize> = None;
+        for tick in 0..40 {
+            for (i, f) in input.iter_mut().enumerate() {
+                let global = tick * 128 + i;
+                for c in 0..INSERT_CHANNELS {
+                    f[c] = (c * 8192 + global) as f32;
+                }
+            }
+            graph.begin(128, 48000);
+            graph.read_insert(&mut returned, 128);
+            graph.write_insert(&input, 128);
+            graph.finish();
+            for (l, c) in clients.iter().enumerate() {
+                assert!(c.0.wait(50));
+                let s = c.0.data();
+                assert_eq!(s.to_daw.available(), 128);
+                assert_eq!(s.to_daw.read(&mut seen), 128);
+                for (i, f) in seen.iter_mut().enumerate() {
+                    for ch in 0..8 {
+                        let g = l * 8 + ch;
+                        assert_eq!(f[ch], if g < INSERT_CHANNELS { input[i][g] } else { 0.0 });
+                    }
+                }
+                assert_eq!(s.from_daw.write(&seen), 128);
+                s.client_seq.fetch_add(1, Release);
+            }
+            for i in 0..128 {
+                if returned[i].iter().all(|&v| v == 0.0) {
+                    continue;
+                }
+                let global = tick * 128 + i;
+                for c in 0..INSERT_CHANNELS {
+                    let value = returned[i][c] as usize;
+                    let source = value % 8192;
+                    assert_eq!(value / 8192, c, "channel {c} came from the wrong lane");
+                    let got = global.checked_sub(source).expect("insert returned a future frame");
+                    assert!(*offset.get_or_insert(got) == got, "insert timing changed");
+                }
+            }
+        }
+        let delay = ports[VIRTUAL_SLOTS].data().delay_frames.load(Relaxed) as usize;
+        assert!(delay > 0, "no delay was measured");
+        assert_eq!(offset.expect("the insert link never returned audio"), delay);
+        let status = status(&ports);
+        assert!(status.as_array().unwrap().iter().any(|d| d["device"] == 4));
+        drop(clients);
+    }
 
     #[test]
     fn twelve_clients_route_coded_frames_reject_a_fifth_and_recover() {

@@ -67,9 +67,10 @@ function DriverServiceOk { InVM { (sc.exe qc Echoline | Out-String) -match 'KERN
 function CheckVirtual([string]$phase, [bool]$installed = $true) {
     $result = InVM {
         param($want)
-        foreach ($i in 0..2) {
+        foreach ($i in 0..3) {
             $clsid = '{87EC120' + $i + '-953B-4C12-B250-380FC429A315}'
-            $key = "HKLM:\SOFTWARE\ASIO\Echoline Virtual $($i + 1)"
+            $name = if ($i -eq 3) { 'Echoline Insert' } else { "Echoline Virtual $($i + 1)" }
+            $key = "HKLM:\SOFTWARE\ASIO\$name"
             $server = "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
             if (-not $want) {
                 if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $server)) { throw "Stale ASIO class $clsid" }

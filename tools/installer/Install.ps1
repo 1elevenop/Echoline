@@ -164,9 +164,9 @@ if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $thumb -or
     (Get-FileHash -LiteralPath $asioDll -Algorithm SHA256).Hash -ne $hash) {
     throw 'The virtual ASIO driver signature or signer is incorrect.'
 }
-foreach ($i in 0..2) {
+foreach ($i in 0..3) {
     $classId = '{87EC120' + $i + '-953B-4C12-B250-380FC429A315}'
-    $name = "Echoline Virtual $($i + 1)"
+    $name = if ($i -eq 3) { 'Echoline Insert' } else { "Echoline Virtual $($i + 1)" }
     $server = "HKLM:\SOFTWARE\Classes\CLSID\$classId\InprocServer32"
     $key = "HKLM:\SOFTWARE\ASIO\$name"
     New-Item -Path $server -Force | Out-Null

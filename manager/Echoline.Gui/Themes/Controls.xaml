@@ -6,6 +6,11 @@
     <FontFamily x:Key="Font.UI">pack://application:,,,/Fonts/#Manrope</FontFamily>
     <FontFamily x:Key="Font.Mono">pack://application:,,,/Fonts/#JetBrains Mono</FontFamily>
 
+    <!-- A CheckBox label keeps the Windows colour (dark) unless it is set here. -->
+    <Style TargetType="CheckBox">
+        <Setter Property="Foreground" Value="{DynamicResource Text.Primary}" />
+    </Style>
+
     <!-- ============================================================ text -->
     <Style x:Key="T.H1" TargetType="TextBlock">
         <Setter Property="FontSize" Value="28" />

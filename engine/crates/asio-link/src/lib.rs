@@ -18,7 +18,27 @@ pub const CAP: usize = 16384;
 const MASK: usize = CAP - 1;
 pub const MAX_CLIENTS_PER_DEVICE: usize = 4;
 pub const VIRTUAL_DEVICES: usize = 3;
+pub const VIRTUAL_SLOTS: usize = VIRTUAL_DEVICES * MAX_CLIENTS_PER_DEVICE;
 pub const VIRTUAL_CHANNELS: usize = CHANNELS;
+/// The insert device is device index 3: 34 channels, one program.
+pub const INSERT_DEVICE: usize = VIRTUAL_DEVICES;
+pub const INSERT_CHANNELS: usize = 34;
+/// The 34 insert channels travel in lanes of 8 channels over the same shared-memory ring.
+pub const INSERT_LANES: usize = INSERT_CHANNELS.div_ceil(VIRTUAL_CHANNELS);
+/// All client slots: 12 virtual-device slots, then 5 insert lanes.
+pub const SLOTS: usize = VIRTUAL_SLOTS + INSERT_LANES;
+
+/// Maps an insert channel (0..34) to a mixer strip and channel: 5 hardware strips
+/// with 2 channels, then 3 virtual strips with 8 channels.
+pub fn insert_channel(index: usize) -> Option<(usize, usize)> {
+    if index >= INSERT_CHANNELS {
+        None
+    } else if index < 5 * 2 {
+        Some((index / 2, index % 2))
+    } else {
+        Some((5 + (index - 10) / CHANNELS, (index - 10) % CHANNELS))
+    }
+}
 
 pub mod slot_state {
     pub const FREE: u32 = 0;
@@ -320,7 +340,6 @@ pub fn daw_step(shm: &ClientShm, in_buf: &mut [Frame], out_buf: &[Frame]) -> boo
 #[cfg(windows)]
 pub mod ipc;
 pub const CLASS_PREFIX: u32 = 0x87ec1200;
-pub const SLOTS: usize = 12;
 
 #[cfg(test)]
 mod tests {

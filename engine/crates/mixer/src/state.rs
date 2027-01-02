@@ -376,9 +376,10 @@ fn scene_field(name: &str) -> bool {
         || name.starts_with("Fx.")
         || name.starts_with("Option.LimType")
         || name.starts_with("Patch.composite[")
+        || name.starts_with("Patch.insert[")
         || matches!(
             name,
-            "Option.InternalFx" | "Option.OutLimiter" | "Patch.PostFaderComposite"
+            "Option.InternalFx" | "Option.OutLimiter" | "Patch.PostFaderComposite" | "Patch.PostFxInsert"
         ))
         && !name.ends_with(".Monitor")
 }
@@ -409,6 +410,120 @@ mod tests {
     }
     fn get(s: &State, name: &str) -> f32 {
         s.get(params::find(name).unwrap())
+    }
+
+    #[test]
+    fn scene_round_trip_restores_the_mix_and_keeps_session_settings() {
+        let mut live = State::default();
+        for (name, v) in [
+            ("Strip[0].Gain", -7.5),
+            ("Strip[0].Mute", 1.0),
+            ("Strip[0].A2", 1.0),
+            ("Strip[0].GainLayer[1]", -5.0),
+            ("Strip[0].EQ.AB", 1.0),
+            ("Strip[0].EQ.channel[1].cell[2].on", 1.0),
+            ("Strip[0].EQ.channel[1].cell[2].f", 2500.0),
+            ("Strip[0].EQ.channel[1].cell[2].gain", 4.5),
+            ("Strip[0].EQ.channel[1].cell[2].q", 2.0),
+            ("Strip[1].Limit", -6.0),
+            ("Strip[1].Comp", 6.0),
+            ("Bus[0].Gain", -4.0),
+            ("Bus[0].mode", 6.0),
+            ("Bus[1].EQ.channel[7].cell[5].gain", -5.0),
+            ("Bus[1].EQ.AB", 1.0),
+            ("Bus[2].Limit", -3.0),
+            ("Fx.Reverb.Preset", 4.0),
+            ("Fx.Delay.Tap[2].Time", 375.0),
+            ("Fx.C5.Band[1].Threshold", -18.0),
+            ("Patch.composite[3]", 9.0),
+            ("Patch.insert[2]", 1.0),
+            ("Option.LimTypeIn[4]", 1.0),
+            ("Option.LimTypeOut[6]", 1.0),
+            ("Option.InternalFx", 1.0),
+            ("Option.OutLimiter", 0.0),
+            ("Patch.PostFaderComposite", 1.0),
+            ("Patch.PostFxInsert", 1.0),
+        ] {
+            set(&mut live, name, v);
+        }
+        live.strip_labels[2] = "Guest".into();
+        live.bus_labels[5] = "Discord".into();
+        // Session settings a scene never carries.
+        for (name, v) in [
+            ("Recorder.kbps", 256.0),
+            ("vban.Enable", 1.0),
+            ("vban.instream[0].port", 7000.0),
+            ("Option.RemoteGainLimit", 1.0),
+            ("Patch.asio[0]", 3.0),
+            ("Bus[1].Monitor", 1.0),
+        ] {
+            set(&mut live, name, v);
+        }
+
+        let scene = live.scene();
+        for absent in [
+            "Recorder.kbps",
+            "vban.Enable",
+            "vban.instream[0].port",
+            "Option.RemoteGainLimit",
+            "Patch.asio[0]",
+            "Bus[1].Monitor",
+        ] {
+            assert!(scene["params"].get(absent).is_none(), "{absent} must not be in a scene");
+        }
+
+        // Both the mix and the session change after the scene was stored.
+        let mut changed = live.clone();
+        for (name, v) in [
+            ("Strip[0].Gain", 3.0),
+            ("Strip[0].Mute", 0.0),
+            ("Strip[0].EQ.channel[1].cell[2].gain", -9.0),
+            ("Bus[0].mode", 0.0),
+            ("Fx.Reverb.Preset", 20.0),
+            ("Patch.composite[3]", 1.0),
+            ("Option.LimTypeIn[4]", 0.0),
+            ("Recorder.kbps", 320.0),
+            ("vban.instream[0].port", 7010.0),
+            ("Option.RemoteGainLimit", 0.0),
+            ("Patch.asio[0]", 5.0),
+            ("Bus[1].Monitor", 0.0),
+        ] {
+            set(&mut changed, name, v);
+        }
+        changed.strip_labels[2] = "Other".into();
+
+        let recalled = changed.recall_scene(&scene).unwrap();
+        for id in 0..params::count() as Id {
+            let name = params::name(id);
+            let want = if scene_field(&name) {
+                live.values[usize::from(id)]
+            } else {
+                changed.values[usize::from(id)]
+            };
+            assert_eq!(recalled.values[usize::from(id)], want, "{name}");
+        }
+        assert_eq!(recalled.strip_labels[2], "Guest");
+        assert_eq!(recalled.bus_labels[5], "Discord");
+        assert_eq!(recalled.scene(), scene);
+    }
+
+    #[test]
+    fn a_scene_refuses_settings_it_does_not_carry() {
+        let mut s = State::default();
+        set(&mut s, "Strip[0].Gain", -3.0);
+        let good = s.scene();
+        for name in [
+            "Recorder.kbps",
+            "Option.RemoteGainLimit",
+            "vban.Enable",
+            "Bus[1].Monitor",
+            "Patch.asio[0]",
+        ] {
+            let mut bad = good.clone();
+            bad["params"].as_object_mut().unwrap().insert(name.into(), json!(1));
+            let err = s.recall_scene(&bad).unwrap_err();
+            assert!(err.to_string().contains(name), "{name}: {err}");
+        }
     }
 
     #[test]

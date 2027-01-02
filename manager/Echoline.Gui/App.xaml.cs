@@ -224,6 +224,10 @@ public partial class App : Application
                 Save(d, (FrameworkElement)d.Content, Path.Combine(dir, $"{theme.ToLowerInvariant()}-dialog{i + 1}.png"));
                 d.Close();
             }
+            var streamer = w.ShowStreamer();
+            await Task.Delay(500);
+            Save(streamer, (FrameworkElement)streamer.Content, Path.Combine(dir, $"{theme.ToLowerInvariant()}-streamer.png"));
+            streamer.Close();
         }
         w.ReallyClose = true;
         w.Close();

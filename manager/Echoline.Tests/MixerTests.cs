@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Text;
+using System.Text.Json.Nodes;
+using Echoline.Cli;
 using Echoline.Core;
 using Echoline.Core.Mixer;
 using Echoline.Core.Service;
@@ -14,6 +16,7 @@ internal sealed class FakeEngine : IEngine
     public double[] EqCurve(string slot, int channel) => [channel];
     public ConcurrentDictionary<string, double> Values { get; } = new();
     public ConcurrentQueue<string> Log { get; } = new();
+    public ConcurrentQueue<(string Name, double Value)> Writes { get; } = new();
     public Dictionary<string, string> Labels { get; } = [];
     public Dictionary<string, SlotState> Slots { get; } = [];
     public List<EngineDevice> List { get; } = [new("mic", "Mic", true, true), new("spk", "Speakers", false, true)];
@@ -35,7 +38,30 @@ internal sealed class FakeEngine : IEngine
     public EngineStatus Status() { Check(); return new(Changes, 48000, false, null, new Dictionary<string, string>(Labels), [.. Slots.Values], Recorder, Player); }
     public IReadOnlyList<EngineDevice> Devices() { Check(); return List; }
     public double[] Get(IReadOnlyList<string> names) { Check(); Log.Enqueue("get"); return names.Select(n => Values.GetValueOrDefault(n)).ToArray(); }
-    public void Set(string name, double value) { Check(); Log.Enqueue($"set {name} {value}"); if (Slow) return; Values[name] = value; Changes++; }
+    public void Set(string name, double value) { Check(); Log.Enqueue($"set {name} {value}"); if (Slow) return; Writes.Enqueue((name, value)); Values[name] = value; Changes++; }
+    public System.Text.Json.Nodes.JsonObject CaptureScene()
+    {
+        Check();
+        var parameters = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (name, value) in Values) parameters[name] = value;
+        var labels = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (slot, text) in Labels) labels[slot] = text;
+        return new System.Text.Json.Nodes.JsonObject
+        {
+            ["params"] = parameters, ["other"] = new System.Text.Json.Nodes.JsonObject(), ["labels"] = labels,
+        };
+    }
+    public void RecallScene(System.Text.Json.Nodes.JsonObject mix)
+    {
+        Check();
+        Values.Clear();
+        foreach (var (name, value) in mix["params"]!.AsObject()) Values[name] = (double)value!;
+        Labels.Clear();
+        if (mix["labels"] is System.Text.Json.Nodes.JsonObject labels)
+            foreach (var (slot, text) in labels) Labels[slot] = (string)text!;
+        Changes++;
+    }
+    public void RestartAudio() { Check(); Log.Enqueue("restart audio"); }
     public void Label(string slot, string text) { Check(); Labels[slot] = text; Changes++; Log.Enqueue($"label {slot} {text}"); }
     public void Open(string slot, string? id, bool exclusive, double? periodMs = null, bool asio = false, int? rate = null, int? frames = null)
     {
@@ -452,7 +478,7 @@ public class MixerModelTests
     {
         using var m = Make(new FakeEngine());
         var all = m.Effects.Groups.SelectMany(g => g.Controls).ToList();
-        Assert.Equal(1 + 3 + 1 + 8 + 1 + 5 + 2, m.Effects.Groups.Count);
+        Assert.Equal(1 + 3 + 1 + 8 + 1 + 5 + 2 + 1, m.Effects.Groups.Count);
         Assert.Equal(all.Count, all.Select(c => c.Param.Name).Distinct().Count());
         foreach (var c in all)
         {
@@ -470,6 +496,11 @@ public class MixerModelTests
         Assert.Equal(["Fx.C5.Cross[0]", "Fx.C5.Cross[1]", "Fx.C5.Cross[2]", "Fx.C5.Cross[3]"], cross);
         var send = m.Effects.Groups.Single(g => g.Title.StartsWith("External FX 1")).Controls;
         Assert.Equal(["Patch.FxSend[0]", "Patch.FxSend[1]", "Patch.FxReturn[0]", "Patch.FxReturn[1]"], send.Select(c => c.Param.Name));
+        var insert = m.Effects.Groups.Single(g => g.Title.StartsWith("Insert")).Controls;
+        Assert.Equal(35, insert.Count);
+        Assert.Equal("Patch.PostFxInsert", insert[0].Param.Name);
+        Assert.Equal("Patch.insert[0]", insert[1].Param.Name);
+        Assert.Equal("Patch.insert[33]", insert[^1].Param.Name);
 
         // Tap tempo averages the last intervals into BPM, ignoring single taps and pauses.
         m.Effects.TapAt(10.0);

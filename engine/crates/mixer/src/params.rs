@@ -203,6 +203,8 @@ families! {
     PatchOutA5: "Patch.OutA5[]", 0, &[8], Int, 0.0, 64.0, 0.0, "";
     PatchComposite: "Patch.composite[]", 0, &[8], Int, 0.0, 34.0, 0.0, "";
     PatchPostFader: "Patch.PostFaderComposite", 0, &[], Bool, 0.0, 1.0, 0.0, "";
+    PatchInsert: "Patch.insert[]", 0, &[34], Bool, 0.0, 1.0, 0.0, "";
+    PatchPostFxInsert: "Patch.PostFxInsert", 0, &[], Bool, 0.0, 1.0, 0.0, "";
     LimTypeIn: "Option.LimTypeIn[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     LimTypeOut: "Option.LimTypeOut[]", 0, &[8], Int, 0.0, 1.0, 0.0, "";
     OutLimiter: "Option.OutLimiter", 0, &[], Bool, 0.0, 1.0, 1.0, "";

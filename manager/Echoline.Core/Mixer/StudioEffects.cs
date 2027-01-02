@@ -85,6 +85,19 @@ public sealed class StudioEffects
                 Row("Return R", $"FxReturn[{i * 2 + 1}]", 0, 64, 0, 1)
             ]));
         }
+        // The 34 insert channels are the same channels as the composite patch inputs.
+        string[] insertSpeakers = ["L", "R", "C", "LFE", "Rear L", "Rear R", "Side L", "Side R"];
+        var insertNames = new List<string>();
+        for (int i = 0; i < 5; i++)
+            insertNames.AddRange([$"Input {i + 1} · L", $"Input {i + 1} · R"]);
+        for (int i = 0; i < 3; i++)
+            foreach (var speaker in insertSpeakers)
+                insertNames.Add($"Apps {i + 1} · {speaker}");
+        groups.Add(new("Insert · ASIO 34 channels", [
+            Switch("After FX", "PostFxInsert"),
+            .. insertNames.Select((name, i) => new MixerSetting(name,
+                new Param($"Patch.insert[{i}]", 0, send), 0, 1, 0, 1))
+        ]));
         Groups = groups;
     }
 
