@@ -26,12 +26,29 @@ The user had no PC on this day, so the parts that need no PC came first. "Built"
 | M13.1-13.6 | Built: WAV/BWF/AIFF/MP3 writers, disk thread with a 10 s buffer, arm switches, start/stop/pause, one file per track or one mixed file, pre-record buffer, stop timer, prefix, file sample rate, player (WAV/RF64/AIFF/MP3/Media Foundation, seek, loop, gain, play-on-load), Recorder & Player panel + channel arm buttons ([design](superpowers/specs/2026-12-27-m13-recorder-design.md)). | Passed the eight-track test and shared-device round trip. See M13 for test conditions. |
 | M14.1 | Six-band EQ and independent A/B memories tested through the mixer at 128 frames. All seven filter types have response tests. | Listening check with real devices |
 | M14.2 | Channel panel has six bands, a frequency graph and A/B selection on hardware inputs and buses. Each bus channel has its own trim and delay. The app and engine test checks a 6 dB peak and a bank change. | Check the controls on screen and listen on real devices |
-| M14.3-14.8 | DSP, channel controls and presets integrated. EQ-only recall preserves the fader. | Verify all control ranges, channel transfers and reset behavior. Tune by ear. |
-| M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`) | Check effect controls and tap tempo against the engine and tune by ear |
-| M16 | Voice DSP and controls integrated. Tests cover denoising, modulation, karaoke and voice presets. | Check isolation, latency and sound on devices. |
+| M14.3-14.8 | DSP, channel controls and presets integrated. EQ-only recall preserves the fader. Ranges, slot indices, engine readback, patch and preset transfer tests added 2027-01-02. | Tune by ear on real devices. |
+| M15.1-15.4 | Audio part built: sends and returns, reverb, multitap delay, 5-band compressor (`engine/crates/dsp`). Controls, ranges, tap tempo, per-band C5 and external FX patch names verified 2027-01-02. | Tune by ear on real devices. |
+| M16 | Voice DSP and controls integrated. Denoiser, pitch, chorus, phaser, binaural, color and karaoke isolation, bypass and latency verified 2027-01-02. | Check sound on real devices. |
 | M17 | Scenes, macros, MIDI mapping, streamer controls and mixer CLI integrated. Scene recall and script timing have automated coverage. | Check physical MIDI devices, triggers and remote workflows. |
 | M18.1 | Built (`engine/crates/vban`): clean-room VBAN protocol codec, fuzz tests, `vban.Enable` parameter (default off), no firewall changes | See the transport and message checks below |
 | M18.2 | Built (`engine/crates/engine/src/vban.rs`, `graph.rs`, `mixer`): 8 in / 8 out UDP audio streams, 1-8 ch, 16/24-bit, 11-96 kHz, 5 quality levels, error lights; tested over UDP loopback | Test with a second endpoint, verify broadcast and ping, finish password streams |
+
+## Progress and next steps (2027-01-02)
+
+**Done on the integration branch (`claude/youthful-newton-sn1xns`, pushed to PR #14, draft):**
+- Integration commit `bc79177` pushed; PR #14 title/body updated for M10-M18. CI fixes: rustfmt, Rust 1.100 lints (`chunks_exact`, `items_after_test_module`, unused enumerate index), Linux-target type inference and cfg warnings.
+- New tests: manager dynamics/limiter ranges, slot indices and readback; sends/returns, effect controls and tap tempo; channel preset scope and device independence. Engine bus-mode and virtual-strip-mode parameter mapping; voice processor isolation, bypass and latency. They caught and fixed an audio-callback allocation in `BusMode::matrix` (`.concat()` → static arrays, checked under `no_alloc`).
+- Local checks: engine workspace tests, rustfmt and clippy pass on Windows and the Linux target; manager 194/201 pass in a non-elevated session (the same 7 pipe tests fail without an elevated token).
+- Completion plan: 4 of 9 tasks checked off (M14.3-7, M14.8, M15.1-4, M16).
+
+**Remaining (see [the completion plan](superpowers/plans/2027-01-01-mixer-completion.md)):**
+1. **M15.5-6** — ASIO routing vs recorder/network paths; external returns and insert timing in the test host. *(Code/tests; local.)*
+2. **M17** — scene round trips and script timing, then MIDI/macro/remote/streamer wiring checks. *(Code/tests; local, physical MIDI needs hardware.)*
+3. **M18.3-5** — discovery, stream types, MIDI/text, sender permissions and password streams on loopback; second-endpoint interoperability. *(Mostly local; second endpoint needs hardware.)*
+4. **M11.12 + M12.5** — VM: pauses/latency, `engine-in-vm.ps1` short and endurance, signed install/upgrade/uninstall with engine and ASIO DLL, standard-user update, DAW one-hour test. *(Needs elevated Hyper-V access to `VCable-Test`; currently denied.)*
+5. **M19** — cable clock sync (driver change; ask before touching the four read-only files), endpoint mapping, measured performance, signed upgrade. *(Last; needs VM.)*
+
+**Hardware note:** real-device engine tests run on the host without turning off Secure Boot or installing the driver (the engine is user-mode WASAPI/ASIO). The virtual ASIO DLL is user-mode too; registering it needs admin and trusting the test certificate. Test-mode/Secure Boot-off applies only to the cable kernel driver, which stays in the VM. Release/merge waits for the M11.12 gate; releases are built on this host.
 
 ## Consolidation checks (2027-01-02, Windows x64)
 
