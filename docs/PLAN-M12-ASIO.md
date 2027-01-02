@@ -10,7 +10,7 @@ Detailed plan for M12 of [ROADMAP-MIXER.md](ROADMAP-MIXER.md). Approved by the u
 
 | Part | State |
 |---|---|
-| 1. Licence and definitions | Done 2026-12-27. The trademark line and logo in the app come with step 2.8. |
+| 1. Licence and definitions | Done 2026-12-27. Trademark line is in `ChannelPanel.xaml`, the About page, `NOTICE.md` and `README.md` (checked 2027-01-02). The ASIO Compatible Logo asset is still missing from the repo (not GPL; copy the unaltered logo from the official SDK before release). |
 | 2. ASIO device as A1 | Steps 1-8 done and tested without a real device: rate kept, channel formats, buffer size, block clock (`io/src/asio/`), direct channel I/O (`engine/src/graph.rs`), callback slots and session (`io/src/asio/session.rs`), COM STA thread and supervision (`io/src/asio/win.rs`, `engine/src/asio.rs`), commands/settings/crash marker (`config.rs`, `core.rs`, `devices.rs`, `requests.rs`), app UI (`ChannelPanel`, `MixerModel`, `MainWindow`) |
 | 3. ASIO patch | Implemented. The engine test checks 64 channels, format conversion, sums and fades. Manager tests cover the controls. |
 | 4. Virtual devices | Implemented. The x64 DLL test host checks 100 cycles, 4,096 exact loopback frames and a declined clock reset. A separate mixer test covers 12 client slots, routing, measured delay, excess clients, format changes and stalled-client recovery. |
@@ -25,7 +25,9 @@ The driver follows the mixer rate. Each device accepts four simultaneous clients
 
 **Clock-thread exception for M12.4.3.** After all pieces of a hardware or internal clock block have been processed, `Virtual::finish` may call Windows `SetEvent` once per ready client, at most 12 calls. The graph owns the prepared handles. Each call signals an auto-reset event without waiting for the client. Mixing, DSP, and ring copies use only preallocated memory and atomics. Device discovery, mapping, timeout handling and UI status stay off the clock thread.
 
-**Release checks still open.** Use the test VM for signed install, repair, update and uninstall with a loaded DLL. The installer test verifies registry entries and signatures. The standard-user test activates the three COM classes. Confirm the DAW keeps its callback clock when the engine exits, reconnects after restart, and requests a reset when the rate changes. Run the one-hour 128-frame test in a registered test environment, record both the DAW and A1 periods, rate, measured delay and late count. Resolve the DLL licence question below before distributing a release.
+**Licence position (2027-01-02).** The virtual ASIO drivers (`engine/crates/asio-driver`, `engine/crates/asio-link`) and the ASIO host support stay under GPL-3.0 with no linking exception; no Steinberg SDK source is redistributed, only derived interface definitions and the SDK licence text (`NOTICE.md`). The ASIO name and ASIO Compatible Logo are trademarks of Steinberg and not GPL. Before distributing a release: copy the unaltered ASIO Compatible Logo from the SDK into the ASIO dialog/about/README assets (kept apart from GPL files, per the SDK guidelines) and keep the trademark line wherever ASIO is named. If a linking exception is ever wanted for closed-source hosts, it needs the user's explicit decision and a separate licence note.
+
+**Release checks still open.** Use the test VM for signed install, repair, update and uninstall with a loaded DLL. The installer test verifies registry entries and signatures. The standard-user test activates the three COM classes. Confirm the DAW keeps its callback clock when the engine exits, reconnects after restart, and requests a reset when the rate changes. Run the one-hour 128-frame test in a registered test environment, record both the DAW and A1 periods, rate, measured delay and late count. Add the SDK's unaltered ASIO Compatible Logo asset before distributing a release.
 
 ## Decisions
 
@@ -102,4 +104,4 @@ Each DAW gets its own shared memory and event. The engine never waits for a DAW.
 ## Before we start the parts that need them
 - The engine fixes of 2026-12-27 (`position.rs`, `link.rs`, `wasapi.rs`, `devices.rs`) must be committed before part 2, step 6. M12 changes `devices.rs` too.
 - The M11 gate is open: real devices and the 1-hour run.
-- Not settled: whether a GPL DLL inside a closed DAW needs a linking exception. Decide before part 4 is released.
+- Linking exception: not granted (2027-01-02). The virtual ASIO DLLs are GPL-3.0 like the rest of Echoline; see "Licence position" above and `NOTICE.md`. Revisit only with the user's decision before release.

@@ -25,5 +25,13 @@ License version 3. Echoline uses it under the GNU General Public License version
 were translated to Rust and shortened for Echoline on 2026-12-27. The SDK's license text is in
 [engine/crates/asio-abi/LICENSE.asiosdk](engine/crates/asio-abi/LICENSE.asiosdk).
 
-ASIO is a registered trademark of Steinberg Media Technologies GmbH. The GNU General Public License
-does not cover the ASIO name and logo.
+The virtual ASIO drivers (`engine/crates/asio-driver`, `engine/crates/asio-link`) and the engine's
+ASIO host support are part of Echoline and licensed under GPL-3.0, with no linking exception. No
+Steinberg SDK source files are distributed; only the derived interface definitions and the SDK
+licence text are kept here.
+
+ASIO® is a registered trademark of Steinberg Media Technologies GmbH. The GNU General Public License
+does not cover the ASIO name or the ASIO Compatible Logo. The unaltered ASIO Compatible Logo from
+the official SDK is not part of the GPL source tree: it must be added with the ASIO controls and
+web/release notices from the SDK assets, kept apart from the GPL files, before a release with ASIO
+is published (see [docs/PLAN-M12-ASIO.md](docs/PLAN-M12-ASIO.md)).
