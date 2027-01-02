@@ -500,6 +500,62 @@ fn virtual_strip_modes_follow_the_engine_parameter_values() {
 }
 
 #[test]
+fn voice_effects_stay_on_their_strip_and_report_their_latency() {
+    let mut x = on_channels(&sine(500.0, 0.2, RATE, 24000), &[0, 1]);
+    for f in &mut x {
+        f[1] = -f[1]; // opposite sides, so binaural mixes them together
+    }
+    // Strip 0 plays on B1 (Bus[5]); strip 1 plays on A1. The same input goes to both.
+    let base_route = [("Strip[0].A1", 0.0), ("Strip[0].B1", 1.0)];
+    let run = |extra: &[(&str, f32)]| {
+        let mut set: Vec<(&str, f32)> = base_route.to_vec();
+        set.extend_from_slice(extra);
+        let (_c, mut m) = new(&set);
+        let out = render(&mut m, &[(0, &x), (1, &x)], 128);
+        let latency = (m.latency_frames(0, 5), m.latency_frames(1, 0));
+        (out, latency)
+    };
+    let (base, latency) = run(&[]);
+    assert_eq!(latency, (0, 0));
+    assert!(base[5].iter().flatten().any(|v| v.abs() > 0.01));
+    assert!(base[0].iter().flatten().any(|v| v.abs() > 0.01));
+    let cases: [(&[(&str, f32)], usize); 6] = [
+        (&[("Strip[0].Denoiser", 5.0)], 480),
+        (&[("Strip[0].Pitch.On", 1.0), ("Strip[0].Pitch.PitchValue", 5.0)], 0),
+        (&[("Strip[0].Chorus", 1.0)], 0),
+        (&[("Strip[0].Phaser", 1.0)], 0),
+        (&[("Strip[0].Binaural", 1.0)], 0),
+        (&[("Strip[0].Color", 4.0)], 0),
+    ];
+    for (settings, want_latency) in cases {
+        let name = settings[0].0;
+        let (out, latency) = run(settings);
+        assert!(out[5] != base[5], "{name} did not change strip 0");
+        assert!(out[0] == base[0], "{name} changed strip 1");
+        assert_eq!(latency.1, 0, "{name} changed strip 1 latency");
+        assert_eq!(latency.0, want_latency, "{name} latency");
+    }
+    // Bypass removes both the denoiser's delay and its effect.
+    let (out, latency) = run(&[("Strip[0].Denoiser", 5.0), ("Strip[0].Denoiser.Bypass", 1.0)]);
+    assert_eq!(latency, (0, 0));
+    assert!(out[5] == base[5]);
+    // Look-ahead limiters add their 5 ms line (239 frames at 48 kHz as built), for that strip and bus only.
+    let (_, latency) = run(&[("Option.LimTypeIn[0]", 1.0), ("Option.LimTypeOut[5]", 1.0)]);
+    assert_eq!(latency, (239 + 239, 0));
+
+    // Karaoke acts only on the virtual strip it belongs to.
+    let mid = on_channels(&sine(900.0, 0.3, RATE, 24000), &[0, 1]);
+    let run_karaoke = |on: f32| {
+        let (_c, mut m) = new(&[("Strip[6].A1", 0.0), ("Strip[6].B1", 1.0), ("Strip[6].Karaoke", on)]);
+        render(&mut m, &[(6, &mid), (1, &mid)], 128)
+    };
+    let before = run_karaoke(0.0);
+    let after = run_karaoke(1.0);
+    assert!(after[5] != before[5], "Karaoke did not change strip 6");
+    assert!(after[0] == before[0], "Karaoke changed strip 1");
+}
+
+#[test]
 fn player_routes_to_buses_and_scales_gain() {
     let (mut c, mut m) = new(&[("Recorder.B1", 1.0), ("Recorder.gain", -6.0)]);
     let x = on_channels(&sine(1000.0, 0.25, RATE, 24000), &[0, 1]);

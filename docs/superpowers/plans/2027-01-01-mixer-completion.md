@@ -10,7 +10,8 @@ Use the numbered requirements in docs/ROADMAP-MIXER.md. Count each step once acr
 - [x] M15.1–4. Check sends and returns, expose reverb, delay and C5 settings through MixerModel, test tempo and per-band controls against the engine.
   - Done 2027-01-02: `Sends_returns_and_effect_controls_follow_readback_and_writes`, `Effect_controls_and_tap_tempo_use_the_engine_names_and_limits` (ranges, defaults, sends/returns, tap tempo, per-band C5 and external FX patch names).
 - [ ] M15.5–6. Reconcile ASIO routing with recorder and network paths. Check external returns and insert timing in the test host.
-- [ ] M16. Test each voice processor for bypass, delay and channel isolation before exposing its controls.
+- [x] M16. Test each voice processor for bypass, delay and channel isolation before exposing its controls.
+  - Done 2027-01-02: `voice_effects_stay_on_their_strip_and_report_their_latency` in `mixer.rs` checks denoiser, pitch, chorus, phaser, binaural, color and karaoke on strip 0/6 without changing strip 1, the denoiser's 10 ms and bypass, and the look-ahead limiters' latency per strip and bus. Unit tests in `dsp` cover each processor's off/bypass/delay path.
 - [ ] M17. Test scene round trips and script timing before connecting MIDI, macro triggers, remote control and the streamer window.
 - [ ] M18.3–5. Test discovery and stream types on loopback and verify interoperability with a second endpoint.
 - [ ] M19. Verify clock sync, endpoint mapping, measured performance and the signed upgrade in VCable-Test.
