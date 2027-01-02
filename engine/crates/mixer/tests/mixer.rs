@@ -423,6 +423,82 @@ fn effect_sends_and_returns() {
     assert_eq!(peak(&channel(&render(&mut m, &[(1, &x)], 480)[1], 0)), 0.0);
 }
 
+/// A constant marker on all eight channels, small enough not to touch the limiters.
+const MARKER: Frame = [0.03, 0.06, 0.09, 0.12, 0.15, 0.18, 0.21, 0.24];
+
+fn marker_frames(len: usize) -> Vec<Frame> {
+    vec![MARKER; len]
+}
+
+fn near_frame(got: Frame, want: Frame, what: &str) {
+    for c in 0..8 {
+        assert!(
+            (got[c] - want[c]).abs() < 1e-3,
+            "{what}, channel {c}: {got:?}, expected {want:?}"
+        );
+    }
+}
+
+#[test]
+fn bus_modes_follow_the_engine_parameter_values() {
+    let x = marker_frames(4800);
+    // Strip 6 (a virtual strip) carries all eight channels into B1 = Bus[5].
+    let (mut c, mut m) = new(&[("Strip[6].A1", 0.0), ("Strip[6].B1", 1.0)]);
+    // In the order of Bus[].mode: see ROADMAP-MIXER.md and BusModes in MixerModel.cs.
+    let expected: [Frame; 14] = [
+        MARKER,
+        [0.153, 0.303, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],     // Mix down A
+        [0.573, 0.663, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],     // Mix down B
+        [0.03, 0.06, 0.03, 0.06, 0.03, 0.06, 0.03, 0.06], // Stereo repeat
+        MARKER,                                           // Composite with no patch source
+        [0.03, 0.06, 0.018, 0.045, -0.021, 0.021, -0.021, 0.021], // Up mix TV
+        [0.03, 0.06, 0.0, 0.045, 0.0, 0.0, 0.0, 0.0],     // Up mix 2.1
+        [0.03, 0.06, 0.0, 0.045, 0.03, 0.06, 0.0, 0.0],   // Up mix 4.1
+        [0.03, 0.06, 0.0, 0.045, 0.03, 0.06, 0.03, 0.06], // Up mix 6.1
+        [0.03, 0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],       // Left only
+        [0.06, 0.06, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],       // Right only
+        [0.09, 0.09, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],       // Center only
+        [0.12, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],       // LFE only
+        [0.15, 0.18, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],       // Rear only
+    ];
+    for (mode, want) in expected.iter().enumerate() {
+        c.set_by_name("Bus[5].mode", mode as f32).unwrap();
+        let out = render(&mut m, &[(6, &x)], 128);
+        near_frame(out[5][4799], *want, &format!("Bus[5].mode={mode}"));
+        assert_eq!(peak(&channel(&out[6], 0)), 0.0, "mode {mode} leaked to B2");
+    }
+}
+
+#[test]
+fn virtual_strip_modes_follow_the_engine_parameter_values() {
+    let x = marker_frames(4800);
+    // In the order of Strip[].Mode: normal, mono, repeat mono, then the bus modes except composite.
+    let expected: [Frame; 15] = [
+        MARKER,
+        [0.045, 0.045, 0.09, 0.12, 0.165, 0.165, 0.225, 0.225], // Mono
+        [0.03; 8],                                              // Repeat mono
+        [0.03, 0.06, 0.03, 0.06, 0.03, 0.06, 0.03, 0.06],       // Stereo repeat
+        [0.153, 0.303, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],           // Mix down A
+        [0.573, 0.663, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],           // Mix down B
+        [0.03, 0.06, 0.018, 0.045, -0.021, 0.021, -0.021, 0.021], // Up mix TV
+        [0.03, 0.06, 0.0, 0.045, 0.0, 0.0, 0.0, 0.0],           // Up mix 2.1
+        [0.03, 0.06, 0.0, 0.045, 0.03, 0.06, 0.0, 0.0],         // Up mix 4.1
+        [0.03, 0.06, 0.0, 0.045, 0.03, 0.06, 0.03, 0.06],       // Up mix 6.1
+        [0.03, 0.03, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],             // Left only
+        [0.06, 0.06, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],             // Right only
+        [0.09, 0.09, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],             // Center only
+        [0.12, 0.12, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],             // LFE only
+        [0.15, 0.18, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],             // Rear only
+    ];
+    for (mode, want) in expected.iter().enumerate() {
+        let (_c, mut m) = new(&[("Strip[6].Mode", mode as f32)]);
+        let out = render(&mut m, &[(6, &x)], 128);
+        near_frame(out[0][4799], *want, &format!("Strip[6].Mode={mode}"));
+        // Bus outputs other than A1 stay silent.
+        assert!(out[1..].iter().flatten().flatten().all(|v| *v == 0.0));
+    }
+}
+
 #[test]
 fn player_routes_to_buses_and_scales_gain() {
     let (mut c, mut m) = new(&[("Recorder.B1", 1.0), ("Recorder.gain", -6.0)]);

@@ -3,9 +3,12 @@
 Use the numbered requirements in docs/ROADMAP-MIXER.md. Count each step once across branches.
 
 - [ ] M11.12 and M12.5. Run engine and manager tests, check VCable-Test access, then verify endurance, signed install, upgrade and DAW operation in the approved environment.
-- [ ] M14.3–7. Bind detailed dynamics and limiter settings through Channel.AllParams in MixerModel.cs and ChannelPanel.xaml. Verify ranges, slot indices and engine readback in MixerTests.cs. Check bus matrices and virtual strip routing in mixer tests.
-- [ ] M14.8. Expose Patch.composite and fader position, test channel transfers and EQ recall separately from device selection.
-- [ ] M15.1–4. Check sends and returns, expose reverb, delay and C5 settings through MixerModel, test tempo and per-band controls against the engine.
+- [x] M14.3–7. Bind detailed dynamics and limiter settings through Channel.AllParams in MixerModel.cs and ChannelPanel.xaml. Verify ranges, slot indices and engine readback in MixerTests.cs. Check bus matrices and virtual strip routing in mixer tests.
+  - Done 2027-01-02: `Dynamics_and_limiter_controls_match_the_engine_table`, `Dynamics_read_and_write_with_strip_and_bus_indices`; `bus_modes_follow_the_engine_parameter_values`, `virtual_strip_modes_follow_the_engine_parameter_values`. The new mixer tests caught an allocation in the audio callback: `BusMode::matrix` used `.concat()` for the up-mix modes; the matrices are now built from static arrays under `no_alloc`.
+- [x] M14.8. Expose Patch.composite and fader position, test channel transfers and EQ recall separately from device selection.
+  - Done 2027-01-02: `Dynamics_and_composite_patch_follow_the_engine` (existing) and `Channel_presets_keep_scope_and_do_not_touch_device_selection`; engine-side `transfer_preserves_routes_and_validates_before_writing` and `eq_only_changes_active_memory_and_keeps_fader` (existing).
+- [x] M15.1–4. Check sends and returns, expose reverb, delay and C5 settings through MixerModel, test tempo and per-band controls against the engine.
+  - Done 2027-01-02: `Sends_returns_and_effect_controls_follow_readback_and_writes`, `Effect_controls_and_tap_tempo_use_the_engine_names_and_limits` (ranges, defaults, sends/returns, tap tempo, per-band C5 and external FX patch names).
 - [ ] M15.5–6. Reconcile ASIO routing with recorder and network paths. Check external returns and insert timing in the test host.
 - [ ] M16. Test each voice processor for bypass, delay and channel isolation before exposing its controls.
 - [ ] M17. Test scene round trips and script timing before connecting MIDI, macro triggers, remote control and the streamer window.

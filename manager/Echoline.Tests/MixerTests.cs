@@ -21,8 +21,17 @@ internal sealed class FakeEngine : IEngine
     public PlayerState Player { get; set; } = PlayerState.Empty;
     public long Changes = 1;
     public bool Gone, Slow;
+    public Dictionary<string, float> Preset { get; set; } = [];
+    public List<string> PresetLog { get; } = [];
 
     private void Check() { if (Gone) throw new EngineUnavailableException("gone"); }
+    public Dictionary<string, float> GetPreset(string slot, string scope) { Check(); PresetLog.Add($"get {slot} {scope}"); return Preset; }
+    public void ApplyPreset(string slot, string scope, Dictionary<string, float>? settings)
+    {
+        Check();
+        PresetLog.Add($"apply {slot} {scope} {(settings == null ? "-" : settings.Count.ToString())}");
+        if (settings != null) Preset = settings;
+    }
     public EngineStatus Status() { Check(); return new(Changes, 48000, false, null, new Dictionary<string, string>(Labels), [.. Slots.Values], Recorder, Player); }
     public IReadOnlyList<EngineDevice> Devices() { Check(); return List; }
     public double[] Get(IReadOnlyList<string> names) { Check(); Log.Enqueue("get"); return names.Select(n => Values.GetValueOrDefault(n)).ToArray(); }
@@ -290,6 +299,213 @@ public class MixerModelTests
         Assert.Equal(("Mic", -3.0), (m.Strips[0].Label, m.Strips[0].Gain.Value));
         Assert.True(m.Strips[0].Level.Left.Bar > 0);
         Assert.True(m.Buses[1].HasDeviceProblem);
+    }
+
+    [Fact]
+    public void Dynamics_and_limiter_controls_match_the_engine_table()
+    {
+        using var m = Make(new FakeEngine());
+        (string Caption, string Key, double Min, double Max, double Default, double Step)[] compressor =
+        [
+            ("Input", "Comp.GainIn", -24, 24, 0, 0.5), ("Output", "Comp.GainOut", -24, 24, 0, 0.5),
+            ("Ratio", "Comp.Ratio", 1, 8, 1, 0.1), ("Threshold", "Comp.Threshold", -40, -3, -20, 0.5),
+            ("Attack", "Comp.Attack", 0, 200, 10, 1), ("Release", "Comp.Release", 0, 5000, 100, 1),
+            ("Knee", "Comp.Knee", 0, 1, 0.5, 0.01),
+        ];
+        (string Caption, string Key, double Min, double Max, double Default, double Step)[] gate =
+        [
+            ("Threshold", "Gate.Threshold", -60, -10, -60, 0.5), ("Damping", "Gate.Damping", -60, -10, -60, 0.5),
+            ("BP (Hz)", "Gate.BPSidechain", 0, 4000, 0, 1), ("Attack", "Gate.Attack", 0, 1000, 1, 1),
+            ("Hold", "Gate.Hold", 0, 5000, 100, 1), ("Release", "Gate.Release", 0, 5000, 200, 1),
+        ];
+        for (int i = 0; i < 5; i++)
+        {
+            var c = m.Strips[i];
+            Assert.Equal(($"Strip[{i}].Comp", 0), (c.Comp!.Name, c.Comp.Value));
+            Assert.Equal(($"Strip[{i}].Gate", 0), (c.Gate!.Name, c.Gate.Value));
+            Assert.Equal(($"Strip[{i}].Limit", 12), (c.Limit.Name, c.Limit.Value));
+            Assert.Equal(($"Option.LimTypeIn[{i}]", 0), (c.LookAhead.Name, c.LookAhead.Value));
+            Assert.Equal(($"Strip[{i}].Comp.MakeUp", 1), (c.MakeUp!.Name, c.MakeUp.Value));
+            foreach (var row in compressor)
+            {
+                var setting = c.Compressor.Single(x => x.Caption == row.Caption);
+                Assert.Equal(($"Strip[{i}].{row.Key}", row.Min, row.Max, row.Default, row.Step),
+                             (setting.Param.Name, setting.Minimum, setting.Maximum, setting.DefaultValue, setting.Step));
+                Assert.Contains(setting.Param, c.AllParams);
+            }
+            foreach (var row in gate)
+            {
+                var setting = c.NoiseGate.Single(x => x.Caption == row.Caption);
+                Assert.Equal(($"Strip[{i}].{row.Key}", row.Min, row.Max, row.Default, row.Step),
+                             (setting.Param.Name, setting.Minimum, setting.Maximum, setting.DefaultValue, setting.Step));
+                Assert.Contains(setting.Param, c.AllParams);
+            }
+        }
+        for (int i = 5; i < 8; i++)
+        {
+            var c = m.Strips[i];
+            Assert.Empty(c.Compressor);
+            Assert.Empty(c.NoiseGate);
+            Assert.Null(c.Comp);
+            Assert.Null(c.Gate);
+            Assert.Null(c.MakeUp);
+            Assert.Equal(($"Strip[{i}].Limit", 12), (c.Limit.Name, c.Limit.Value));
+            Assert.Equal($"Option.LimTypeIn[{i}]", c.LookAhead.Name);
+        }
+        for (int i = 0; i < 8; i++)
+        {
+            var b = m.Buses[i];
+            Assert.Empty(b.Compressor);
+            Assert.Empty(b.NoiseGate);
+            Assert.Equal(($"Bus[{i}].Limit", 0), (b.Limit.Name, b.Limit.Value));
+            Assert.Equal(($"Option.LimTypeOut[{i}]", 0), (b.LookAhead.Name, b.LookAhead.Value));
+        }
+    }
+
+    [Fact]
+    public async Task Dynamics_read_and_write_with_strip_and_bus_indices()
+    {
+        var e = new FakeEngine();
+        e.Values["Strip[3].Comp"] = 6.5;
+        e.Values["Strip[3].Comp.Threshold"] = -12;
+        e.Values["Strip[3].Comp.MakeUp"] = 0;
+        e.Values["Strip[3].Gate"] = 4;
+        e.Values["Strip[3].Gate.Damping"] = -30;
+        e.Values["Strip[3].Limit"] = -8;
+        e.Values["Option.LimTypeIn[3]"] = 1;
+        e.Values["Bus[6].Limit"] = -12;
+        e.Values["Option.LimTypeOut[6]"] = 1;
+        using var m = Make(e);
+        await m.StartAsync();
+        var s = m.Strips[3];
+        Assert.Equal(6.5, s.Comp!.Value);
+        Assert.Equal(-12, s.Compressor.Single(x => x.Caption == "Threshold").Param.Value);
+        Assert.False(s.MakeUp!.On);
+        Assert.Equal(4, s.Gate!.Value);
+        Assert.Equal(-30, s.NoiseGate.Single(x => x.Caption == "Damping").Param.Value);
+        Assert.Equal(-8, s.Limit.Value);
+        Assert.True(s.LookAhead.On);
+        Assert.Equal((-12, true), (m.Buses[6].Limit.Value, m.Buses[6].LookAhead.On));
+
+        s.Compressor.Single(x => x.Caption == "Attack").Param.Value = 25;
+        s.NoiseGate.Single(x => x.Caption == "BP (Hz)").Param.Value = 1500;
+        s.MakeUp.On = true;
+        s.Limit.Value = -3;
+        m.Buses[6].Limit.Value = -6;
+        m.Buses[6].LookAhead.On = false;
+        WaitFor(() => e.Values.GetValueOrDefault("Strip[3].Comp.Attack") == 25
+                   && e.Values.GetValueOrDefault("Strip[3].Gate.BPSidechain") == 1500
+                   && e.Values.GetValueOrDefault("Strip[3].Comp.MakeUp") == 1
+                   && e.Values.GetValueOrDefault("Strip[3].Limit") == -3
+                   && e.Values.GetValueOrDefault("Bus[6].Limit") == -6
+                   && e.Values.GetValueOrDefault("Option.LimTypeOut[6]") == 0);
+    }
+
+    [Fact]
+    public async Task Sends_returns_and_effect_controls_follow_readback_and_writes()
+    {
+        var e = new FakeEngine();
+        e.Values["Strip[2].Reverb"] = 4;
+        e.Values["Strip[2].PostReverb"] = 0;
+        e.Values["Strip[2].Delay"] = 3;
+        e.Values["Strip[2].Fx1"] = 2;
+        e.Values["Strip[2].Fx2"] = 1;
+        e.Values["Bus[1].ReturnDelay"] = 7;
+        e.Values["Bus[1].ReturnReverb"] = 5;
+        e.Values["Fx.Reverb.Wet"] = -12;
+        e.Values["Fx.Delay.Feedback"] = 35;
+        e.Values["Fx.C5.Band[4].Threshold"] = -18;
+        e.Values["Option.InternalFx"] = 1;
+        using var m = Make(e);
+        await m.StartAsync();
+        Assert.Equal(4, m.Strips[2].Reverb!.Value);
+        Assert.False(m.Strips[2].PostReverb!.On);
+        Assert.Equal(3, m.Strips[2].Delay!.Value);
+        Assert.Equal(2, m.Strips[2].Fx1!.Value);
+        Assert.Equal(1, m.Strips[2].Fx2!.Value);
+        Assert.Null(m.Strips[5].Reverb);
+        Assert.Null(m.Strips[5].PostReverb);
+        Assert.Null(m.Strips[5].Fx1);
+        Assert.Equal(($"Bus[1].ReturnDelay", 7), (m.Buses[1].Delay!.Name, m.Buses[1].Delay!.Value));
+        Assert.Equal(($"Bus[1].ReturnReverb", 5), (m.Buses[1].Reverb!.Name, m.Buses[1].Reverb!.Value));
+        Assert.Null(m.Buses[1].PostReverb);
+        Assert.Equal(-12, m.Effects.Groups.Single(g => g.Title == "Reverb").Controls.Single(c => c.Caption == "Wet dB").Param.Value);
+        Assert.Equal(35, m.Effects.Groups.Single(g => g.Title == "Delay").Controls.Single(c => c.Caption == "Feed %").Param.Value);
+        Assert.Equal(-18, m.Effects.Groups.Single(g => g.Title == "Compressor band 5").Controls.Single(c => c.Caption == "Thresh").Param.Value);
+        Assert.Equal(1, m.Effects.Processor.Value);
+        Assert.Same(m.Effects.Tempo, m.Effects.Groups.Single(g => g.Title == "Delay").Controls.Single(c => c.Caption == "BPM").Param);
+
+        m.Strips[2].Reverb!.Value = 6;
+        m.Buses[1].Delay!.Value = 9;
+        m.Effects.Groups.Single(g => g.Title == "Reverb").Controls.Single(c => c.Caption == "Wet dB").Param.Value = -3;
+        m.Effects.Groups.Single(g => g.Title == "Delay tap 8").Controls.Single(c => c.Caption == "Time ms").Param.Value = 1234;
+        m.Effects.Groups.Single(g => g.Title == "Compressor band 5").Controls.Single(c => c.Caption == "Thresh").Param.Value = -9;
+        WaitFor(() => e.Values.GetValueOrDefault("Strip[2].Reverb") == 6
+                   && e.Values.GetValueOrDefault("Bus[1].ReturnDelay") == 9
+                   && e.Values.GetValueOrDefault("Fx.Reverb.Wet") == -3
+                   && e.Values.GetValueOrDefault("Fx.Delay.Tap[7].Time") == 1234
+                   && e.Values.GetValueOrDefault("Fx.C5.Band[4].Threshold") == -9);
+    }
+
+    [Fact]
+    public void Effect_controls_and_tap_tempo_use_the_engine_names_and_limits()
+    {
+        using var m = Make(new FakeEngine());
+        var all = m.Effects.Groups.SelectMany(g => g.Controls).ToList();
+        Assert.Equal(1 + 3 + 1 + 8 + 1 + 5 + 2, m.Effects.Groups.Count);
+        Assert.Equal(all.Count, all.Select(c => c.Param.Name).Distinct().Count());
+        foreach (var c in all)
+        {
+            Assert.Contains(c.Param, m.AllParams);
+            Assert.InRange(c.DefaultValue, c.Minimum, c.Maximum);
+            Assert.InRange(c.Param.Value, c.Minimum, c.Maximum);
+            Assert.True(c.Step > 0);
+        }
+        var wet = m.Effects.Groups.Single(g => g.Title == "Reverb").Controls.Single(c => c.Caption == "Wet dB");
+        Assert.Equal(("Fx.Reverb.Wet", -60.0, 0.0, 0.0), (wet.Param.Name, wet.Minimum, wet.Maximum, wet.DefaultValue));
+        var tap = m.Effects.Groups.Single(g => g.Title == "Delay tap 3").Controls;
+        Assert.Equal("Fx.Delay.Tap[2].Time", tap.Single(c => c.Caption == "Time ms").Param.Name);
+        Assert.Equal((0.0, 2000.0, 750.0), (tap.Single(c => c.Caption == "Time ms").Minimum, tap.Single(c => c.Caption == "Time ms").Maximum, tap.Single(c => c.Caption == "Time ms").DefaultValue));
+        var cross = m.Effects.Groups.Single(g => g.Title.StartsWith("5-band compressor")).Controls.Where(c => c.Caption.StartsWith("Hz ")).Select(c => c.Param.Name);
+        Assert.Equal(["Fx.C5.Cross[0]", "Fx.C5.Cross[1]", "Fx.C5.Cross[2]", "Fx.C5.Cross[3]"], cross);
+        var send = m.Effects.Groups.Single(g => g.Title.StartsWith("External FX 1")).Controls;
+        Assert.Equal(["Patch.FxSend[0]", "Patch.FxSend[1]", "Patch.FxReturn[0]", "Patch.FxReturn[1]"], send.Select(c => c.Param.Name));
+
+        // Tap tempo averages the last intervals into BPM, ignoring single taps and pauses.
+        m.Effects.TapAt(10.0);
+        m.Effects.TapAt(10.5);
+        m.Effects.TapAt(11.0);
+        Assert.Equal(120, m.Effects.Tempo.Value, 3);
+        m.Effects.TapAt(13.5);
+        Assert.Equal(120, m.Effects.Tempo.Value, 3);
+        m.Effects.TapAt(13.9);
+        m.Effects.TapAt(14.3);
+        Assert.Equal(150, m.Effects.Tempo.Value, 3);
+    }
+
+    [Fact]
+    public async Task Channel_presets_keep_scope_and_do_not_touch_device_selection()
+    {
+        var e = new FakeEngine { Preset = new() { ["Gain"] = -6f, ["EQ.on"] = 1f } };
+        using var m = Make(e);
+        await m.StartAsync();
+        var channel = m.Strips[1];
+        var full = await channel.CaptureAsync(false);
+        Assert.Equal((ChannelKind.Hardware, false, "get Strip[1] channel"), (full.Kind, full.EqOnly, e.PresetLog.Single()));
+        var eqOnly = await channel.CaptureAsync(true);
+        Assert.Equal((ChannelKind.Hardware, true, "get Strip[1] eq"), (eqOnly.Kind, eqOnly.EqOnly, e.PresetLog.Last()));
+
+        int calls = e.PresetLog.Count;
+        await Assert.ThrowsAsync<EngineException>(() => m.Buses[0].RestoreAsync(false, full));
+        await Assert.ThrowsAsync<EngineException>(() => channel.RestoreAsync(true, full));
+        Assert.Equal(calls, e.PresetLog.Count);
+
+        await channel.RestoreAsync(true, eqOnly);
+        Assert.Contains("apply Strip[1] eq 2", e.PresetLog);
+        await channel.RestoreAsync(false, full);
+        Assert.Contains("apply Strip[1] channel 2", e.PresetLog);
+        Assert.DoesNotContain(e.Log, l => l.StartsWith("open"));
+        Assert.Equal(MixerModel.NoDevice, channel.Device);
     }
 }
 
@@ -605,6 +821,7 @@ public class MixCablesTests
         Assert.Contains(notes, n => n.Contains("careful"));
         Assert.Contains(notes, n => n.Contains("Mix Out 3"));
     }
+
 }
 
 public class EngineClientTests

@@ -100,10 +100,6 @@ impl BusMode {
             ])
         };
         let both = |c: usize| Matrix::from(&[(FL, c, 1.0), (FR, c, 1.0)]);
-        let front = [(FL, FL, 1.0), (FR, FR, 1.0)];
-        let sub = [(LFE, FL, 0.5), (LFE, FR, 0.5)];
-        let rear = [(RL, FL, 1.0), (RR, FR, 1.0)];
-        let side = [(SL, FL, 1.0), (SR, FR, 1.0)];
         match self {
             Self::Normal | Self::Composite => Matrix::identity(),
             // A: rear and side out of phase (a surround feeling in stereo). B: in phase.
@@ -126,9 +122,26 @@ impl BusMode {
                 (SR, FR, 0.7),
                 (SR, FL, -0.7),
             ]),
-            Self::UpMix21 => Matrix::from(&[front, sub].concat()),
-            Self::UpMix41 => Matrix::from(&[front, sub, rear].concat()),
-            Self::UpMix61 => Matrix::from(&[front, sub, rear, side].concat()),
+            // The arrays are written out: building matrices must not allocate in the audio callback.
+            Self::UpMix21 => Matrix::from(&[(FL, FL, 1.0), (FR, FR, 1.0), (LFE, FL, 0.5), (LFE, FR, 0.5)]),
+            Self::UpMix41 => Matrix::from(&[
+                (FL, FL, 1.0),
+                (FR, FR, 1.0),
+                (LFE, FL, 0.5),
+                (LFE, FR, 0.5),
+                (RL, FL, 1.0),
+                (RR, FR, 1.0),
+            ]),
+            Self::UpMix61 => Matrix::from(&[
+                (FL, FL, 1.0),
+                (FR, FR, 1.0),
+                (LFE, FL, 0.5),
+                (LFE, FR, 0.5),
+                (RL, FL, 1.0),
+                (RR, FR, 1.0),
+                (SL, FL, 1.0),
+                (SR, FR, 1.0),
+            ]),
             Self::LeftOnly => both(FL),
             Self::RightOnly => both(FR),
             Self::CenterOnly => both(FC),
