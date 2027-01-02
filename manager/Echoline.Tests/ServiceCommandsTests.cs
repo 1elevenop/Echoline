@@ -115,7 +115,7 @@ public class ServiceCommandsTests
         var ops = new FakeOps();
         var dispatcher = new ServiceDispatcher(ops);
         using var stop = new CancellationTokenSource();
-        var server = new PipeServer(name, dispatcher.Handle).RunAsync(stop.Token);
+        var server = new PipeServer(name, dispatcher.Handle, security: PipeServerTests.TestSecurity()).RunAsync(stop.Token);
         try
         {
             var (rc, output, err) = Run(P("add", "Game", "--rate", "96000"), r => ServiceClient.Send(r, TimeSpan.FromSeconds(10), name));

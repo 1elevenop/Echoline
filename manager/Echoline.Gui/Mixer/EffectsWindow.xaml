@@ -1,0 +1,42 @@
+<Window x:Class="Echoline.Gui.Mixer.EffectsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:m="clr-namespace:Echoline.Gui.Mixer"
+        Title="Echoline · Studio effects" Width="540" Height="690" MinWidth="420" MinHeight="360"
+        Background="{DynamicResource Bg.App}" Foreground="{DynamicResource Text.Primary}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Window.Resources>
+        <ResourceDictionary Source="/EcholineManager;component/Themes/Mixer.xaml" />
+    </Window.Resources>
+    <DockPanel Margin="22,16">
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock Text="Studio effects" Style="{StaticResource T.H1}" />
+            <TextBlock Text="Reverb preset" Margin="0,12,0,4" />
+            <ComboBox ItemsSource="{Binding Rooms}" SelectedIndex="{Binding Room.Index}" AutomationProperties.Name="Reverb preset" />
+            <TextBlock Text="Second effect" Margin="0,12,0,4" />
+            <DockPanel Margin="0,0,0,12">
+                <Button DockPanel.Dock="Right" Content="Tap tempo" Click="Tap_Click" Margin="12,0,0,0"
+                        ToolTip="Tap in rhythm to set the delay tempo" />
+                <ComboBox ItemsSource="{Binding Processors}" SelectedIndex="{Binding Processor.Index}" AutomationProperties.Name="Second effect" />
+            </DockPanel>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding Groups}" Margin="0,0,10,0">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Expander Header="{Binding Title}" Margin="0,5">
+                            <ItemsControl ItemsSource="{Binding Controls}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <m:ParamRow Caption="{Binding Caption}" Param="{Binding Param}" Minimum="{Binding Minimum}"
+                                                    Maximum="{Binding Maximum}" DefaultValue="{Binding DefaultValue}" Step="{Binding Step}" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Expander>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

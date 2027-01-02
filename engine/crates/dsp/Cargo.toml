@@ -1,0 +1,13 @@
+[package]
+name = "echoline-dsp"
+description = "Echoline Mixer: audio processing (pure Rust, no allocation in process calls)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+echoline-testkit.workspace = true
+
+[lints]
+workspace = true

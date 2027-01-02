@@ -1,0 +1,57 @@
+# Checks and tests the Rust audio engine on Linux and Windows. On Windows also: the app's client
+# against the real engine, and screenshots of the app.
+name: engine
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Format, clippy, tests, build
+        shell: pwsh
+        run: ./tools/build-engine.ps1
+
+      - uses: actions/setup-dotnet@v6
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: '8.0.x'
+
+      # Both sides must speak the same protocol.
+      - name: The app's client against the real engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:ECHOLINE_ENGINE = "$PWD\out\tools\echoline-engine.exe"
+          dotnet test manager\Echoline.Tests --nologo --logger 'console;verbosity=normal' --filter 'FullyQualifiedName~EngineClient'
+          if ($LASTEXITCODE -ne 0) { throw "client tests failed ($LASTEXITCODE)" }
+
+      - name: Screenshots of the app (made-up cables and mixer)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          .\tools\build-manager.ps1 -NoTest
+          $p = Start-Process out\tools\EcholineManager.exe -ArgumentList '--preview', '--shot', "$PWD\out\shots" -PassThru
+          if (-not $p.WaitForExit(180000)) { $p.Kill(); throw 'the app did not finish the screenshots' }
+          if ($p.ExitCode -ne 0) { throw "the app failed ($($p.ExitCode))" }
+          if (@(Get-ChildItem out\shots\*.png).Count -lt 40) { throw 'screenshots are missing' }
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        with:
+          name: echoline-screenshots
+          path: out/shots/

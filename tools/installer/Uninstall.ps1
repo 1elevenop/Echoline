@@ -10,7 +10,19 @@ $dest = Join-Path $env:ProgramFiles 'Echoline'
 $arpKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Echoline'
 Set-Location $env:TEMP          # nothing may hold the install folder open
 
-Get-Process EcholineManager -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not [Environment]::Is64BitProcess) { throw 'Uninstall with 64-bit PowerShell.' }
+# Remove only our registrations. A running DAW can finish with its loaded DLL.
+foreach ($i in 0..3) {
+    $classId = '{87EC120' + $i + '-953B-4C12-B250-380FC429A315}'
+    $name = if ($i -eq 3) { 'Echoline Insert' } else { "Echoline Virtual $($i + 1)" }
+    $key = "HKLM:\SOFTWARE\ASIO\$name"
+    if ((Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).CLSID -eq $classId) {
+        Remove-Item -LiteralPath $key -Recurse -Force
+    }
+    $class = "HKLM:\SOFTWARE\Classes\CLSID\$classId"
+    if (Test-Path -LiteralPath $class) { Remove-Item -LiteralPath $class -Recurse -Force }
+}
+Get-Process EcholineManager, echoline-engine -ErrorAction SilentlyContinue | Stop-Process -Force
 Unregister-ScheduledTask -TaskName 'Echoline - finish install' -Confirm:$false -ErrorAction SilentlyContinue
 # 0. The Echoline service (M9) first: it runs echoline.exe from the install folder. Never touch the
 #    service named 'Echoline': that is the driver, which 'uninstall-driver' removes properly below.
@@ -57,9 +69,19 @@ $path = [Environment]::GetEnvironmentVariable('Path', 'Machine')
 $kept = ($path -split ';' | Where-Object { $_ -and $_ -ne $dest }) -join ';'
 if ($kept -ne $path.TrimEnd(';')) { [Environment]::SetEnvironmentVariable('Path', $kept, 'Machine') }
 Remove-Item $arpKey -Recurse -Force -ErrorAction SilentlyContinue
-if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+if (Test-Path -LiteralPath $dest) {
+    foreach ($item in Get-ChildItem -LiteralPath $dest -Force) {
+        try { Remove-Item -LiteralPath $item.FullName -Recurse -Force }
+        catch {
+            if ($item.Name -notmatch '^echoline-asio-\d+\.\d+\.\d+-[0-9A-F]{64}\.dll$') { throw }
+            Write-Warning "Windows is still using $($item.Name). Remove it after closing the DAW."
+        }
+    }
+    if (-not (Get-ChildItem -LiteralPath $dest -Force)) { Remove-Item -LiteralPath $dest -Force }
+}
 Remove-Item (Join-Path $env:ProgramData 'Echoline') -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host 'Echoline is uninstalled.' -ForegroundColor Green
+Write-Host 'Your mixer and app settings stay in %APPDATA%\Echoline. Delete that folder if you do not need them.'
 
 # 4. Test mode: only Echoline's installer may have turned it on, but other software can need it too.
 if ((bcdedit /enum '{current}' | Out-String) -match 'testsigning\s+Yes') {

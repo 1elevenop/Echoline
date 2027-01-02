@@ -1,0 +1,10 @@
+[package]
+name = "echoline-asio-abi"
+description = "Echoline Mixer: the ASIO driver interface in Rust (derived from the Steinberg ASIO SDK, see LICENSE.asiosdk)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

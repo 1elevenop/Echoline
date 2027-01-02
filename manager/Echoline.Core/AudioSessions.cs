@@ -25,6 +25,38 @@ public static class AudioSessions
     public static IReadOnlyList<AudioApp> AppsOn(string endpointId)
     {
         var apps = new Dictionary<int, AudioApp>();
+        ForEachSession(endpointId, (_, pid, active) =>
+        {
+            if (apps.TryGetValue(pid, out var seen)) active |= seen.Active;
+            apps[pid] = new AudioApp(ProcessName(pid), pid, active);
+        });
+        return apps.Values.OrderByDescending(a => a.Active).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>The Windows volume of every session on the endpoint; an app can have several.</summary>
+    public static IReadOnlyList<Mixer.AppVolume> VolumesOn(string endpointId)
+    {
+        var list = new List<Mixer.AppVolume>();
+        ForEachSession(endpointId, (s, pid, active) =>
+        {
+            if (s is ISimpleAudioVolume v && v.GetMasterVolume(out float level) >= 0 && v.GetMute(out int muted) >= 0)
+                list.Add(new(ProcessName(pid), level, muted != 0, active));
+        });
+        return list;
+    }
+
+    /// <summary>Sets the volume (0..1) and/or mute of all sessions of the app with this name.</summary>
+    public static void SetApp(string endpointId, string app, float? volume, bool? muted) =>
+        ForEachSession(endpointId, (s, pid, _) =>
+        {
+            if (s is not ISimpleAudioVolume v || !ProcessName(pid).Equals(app, StringComparison.OrdinalIgnoreCase)) return;
+            if (volume is float f) v.SetMasterVolume(f, IntPtr.Zero);
+            if (muted is bool m) v.SetMute(m ? 1 : 0, IntPtr.Zero);
+        });
+
+    /// <summary>Calls <paramref name="each"/> with every live app session (session, process ID, active). Nothing if it cannot tell.</summary>
+    private static void ForEachSession(string endpointId, Action<IAudioSessionControl2, int, bool> each)
+    {
         IMMDeviceEnumerator? en = null;
         IMMDevice? dev = null;
         IAudioSessionManager2? mgr = null;
@@ -32,11 +64,11 @@ public static class AudioSessions
         try
         {
             en = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            if (en.GetDevice(endpointId, out dev) < 0 || dev == null) return [];
+            if (en.GetDevice(endpointId, out dev) < 0 || dev == null) return;
             var iid = typeof(IAudioSessionManager2).GUID;
-            if (dev.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object o) < 0) return [];
+            if (dev.Activate(ref iid, ClsCtxAll, IntPtr.Zero, out object o) < 0) return;
             mgr = (IAudioSessionManager2)o;
-            if (mgr.GetSessionEnumerator(out sessions) < 0 || sessions == null) return [];
+            if (mgr.GetSessionEnumerator(out sessions) < 0 || sessions == null) return;
             sessions.GetCount(out int count);
             for (int i = 0; i < count; i++)
             {
@@ -48,15 +80,13 @@ public static class AudioSessions
                     if (state == StateExpired) continue;
                     s.GetProcessId(out uint pid);
                     if (pid == 0) continue;
-                    bool active = state == StateActive;
-                    if (apps.TryGetValue((int)pid, out var seen)) active |= seen.Active;
-                    apps[(int)pid] = new AudioApp(ProcessName((int)pid), (int)pid, active);
+                    each(s, (int)pid, state == StateActive);
                 }
                 finally { Marshal.ReleaseComObject(s); }
             }
         }
-        catch (COMException) { return []; }
-        catch (InvalidCastException) { return []; }
+        catch (COMException) { }
+        catch (InvalidCastException) { }
         finally
         {
             if (sessions != null) Marshal.ReleaseComObject(sessions);
@@ -64,7 +94,6 @@ public static class AudioSessions
             if (dev != null) Marshal.ReleaseComObject(dev);
             if (en != null) Marshal.ReleaseComObject(en);
         }
-        return apps.Values.OrderByDescending(a => a.Active).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
     /// <summary>The app's own description ("Discord"), else its process name ("discord").</summary>
@@ -120,6 +149,15 @@ public static class AudioSessions
     {
         [PreserveSig] int GetCount(out int count);
         [PreserveSig] int GetSession(int index, [MarshalAs(UnmanagedType.IUnknown)] out object session);
+    }
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISimpleAudioVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, IntPtr context);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute(int mute, IntPtr context);
+        [PreserveSig] int GetMute(out int mute);
     }
 
     [ComImport, Guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

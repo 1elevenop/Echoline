@@ -6,7 +6,8 @@
 #   4. the service's update path without GitHub: the real run-update.ps1 (ServiceUpdater.RunScript)
 #      runs Install.ps1 -Unattended as SYSTEM from the admin-only update folder while the service
 #      runs; done.txt says ok, the service runs again, the cable still works;
-#   5. Uninstall.ps1 -KeepTestMode removes the service, the app and the cables;
+#      The mixer engine runs during this update and is replaced;
+#   5. Uninstall.ps1 -KeepTestMode removes the service, the app, a running engine and the cables;
 #   6. puts the VM back to its usual test state (install-in-vm.ps1 -Configuration Release).
 # Report: out\vm\last-installer-report.txt
 #Requires -RunAsAdministrator
@@ -61,6 +62,52 @@ function PipeVersion {
 }
 function Loopback { InVM { $t = & C:\vcable\echoline_test.exe --seconds 3 --exclusive 2>&1 | Out-String; ($t -split "`n" | Where-Object { $_ -match 'RESULT' }) -join '' } }
 function DriverServiceOk { InVM { (sc.exe qc Echoline | Out-String) -match 'KERNEL_DRIVER' } }
+# Check the 64-bit registry view and signer in the guest. Keep a real DLL mapping
+# in the remote PowerShell process through repair, update and uninstall.
+function CheckVirtual([string]$phase, [bool]$installed = $true) {
+    $result = InVM {
+        param($want)
+        foreach ($i in 0..3) {
+            $clsid = '{87EC120' + $i + '-953B-4C12-B250-380FC429A315}'
+            $name = if ($i -eq 3) { 'Echoline Insert' } else { "Echoline Virtual $($i + 1)" }
+            $key = "HKLM:\SOFTWARE\ASIO\$name"
+            $server = "HKLM:\SOFTWARE\Classes\CLSID\$clsid\InprocServer32"
+            if (-not $want) {
+                if ((Test-Path -LiteralPath $key) -or (Test-Path -LiteralPath $server)) { throw "Stale ASIO class $clsid" }
+                continue
+            }
+            if ((Get-ItemProperty -LiteralPath $key).CLSID -ne $clsid) { throw "Wrong CLSID for $key" }
+            $dll = (Get-Item -LiteralPath $server).GetValue('')
+            $sign = Get-AuthenticodeSignature -LiteralPath $dll
+            if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Thumbprint -ne
+                (Get-AuthenticodeSignature "$env:ProgramFiles\Echoline\EcholineManager.exe").SignerCertificate.Thumbprint) {
+                throw "Incorrect signature on $dll"
+            }
+            if ($i -eq 0 -and -not $global:EcholineTestLibrary) {
+                Add-Type -Name Library -Namespace EcholineTest -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern System.IntPtr LoadLibraryW(string path);
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern bool FreeLibrary(System.IntPtr library);
+'@
+                $global:EcholineTestLibrary = [EcholineTest.Library]::LoadLibraryW($dll)
+                if ($global:EcholineTestLibrary -eq [IntPtr]::Zero) { throw "LoadLibrary failed for $dll" }
+            }
+        }
+        if (-not $want -and $global:EcholineTestLibrary) {
+            if (-not [EcholineTest.Library]::FreeLibrary($global:EcholineTestLibrary)) { throw 'FreeLibrary failed' }
+            $global:EcholineTestLibrary = $null
+            $dir = "$env:ProgramFiles\Echoline"
+            Get-ChildItem -LiteralPath $dir -Filter 'echoline-asio-*.dll' -File -ErrorAction SilentlyContinue |
+                Remove-Item -Force
+            if ((Test-Path -LiteralPath $dir) -and -not (Get-ChildItem -LiteralPath $dir -Force)) {
+                Remove-Item -LiteralPath $dir -Force
+            }
+        }
+        'ok'
+    } @($installed)
+    Check "Virtual ASIO $phase" ($result -eq 'ok') "$result"
+}
 function CheckService([string]$when) {
     $s = ServiceInfo
     Check "$when`: EcholineSvc running, automatic, LocalSystem" ($s -and $s.State -eq 'Running' -and $s.Start -eq 'Auto' -and $s.Account -eq 'LocalSystem') "$($s.State) / $($s.Start) / $($s.Account)"
@@ -69,6 +116,16 @@ function CheckService([string]$when) {
     $v = PipeVersion
     Check "$when`: answers on the pipe" ($v -match '"ok":true' -and $v -match '"protocolVersion":1') $v
 }
+
+# Starts the installed mixer engine, as a user's app would. Returns its process ID.
+function StartEngine {
+    InVM {
+        $p = Start-Process 'C:\Program Files\Echoline\echoline-engine.exe' -ArgumentList '--name', 'insttest', '--data', 'C:\vcable\engine-data' -PassThru -WindowStyle Hidden
+        Start-Sleep 3
+        if ($p.HasExited) { 0 } else { $p.Id }
+    }
+}
+function EngineAlive([int]$id) { InVM { param($i) [bool](Get-Process -Id $i -ErrorAction SilentlyContinue | Where-Object Name -eq 'echoline-engine') } @($id) }
 
 try {
     Check 'VM starts with the driver service intact and no EcholineSvc' ((DriverServiceOk) -and -not (ServiceInfo))
@@ -79,6 +136,7 @@ try {
     $r = RunInstaller 'C:\vcable\rel\Install.ps1' @('-Yes')
     Check 'Install.ps1 -Yes' ($r.Rc -in 0, 3) (($r.Text -split "`n" | Where-Object { $_ -match 'EcholineSvc is|error|fail' }) -join ' | ')
     CheckService 'after install'
+    CheckVirtual 'after install'
     $cli = InVM { param($e) $t = (& $e list --via-service 2>&1 | Out-String); [pscustomobject]@{ Rc = $LASTEXITCODE; Text = $t } } @($exe)
     Check 'installed CLI lists cables through the service' ($cli.Rc -eq 0 -and $cli.Text -match 'Running') ($cli.Text -split "`n" | Select-Object -Skip 1 -First 1)
     $lb = Loopback
@@ -90,8 +148,11 @@ try {
     $r = RunInstaller 'C:\vcable\rel\Install.ps1' @('-Yes')
     Check 'Install.ps1 again (repair)' ($r.Rc -in 0, 3) ''
     CheckService 'after repair'
+    CheckVirtual 'after repair'
 
-    # --- 4. the service's unattended update path, as SYSTEM, while the service runs
+    # --- 4. the service's unattended update path, as SYSTEM, while the service and the mixer engine run
+    $engine = StartEngine
+    Check 'the installed mixer engine starts' ($engine -ne 0) "process $engine"
     InVM {
         param($dir, $root, $script)
         Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -111,14 +172,22 @@ try {
     Check 'unattended install as SYSTEM: done.txt' ($done -in 'ok', 'reboot') $done
     Check 'unattended install stopped and restarted the service' ($ulog -match 'Registering the Echoline service' -and $ulog -match 'EcholineSvc is Running') ''
     CheckService 'after the unattended update'
+    CheckVirtual 'after the unattended update'
     $lb = Loopback
     Check 'the cable still works after the update' ($lb -match 'PASS') $lb
 
+    Check 'the update stopped the running engine and installed the new one' ($engine -ne 0 -and -not (EngineAlive $engine) -and
+        (InVM { (Get-FileHash 'C:\Program Files\Echoline\echoline-engine.exe').Hash }) -eq (Get-FileHash "$rel\echoline-engine.exe").Hash)
+
     # --- 5. uninstall
+    $engine = StartEngine
     $r = RunInstaller 'C:\Program Files\Echoline\Uninstall.ps1' @('-KeepTestMode')
+    CheckVirtual 'after uninstall' $false
     Check 'Uninstall.ps1 -KeepTestMode' ($r.Rc -in 0, 3) (($r.Text -split "`n" | Where-Object { $_ -match 'Removed|uninstalled' }) -join ' | ')
     $after = InVM { [pscustomobject]@{ Svc = [bool](Get-Service EcholineSvc -ErrorAction SilentlyContinue); Dir = (Test-Path 'C:\Program Files\Echoline'); Cables = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'ROOT\VirtualAudioCable' }).Count; Tsg = ((bcdedit /enum '{current}' | Out-String) -match 'testsigning\s+Yes') } }
     Check 'uninstall removed the service, the folder and the cables; test mode kept' (-not $after.Svc -and -not $after.Dir -and $after.Cables -eq 0 -and $after.Tsg) "service $($after.Svc), folder $($after.Dir), cables $($after.Cables), testsigning $($after.Tsg)"
+    Check 'uninstall stopped the running engine' ($engine -ne 0 -and -not (EngineAlive $engine))
+    InVM { Remove-Item C:\vcable\engine-data -Recurse -Force -ErrorAction SilentlyContinue }
 }
 finally {
     Remove-PSSession $session -ErrorAction SilentlyContinue
