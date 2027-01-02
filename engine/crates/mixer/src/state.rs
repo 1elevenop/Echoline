@@ -156,11 +156,19 @@ impl State {
             }
             P::PitchRecall => {
                 let preset = [
-                    [0.0, 0.0, 0.0, 0.0], [-3.0, -3.0, -2.0, -1.0], [3.0, 2.0, 3.0, 4.0],
-                    [-7.0, -5.0, -5.0, -4.0], [7.0, 6.0, 4.0, 5.0], [-12.0, -8.0, -6.0, -4.0],
-                    [12.0, 8.0, 7.0, 6.0], [0.0, -5.0, 5.0, 7.0],
+                    [0.0, 0.0, 0.0, 0.0],
+                    [-3.0, -3.0, -2.0, -1.0],
+                    [3.0, 2.0, 3.0, 4.0],
+                    [-7.0, -5.0, -5.0, -4.0],
+                    [7.0, 6.0, 4.0, 5.0],
+                    [-12.0, -8.0, -6.0, -4.0],
+                    [12.0, 8.0, 7.0, 6.0],
+                    [0.0, -5.0, 5.0, 7.0],
                 ][value as usize];
-                for (p, v) in [P::PitchShift, P::PitchLow, P::PitchMid, P::PitchHigh].into_iter().zip(preset) {
+                for (p, v) in [P::PitchShift, P::PitchLow, P::PitchMid, P::PitchHigh]
+                    .into_iter()
+                    .zip(preset)
+                {
                     self.put(p.id(&[i]), v, &mut changed);
                 }
             }
@@ -363,9 +371,15 @@ impl State {
 
 /// The shortest decimal that reads back as the same f32 (0.1, not 0.10000000149).
 fn scene_field(name: &str) -> bool {
-    (name.starts_with("Strip[") || name.starts_with("Bus[") || name.starts_with("Fx.")
-          || name.starts_with("Option.LimType") || name.starts_with("Patch.composite[")
-        || matches!(name, "Option.InternalFx" | "Option.OutLimiter" | "Patch.PostFaderComposite"))
+    (name.starts_with("Strip[")
+        || name.starts_with("Bus[")
+        || name.starts_with("Fx.")
+        || name.starts_with("Option.LimType")
+        || name.starts_with("Patch.composite[")
+        || matches!(
+            name,
+            "Option.InternalFx" | "Option.OutLimiter" | "Patch.PostFaderComposite"
+        ))
         && !name.ends_with(".Monitor")
 }
 

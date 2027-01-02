@@ -107,7 +107,8 @@ fn run(e: &Engine, line: &str) -> Result<Value, String> {
                     controller.set_by_name(name, value as f32)
                 } else {
                     controller.set_remote(name, value as f32)
-                }.map_err(|e| e.to_string())?;
+                }
+                .map_err(|e| e.to_string())?;
             }
             e.shared().touch();
             e.sync_prerecord();

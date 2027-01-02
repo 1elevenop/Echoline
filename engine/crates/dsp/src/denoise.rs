@@ -57,7 +57,9 @@ impl Denoiser {
         self.mix.set(if bypass || self.amount == 0.0 { 0.0 } else { 1.0 });
     }
 
-    pub fn set_threshold(&mut self, threshold: f32) { self.threshold = threshold; }
+    pub fn set_threshold(&mut self, threshold: f32) {
+        self.threshold = threshold;
+    }
 
     pub fn latency_frames(&self) -> usize {
         if self.mix.is_off() { 0 } else { self.history.len() }
@@ -98,7 +100,9 @@ impl Denoiser {
             }
             self.cursor = (self.cursor + 1) % self.history.len();
             if wet > 0.0 {
-                for c in 0..2 { frame[c] += wet * (out[c] - frame[c]); }
+                for c in 0..2 {
+                    frame[c] += wet * (out[c] - frame[c]);
+                }
             }
         }
     }
@@ -144,7 +148,9 @@ mod tests {
         let energy = |x: &[Frame]| x.iter().map(|f| f[0] * f[0]).sum::<f32>();
         let before = energy(&frames[24000..]);
         frames[45000][0] = 0.4;
-        for block in frames.chunks_mut(113) { fx.process(block); }
+        for block in frames.chunks_mut(113) {
+            fx.process(block);
+        }
         assert!(energy(&frames[24000..44000]) < 0.16 * before);
         assert!(frames[45480][0] > 0.35);
     }

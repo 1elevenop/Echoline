@@ -339,7 +339,9 @@ impl Graph {
             }
             for (c, route) in patch.fx_outputs.iter_mut().enumerate() {
                 route.drive(&mut self.scratch[..n], |ch, off, gain| {
-                    let Some(dst) = self.asio_out[..out_count].get_mut(ch - 1) else { return };
+                    let Some(dst) = self.asio_out[..out_count].get_mut(ch - 1) else {
+                        return;
+                    };
                     let length = gain.map_or(n, |g| g.len());
                     for k in 0..length {
                         dst[off + k] += patch.outgoing[off + k][c] * gain.map_or(1.0, |g| g[k]);
@@ -501,13 +503,22 @@ mod tests {
         let samples = [0.25_f32, -0.125, 0.2, -0.3, 0.9];
         let n = 1213;
         let raw = samples.map(|x| x.to_le_bytes().repeat(n));
-        let inputs = raw.each_ref().map(|bytes| ChannelIn { sample: Sample::Float32, bytes });
+        let inputs = raw.each_ref().map(|bytes| ChannelIn {
+            sample: Sample::Float32,
+            bytes,
+        });
         let mut data = vec![vec![0u8; n * 4]; 5];
-        let mut outputs: Vec<_> = data.iter_mut().map(|bytes| ChannelOut { sample: Sample::Float32, bytes }).collect();
+        let mut outputs: Vec<_> = data
+            .iter_mut()
+            .map(|bytes| ChannelOut {
+                sample: Sample::Float32,
+                bytes,
+            })
+            .collect();
         no_alloc(|| g.process_channels(&inputs, &mut outputs, n, 0.025, 48000.0));
         for (buf, want) in data.iter().zip([0.2, -0.3, 0.25, -0.125, 0.0]) {
-            for word in buf[4 * 650..].chunks_exact(4) {
-                let got = f32::from_le_bytes(word.try_into().unwrap());
+            for word in buf[4 * 650..].as_chunks::<4>().0 {
+                let got = f32::from_le_bytes(*word);
                 assert!((got - want).abs() < 0.0001, "{got} vs {want}");
             }
         }

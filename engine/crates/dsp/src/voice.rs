@@ -51,9 +51,15 @@ impl Modulation {
         self.body.set(db_to_gain(12.0 * (value - 0.5)) - 1.0);
     }
 
-    pub fn set_chorus(&mut self, wet: f32) { self.chorus.set(wet); }
-    pub fn set_phaser(&mut self, wet: f32) { self.phase_mix.set(wet); }
-    pub fn set_speed(&mut self, hz: f32) { self.speed = hz; }
+    pub fn set_chorus(&mut self, wet: f32) {
+        self.chorus.set(wet);
+    }
+    pub fn set_phaser(&mut self, wet: f32) {
+        self.phase_mix.set(wet);
+    }
+    pub fn set_speed(&mut self, hz: f32) {
+        self.speed = hz;
+    }
 
     pub fn process(&mut self, frames: &mut [Frame]) {
         let size = self.delay.len();
@@ -112,8 +118,13 @@ impl Karaoke {
     pub fn new(rate: f32) -> Self {
         let pole = |hz: f32| 1.0 - (-TAU * hz / rate).exp();
         Self {
-            low: pole(140.0), high: pole(5400.0), envelope: pole(12.0),
-            bass: 0.0, presence: 0.0, center: 0.0, sides: 0.0,
+            low: pole(140.0),
+            high: pole(5400.0),
+            envelope: pole(12.0),
+            bass: 0.0,
+            presence: 0.0,
+            center: 0.0,
+            sides: 0.0,
             amount: std::array::from_fn(|_| Ramp::new(0.0, rate)),
         }
     }
@@ -182,7 +193,10 @@ mod tests {
             assert!(rms < 0.09, "{mode}: {rms}");
             assert!(frames.iter().all(|f| f[2..] == [0.25; 6]));
             frames.fill([0.0; 8]);
-            for f in &mut frames { f[0] = 0.3; f[1] = -0.3; }
+            for f in &mut frames {
+                f[0] = 0.3;
+                f[1] = -0.3;
+            }
             fx.process(&mut frames);
             assert!((frames[22000][0] - 0.3).abs() < 1e-6);
         }

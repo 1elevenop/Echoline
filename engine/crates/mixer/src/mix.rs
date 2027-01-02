@@ -12,17 +12,17 @@ use crate::params::{self, Id, P};
 use crate::patch::AsioPatch;
 use crate::state::State;
 use crate::{BUSES, HARDWARE_STRIPS, STRIPS};
+use echoline_dsp::denoise::Denoiser;
 use echoline_dsp::dynamics::{CompSettings, Compressor, Gate, GateSettings, Limiter, LimiterKind};
 use echoline_dsp::eq::{Band, Eq, FilterType, ToneControl};
 use echoline_dsp::gain::{ChannelDelay, Ramp, db_to_gain, fader_to_gain, knob_to_gain};
 use echoline_dsp::matrix::{self, BusMode, Matrix, MatrixStage};
 use echoline_dsp::multiband::{BandSettings, Multiband};
 use echoline_dsp::multitap::{DelaySettings, MultiTap, TapSettings};
-use echoline_dsp::reverb::Reverb;
-use echoline_dsp::voice::{Karaoke, Modulation};
-use echoline_dsp::spatial::Headphones;
 use echoline_dsp::pitch::Pitch;
-use echoline_dsp::denoise::Denoiser;
+use echoline_dsp::reverb::Reverb;
+use echoline_dsp::spatial::Headphones;
+use echoline_dsp::voice::{Karaoke, Modulation};
 use echoline_dsp::{CHANNELS, Frame};
 use rtrb::Consumer;
 use std::sync::Arc;
@@ -272,7 +272,10 @@ impl Mixer {
 
     /// The delay of the look-ahead limiters in use, from strip `strip` to bus `bus`.
     pub fn latency_frames(&self, strip: usize, bus: usize) -> usize {
-        let voice = self.strips[strip].voice.as_ref().map_or(0, |v| v.noise.latency_frames());
+        let voice = self.strips[strip]
+            .voice
+            .as_ref()
+            .map_or(0, |v| v.noise.latency_frames());
         voice + self.strips[strip].limiter.latency_frames() + self.buses[bus].limiter.latency_frames()
     }
 
@@ -621,10 +624,14 @@ impl Mixer {
                 }
             }
             P::StripSpatial => {
-                if let Some(voice) = &mut self.strips[i].voice { voice.enabled = on; }
+                if let Some(voice) = &mut self.strips[i].voice {
+                    voice.enabled = on;
+                }
             }
             P::StripHeight => {
-                if let Some(voice) = &mut self.strips[i].voice { voice.height = v; }
+                if let Some(voice) = &mut self.strips[i].voice {
+                    voice.height = v;
+                }
             }
             P::StripMode => self.strips[i].mode = v as usize,
             P::StripMc => self.strips[i].center_off = on,
@@ -812,7 +819,14 @@ impl Mixer {
         }
         if matches!(
             p,
-            P::StripMono | P::StripPanX | P::StripPanY | P::StripMode | P::StripMc | P::StripDepth | P::StripHeight | P::StripSpatial
+            P::StripMono
+                | P::StripPanX
+                | P::StripPanY
+                | P::StripMode
+                | P::StripMc
+                | P::StripDepth
+                | P::StripHeight
+                | P::StripSpatial
         ) {
             let s = &mut self.strips[i];
             let mut m = strip_mode(s.mode);
@@ -823,13 +837,18 @@ impl Mixer {
                 m = m.then(&matrix::mono());
             }
             if let Some(voice) = &mut s.voice {
-                voice.spatial.set(2.0 * s.pan.0, 2.0 * s.pan.1, 2.0 * voice.height, voice.enabled);
+                voice
+                    .spatial
+                    .set(2.0 * s.pan.0, 2.0 * s.pan.1, 2.0 * voice.height, voice.enabled);
                 if voice.enabled {
                     s.tools.set(m);
                     return;
                 }
             }
-            s.tools.set(m.then(&matrix::pan_surround(s.pan.0, if s.voice.is_some() { 0.0 } else { s.pan.1 })));
+            s.tools.set(m.then(&matrix::pan_surround(
+                s.pan.0,
+                if s.voice.is_some() { 0.0 } else { s.pan.1 },
+            )));
         }
     }
 

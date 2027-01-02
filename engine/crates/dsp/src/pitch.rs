@@ -54,7 +54,13 @@ impl Pitch {
         let db = (semitones.abs() * 2.0).min(10.0);
         for c in 0..2 {
             for (i, (freq, gain_db)) in [(hz, -db), (shifted, db)].into_iter().enumerate() {
-                let b = Band { on: semitones != 0.0, kind: FilterType::Peak, freq, gain_db, q: 3.0 };
+                let b = Band {
+                    on: semitones != 0.0,
+                    kind: FilterType::Peak,
+                    freq,
+                    gain_db,
+                    q: 3.0,
+                };
                 self.formants.set_band(c, 2 * band + i, b);
             }
         }
@@ -117,8 +123,13 @@ mod tests {
             let mut x = src.clone();
             fx.shift(shift);
             fx.enable(true);
-            for block in x.chunks_mut(47) { fx.process(block); }
-            let crossings = x[12000..].windows(2).filter(|f| f[0][0] <= 0.0 && f[1][0] > 0.0).count();
+            for block in x.chunks_mut(47) {
+                fx.process(block);
+            }
+            let crossings = x[12000..]
+                .windows(2)
+                .filter(|f| f[0][0] <= 0.0 && f[1][0] > 0.0)
+                .count();
             assert!((crossings as f32 / 0.75 - expected).abs() < 2.0);
             assert!(x.iter().all(|f| f[0] == f[1] && f[0].abs() < 0.26));
         }

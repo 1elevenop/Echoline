@@ -97,7 +97,9 @@ mod tests {
             frames[6000] = [0.5; 8];
             let mut mirror = frames.clone();
             left.process(&mut frames);
-            for block in mirror.chunks_mut(53) { right.process(block); }
+            for block in mirror.chunks_mut(53) {
+                right.process(block);
+            }
             assert_eq!(frames[6000][0], 0.5);
             assert_eq!(frames[6000][1], 0.0);
             let start = 6000 + (rate * 0.00065) as usize;

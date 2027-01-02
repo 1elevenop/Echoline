@@ -16,14 +16,14 @@ pub type Frame = [f32; CHANNELS];
 /// Length of a setting change, in seconds.
 pub const RAMP_SECONDS: f32 = 0.005;
 
+pub mod denoise;
 pub mod dynamics;
 pub mod eq;
 pub mod gain;
 pub mod matrix;
 pub mod multiband;
 pub mod multitap;
-pub mod reverb;
-pub mod voice;
-pub mod spatial;
 pub mod pitch;
-pub mod denoise;
+pub mod reverb;
+pub mod spatial;
+pub mod voice;
