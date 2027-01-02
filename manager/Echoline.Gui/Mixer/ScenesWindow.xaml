@@ -1,0 +1,36 @@
+<Window x:Class="Echoline.Gui.Mixer.ScenesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Echoline · Scenes" Width="700" Height="520" MinWidth="600" MinHeight="440"
+        Background="{DynamicResource Bg.App}" Foreground="{DynamicResource Text.Primary}"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <Grid x:Name="Controls" Margin="20">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" />
+            <ColumnDefinition Width="3*" />
+        </Grid.ColumnDefinitions>
+        <ListBox x:Name="Slots" SelectionChanged="SelectSlot" AutomationProperties.Name="Scenes" />
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Margin="20,0,0,0">
+            <StackPanel>
+                <TextBlock Text="Mix scenes" Style="{StaticResource T.H1}" />
+                <TextBlock Text="Name" Margin="0,12,0,4" />
+                <TextBox x:Name="SceneName" MaxLength="60" AutomationProperties.Name="Scene name" />
+                <TextBlock Text="Comment" Margin="0,10,0,4" />
+                <TextBox x:Name="Comment" MaxLength="500" Height="74" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="Comment" />
+                <TextBlock Text="Recall key while the mixer page is open" Margin="0,10,0,4" />
+                <ComboBox x:Name="Shortcut" AutomationProperties.Name="Recall key" />
+                <UniformGrid Columns="2" Margin="0,12,0,6">
+                    <Button Content="Store current mix" Click="Store_Click" />
+                    <Button Content="Recall" Click="Recall_Click" />
+                    <Button Content="Save details" Click="Edit_Click" />
+                    <Button Content="Clear slot" Click="Clear_Click" />
+                    <Button Content="Import" Click="Import_Click" />
+                    <Button Content="Export" Click="Export_Click" />
+                </UniformGrid>
+                <TextBlock TextWrapping="Wrap" Style="{StaticResource T.Muted}"
+                           Text="Recall changes channel levels, routing, effects and EQ. Devices, recorder and network settings stay local." />
+                <TextBlock x:Name="Result" TextWrapping="Wrap" Margin="0,10,0,0" />
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Window>

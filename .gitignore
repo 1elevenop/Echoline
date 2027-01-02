@@ -11,6 +11,7 @@ Release/
 *.log
 bin/
 obj/
+engine/target/
 
 # Never commit these
 *.dmp
