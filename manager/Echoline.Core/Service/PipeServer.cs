@@ -18,16 +18,19 @@ public sealed class PipeServer
     private readonly Func<string, string> _handle;
     private readonly TimeSpan _readTimeout;
     private readonly Action<string>? _log;
+    private readonly PipeSecurity? _security;
 
     /// <param name="handle">Request line in, response line out. Must not throw.</param>
     /// <param name="readTimeout">How long a client may take to send its request before it is dropped.</param>
     /// <param name="log">Called with one line per request (who asked, what, the result) and per error.</param>
-    public PipeServer(string pipeName, Func<string, string> handle, TimeSpan? readTimeout = null, Action<string>? log = null)
+    /// <param name="security">The pipe ACL. Null uses <see cref="BuildSecurity"/>, as the service does.</param>
+    public PipeServer(string pipeName, Func<string, string> handle, TimeSpan? readTimeout = null, Action<string>? log = null, PipeSecurity? security = null)
     {
         _pipeName = pipeName;
         _handle = handle;
         _readTimeout = readTimeout ?? TimeSpan.FromSeconds(10);
         _log = log;
+        _security = security;
     }
 
     /// <summary>
@@ -47,7 +50,7 @@ public sealed class PipeServer
     /// <summary>Serves until <paramref name="stop"/> is cancelled. Throws if another process already owns the pipe name.</summary>
     public async Task RunAsync(CancellationToken stop)
     {
-        var security = BuildSecurity();
+        var security = _security ?? BuildSecurity();
         // The first instance is created here, synchronously, so a name squatter is reported to the caller.
         var first = Create(security, firstInstance: true);
         var listeners = new List<Task>();
