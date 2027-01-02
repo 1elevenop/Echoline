@@ -2,7 +2,7 @@
 
 Use the numbered requirements in docs/ROADMAP-MIXER.md. Count each step once across branches.
 
-**Progress 2027-01-02:** 4 of 9 done, 5 open. Local engine/manager tests and both clippy targets pass on `72b96ad`; PR #14 holds the branch. Next local work: M15.5-6, M17, M18.3-5. The VM/DAW gates (M11.12, M12.5, M19) wait for elevated Hyper-V access to `VCable-Test`; host real-device engine tests need no Secure Boot change.
+**Progress 2027-01-02:** 4 of 9 done, 5 open. Local engine/manager tests (manager 201/201 non-elevated via a test-only pipe ACL helper) and both clippy targets pass; PR #14 holds the branch. Next local work: M15.5-6, M17, M18.3-5. The VM/DAW gates (M11.12, M12.5, M19) wait for elevated Hyper-V access to `VCable-Test`; host real-device engine tests need no Secure Boot change.
 
 - [ ] M11.12 and M12.5. Run engine and manager tests, check VCable-Test access, then verify endurance, signed install, upgrade and DAW operation in the approved environment. *(Needs elevated VM access + real ASIO/DAW hardware.)*
 - [x] M14.3–7. Bind detailed dynamics and limiter settings through Channel.AllParams in MixerModel.cs and ChannelPanel.xaml. Verify ranges, slot indices and engine readback in MixerTests.cs. Check bus matrices and virtual strip routing in mixer tests.

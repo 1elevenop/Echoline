@@ -11,10 +11,23 @@ public class PipeServerTests
 {
     private static string UniqueName() => "EcholineTest-" + Guid.NewGuid().ToString("N");
 
+    /// <summary>
+    /// The service's ACL plus the running user. Creating more than one instance of a pipe name needs
+    /// FILE_CREATE_PIPE_INSTANCE on the existing pipe; the real service runs as SYSTEM and has it,
+    /// but a non-elevated test process has only the Interactive read/write rights.
+    /// </summary>
+    internal static PipeSecurity TestSecurity()
+    {
+        var security = PipeServer.BuildSecurity();
+        using var me = WindowsIdentity.GetCurrent();
+        security.AddAccessRule(new PipeAccessRule(me.User!, PipeAccessRights.FullControl, AccessControlType.Allow));
+        return security;
+    }
+
     private static (Task Run, CancellationTokenSource Stop) Serve(string name, Func<string, string> handle, TimeSpan? readTimeout = null, List<string>? log = null)
     {
         var stop = new CancellationTokenSource();
-        var server = new PipeServer(name, handle, readTimeout, msg => { lock (log ?? []) log?.Add(msg); });
+        var server = new PipeServer(name, handle, readTimeout, msg => { lock (log ?? []) log?.Add(msg); }, TestSecurity());
         return (server.RunAsync(stop.Token), stop);
     }
 
@@ -62,7 +75,7 @@ public class PipeServerTests
         var (run, stop) = Serve(name, Echo);
         try
         {
-            var squatter = new PipeServer(name, Echo).RunAsync(CancellationToken.None);
+            var squatter = new PipeServer(name, Echo, security: TestSecurity()).RunAsync(CancellationToken.None);
             Assert.True(squatter.IsFaulted);
         }
         finally { stop.Cancel(); await run.WaitAsync(TimeSpan.FromSeconds(5)); }
