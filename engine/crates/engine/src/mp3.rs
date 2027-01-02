@@ -179,10 +179,10 @@ mod stub {
     use std::path::Path;
 
     pub fn snap_kbps(channels: usize, wanted: u32) -> u32 {
-        let list = if channels == 1 {
-            &[48, 56, 64, 80, 96, 112, 128][..]
+        let list: &[u32] = if channels == 1 {
+            &[48, 56, 64, 80, 96, 112, 128]
         } else {
-            &[96, 112, 128, 160, 192, 224, 256, 320][..]
+            &[96, 112, 128, 160, 192, 224, 256, 320]
         };
         *list.iter().min_by_key(|&&k| k.abs_diff(wanted)).unwrap()
     }

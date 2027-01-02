@@ -226,12 +226,12 @@ impl Graph {
         if let Some(v) = &mut self.virtual_io {
             v.begin(a1.len(), rate as u32);
         }
-        #[cfg(windows)]
-        let total = a1.len();
-        for (_index, part) in a1.chunks_mut(PIECE).enumerate() {
-            #[cfg(windows)]
-            let end_block = (_index + 1) * PIECE >= total;
+        let mut remaining = a1.len();
+        for part in a1.chunks_mut(PIECE) {
             let n = part.len();
+            remaining -= n;
+            #[cfg(windows)]
+            let end_block = remaining == 0;
             for (slot, x) in self.inputs.iter_mut().zip(&mut self.from) {
                 match &mut slot.now {
                     Some(link) => link.read(&mut x[..n], time),

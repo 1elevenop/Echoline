@@ -317,6 +317,11 @@ pub fn daw_step(shm: &ClientShm, in_buf: &mut [Frame], out_buf: &[Frame]) -> boo
     ok
 }
 
+#[cfg(windows)]
+pub mod ipc;
+pub const CLASS_PREFIX: u32 = 0x87ec1200;
+pub const SLOTS: usize = 12;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,7 +352,3 @@ mod tests {
         assert_eq!(shm.state.load(Acquire), slot_state::FREE);
     }
 }
-#[cfg(windows)]
-pub mod ipc;
-pub const CLASS_PREFIX: u32 = 0x87ec1200;
-pub const SLOTS: usize = 12;
