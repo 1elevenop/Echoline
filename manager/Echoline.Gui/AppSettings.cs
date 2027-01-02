@@ -12,6 +12,15 @@ public sealed class AppSettings
     public bool CloseToTray { get; set; } = true;
     /// <summary>Stops the moving signal pulses even when Windows animation effects are on.</summary>
     public bool ReduceMotion { get; set; }
+    /// <summary>The audio engine starts with the app.</summary>
+    public bool MixerOn { get; set; }
+    /// <summary>The Mixer page was opened before, so <see cref="MixerOn"/> is the user's own choice.</summary>
+    public bool MixerWasOpened { get; set; }
+    public bool PinMixer { get; set; }
+    public bool LockWindow { get; set; }
+    public int VolumeBus { get; set; } = -1;
+    /// <summary>A click on a fader moves it to the mouse at once.</summary>
+    public bool FadersJump { get; set; }
     /// <summary>Asks GitHub once a day whether a newer Echoline is out (Updater).</summary>
     public bool CheckForUpdates { get; set; } = true;
     /// <summary>When the last update check finished (UTC).</summary>

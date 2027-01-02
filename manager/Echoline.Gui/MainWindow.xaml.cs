@@ -3,27 +3,33 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Threading;
 using Echoline.Core;
+using Echoline.Core.Mixer;
 using Echoline.Gui.Controls;
+using Echoline.Gui.Mixer;
 
 namespace Echoline.Gui;
 
 /// <summary>
-/// Cables, Settings and About. Levels are polled 20 times a second; the list, states and counters
-/// every 2 seconds, and the apps on each cable every 2 seconds on a worker thread. Device changes
-/// run on a worker thread too (they can take seconds).
+/// Cables, Settings and About. Levels are polled 20 times a second; the counters and (on a worker
+/// thread) the apps on each cable every 2 seconds. The cable list is read again when Windows says a
+/// device changed, and every 10 seconds in case a message is missed. A hidden or minimized window
+/// polls nothing. Device changes run on a worker thread too (they can take seconds).
 /// </summary>
 public partial class MainWindow : Window
 {
     private readonly ObservableCollection<CableRow> _rows = [];
     private readonly DispatcherTimer _meterTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly DispatcherTimer _listTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    /// <summary>Runs once, shortly after the last of a burst of device messages.</summary>
+    private readonly DispatcherTimer _deviceTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     private readonly DispatcherTimer _spinTimer = new() { Interval = TimeSpan.FromMilliseconds(120) };
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private double _lastPoll, _lastSecond;
-    private bool _busy, _scanning, _loadingSettings;
-    private int _spin;
+    private bool _busy, _scanning, _loadingSettings, _polling;
+    private int _spin, _ticks;
 
     /// <summary>Set by the app when the user picks Exit in the tray, so closing really closes.</summary>
     public bool ReallyClose { get; set; }
@@ -38,6 +44,7 @@ public partial class MainWindow : Window
     public MainWindow(AppSettings settings)
     {
         Settings = settings;
+        Topmost = settings.PinMixer;
         InitializeComponent();
         CableList.ItemsSource = _rows;
         FitToScreen();
@@ -49,17 +56,81 @@ public partial class MainWindow : Window
         LoadSettingsUi();
 
         _meterTimer.Tick += (_, _) => PollMeters();
-        _listTimer.Tick += (_, _) => { if (!_busy) Reload(); ScanApps(); };
+        _listTimer.Tick += (_, _) =>
+        {
+            // A cable that just started may not answer yet: keep trying until its meters work.
+            if (!_busy && (++_ticks % 5 == 0 || _rows.Any(r => r.WaitsForMonitor))) Reload();
+            else foreach (var r in _rows) r.RefreshCounters();
+            ScanApps();
+        };
+        _deviceTimer.Tick += (_, _) => { _deviceTimer.Stop(); _mixerPage?.DevicesChanged(); if (_polling && !_busy) Reload(); };
         _spinTimer.Tick += (_, _) => StatusSpinner.Text = "[" + @"-\|/"[_spin++ % 4] + "]";
-        SourceInitialized += (_, _) => ThemeManager.ApplyTitleBar(this);
+        SourceInitialized += (_, _) =>
+        {
+            ThemeManager.ApplyTitleBar(this);
+            HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)?.AddHook(OnMessage);
+        };
         Loaded += (_, _) =>
         {
             PreviewBadge.Visibility = Preview ? Visibility.Visible : Visibility.Collapsed;
-            Reload();
+            // Without the engine's file (an older release folder) there is no mixer.
+            NavMixer.Visibility = Preview || EngineProcess.Exists ? Visibility.Visible : Visibility.Collapsed;
+            UpdatePolling();
+        };
+        IsVisibleChanged += (_, _) => UpdatePolling();
+        StateChanged += (_, _) => UpdatePolling();
+    }
+
+    /// <summary>Polls only while somebody can see the window; catches up at once when it is shown again.</summary>
+    private void UpdatePolling()
+    {
+        bool seen = IsLoaded && IsVisible && WindowState != WindowState.Minimized;
+        _mixerPage?.SetActive(seen && NavMixer.IsChecked == true);
+        if (seen == _polling) return;
+        _polling = seen;
+        if (seen)
+        {
+            _lastPoll = 0;
+            if (!_busy) Reload();
             ScanApps();
             _meterTimer.Start();
             _listTimer.Start();
-        };
+        }
+        else
+        {
+            _meterTimer.Stop();
+            _listTimer.Stop();
+        }
+    }
+
+    /// <summary>Windows sends WM_DEVICECHANGE / DBT_DEVNODES_CHANGED to every window when a device comes, goes or changes.</summary>
+    private IntPtr OnMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // Block only user-initiated move and resize. Windows can still reposition
+        // the app when a display goes away, and the tray can still restore it.
+        if (Settings.LockWindow && msg == 0x0112 && (wParam.ToInt32() & 0xfff0) is 0xf000 or 0xf010)
+        {
+            handled = true;
+            return IntPtr.Zero;
+        }
+        if (msg == 0x0319 && _mixer is { IsRunning: true } model && Settings.VolumeBus is >= 0 and < 8)
+        {
+            int command = (int)((lParam.ToInt64() >> 16) & 0xfff);
+            if (command is 8 or 9 or 10)
+            {
+                var channel = model.Buses[Settings.VolumeBus];
+                if (command == 8) channel.Mute.On = !channel.Mute.On;
+                else channel.Gain.Value = Math.Clamp(channel.Gain.Value + (command == 10 ? 1 : -1), -60, 12);
+                handled = true;
+                return new IntPtr(1);
+            }
+        }
+        if (msg == 0x0219 && wParam == 7)
+        {
+            _deviceTimer.Stop();
+            _deviceTimer.Start();
+        }
+        return IntPtr.Zero;
     }
 
     /// <summary>Starts at a size that fits the screen (1366x768 laptops included).</summary>
@@ -80,6 +151,7 @@ public partial class MainWindow : Window
         }
         _meterTimer.Stop();
         _listTimer.Stop();
+        _deviceTimer.Stop();
         foreach (var r in _rows) r.Dispose();
         base.OnClosing(e);
         if (!ReallyClose) Dispatcher.BeginInvoke(() => ((App)Application.Current).Quit());   // tray off: closing quits
@@ -91,7 +163,6 @@ public partial class MainWindow : Window
         double now = _clock.Elapsed.TotalSeconds;
         double dt = _lastPoll == 0 ? 0.05 : now - _lastPoll;
         _lastPoll = now;
-        if (!IsVisible) return;      // hidden in the tray: no polling work
         foreach (var r in _rows) r.PollLevels(dt);
         if (now - _lastSecond >= 1)
         {
@@ -169,7 +240,7 @@ public partial class MainWindow : Window
     /// <summary>Finds the apps on each cable's Input and Output, off the UI thread.</summary>
     private async void ScanApps()
     {
-        if (Preview || _scanning || !IsVisible) return;
+        if (Preview || _scanning || !_polling) return;
         _scanning = true;
         var targets = _rows.Where(r => r.IsRunning).Select(r => (Row: r, r.Name)).ToList();
         try
@@ -295,6 +366,9 @@ public partial class MainWindow : Window
     private void Nav_Checked(object sender, RoutedEventArgs e)
     {
         if (CablesPage == null) return;     // during InitializeComponent
+        if (NavMixer.IsChecked == true) OpenMixer();
+        MixerHost.Visibility = NavMixer.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        UpdatePolling();
         CablesPage.Visibility = NavCables.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = NavSettings.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = NavAbout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -303,9 +377,77 @@ public partial class MainWindow : Window
     /// <summary>Scrolls the cable list to its end; used by the screenshot tool.</summary>
     public void ScrollCablesToEnd() => CablesPage.ScrollToEnd();
 
-    /// <summary>Shows a page by name ("Cables", "Settings", "About"); used by the screenshot tool.</summary>
+    /// <summary>Shows a page by name ("Cables", "Mixer", "Settings", "About"); used by the screenshot tool.</summary>
     public void ShowPage(string page) =>
-        (page switch { "Settings" => NavSettings, "About" => NavAbout, _ => NavCables }).IsChecked = true;
+        (page switch { "Mixer" => NavMixer, "Settings" => NavSettings, "About" => NavAbout, _ => NavCables }).IsChecked = true;
+
+    // ---------------------------------------------------------------- mixer
+    private MixerModel? _mixer;
+    private MixerPage? _mixerPage;
+
+    private MixerModel Mixer()
+    {
+        if (_mixer != null) return _mixer;
+        void Post(Action a) => Dispatcher.BeginInvoke(a);
+        if (Preview)
+        {
+            var made = new PreviewEngine();
+            _appVolumes = made;
+            return _mixer = new MixerModel(made, made, () => { }, Post);
+        }
+        var client = new EngineClient();
+        _engine = client;
+        return _mixer = new MixerModel(client, new EngineLevels(), () => EngineProcess.Start(client), Post);
+    }
+    private EngineClient? _engine;
+    private IAppVolumes _appVolumes = new WindowsAppVolumes();
+
+    /// <summary>Starts the engine with the app if the mixer was on last time, also when the app starts in the tray.</summary>
+    public void StartMixerIfOn()
+    {
+        if (!Preview && Settings.MixerOn && EngineProcess.Exists) _ = Mixer().StartAsync();
+    }
+
+    private void OpenMixer()
+    {
+        if (_mixerPage != null) return;
+        var model = Mixer();
+        _mixerPage = new MixerPage(model, _appVolumes)
+        {
+            Cables = Preview ? null : new MixCables(Changes, CableManager.List, AudioSessions.FindEndpoints, _engine!),
+        };
+        _mixerPage.Status += (text, ok, working) => Status(text, ok, working);
+        _mixerPage.PowerChanged += SetMixerPower;
+        _mixerPage.OptionsRequested += () =>
+        {
+            var window = new MixerOptionsWindow(Settings, model, Preview) { Owner = this };
+            if (window.ShowDialog() != true) return;
+            Topmost = Settings.PinMixer;
+            SaveSettings();
+        };
+        MixerHost.Content = _mixerPage;
+        // The first visit turns the mixer on; after that the user's choice counts.
+        if (Preview || !Settings.MixerWasOpened) SetMixerPower(true);
+    }
+
+    private void SetMixerPower(bool on)
+    {
+        if (on) _ = Mixer().StartAsync();
+        else StopMixer();
+        if (Preview) return;
+        Settings.MixerOn = on;
+        Settings.MixerWasOpened = true;
+        SaveSettings();
+    }
+
+    /// <summary>Stops the engine and with it the sound.</summary>
+    public void StopMixer() => _mixer?.StopEngine(TimeSpan.FromSeconds(2));
+
+    /// <summary>Shows the details of a channel (0-7 inputs, 8-15 buses, -1 none); used by the screenshot tool.</summary>
+    public void ShowMixerChannel(int index) => _mixerPage?.Select(index < 0 ? null : _mixer!.Channels[index]);
+
+    /// <summary>Shows or hides the mixer's recorder and player panel; used by the screenshot tool.</summary>
+    public void ShowMixerRecorder(bool on) => _mixerPage?.ShowRecorder(on);
 
     // ---------------------------------------------------------------- settings
     private void LoadSettingsUi()
@@ -313,6 +455,8 @@ public partial class MainWindow : Window
         _loadingSettings = true;
         (Settings.Theme switch { "Light" => ThemeLight, "Midnight" => ThemeMidnight, _ => ThemeSystem }).IsChecked = true;
         ReduceMotionBox.IsChecked = Settings.ReduceMotion;
+        FadersJumpBox.IsChecked = Settings.FadersJump;
+        FadersJumpRow.Visibility = Preview || EngineProcess.Exists ? Visibility.Visible : Visibility.Collapsed;
         CloseToTrayBox.IsChecked = Settings.CloseToTray;
         CheckUpdatesBox.IsChecked = Settings.CheckForUpdates;
         SettingsPath.Text = "Saved in " + System.IO.Path.Combine(
@@ -333,7 +477,9 @@ public partial class MainWindow : Window
         Settings.ReduceMotion = ReduceMotionBox.IsChecked == true;
         Settings.CloseToTray = CloseToTrayBox.IsChecked == true;
         Settings.CheckForUpdates = CheckUpdatesBox.IsChecked == true;
+        Settings.FadersJump = FadersJumpBox.IsChecked == true;
         Motion.Set(Settings.ReduceMotion);
+        Controls.RangeControl.Jump = Settings.FadersJump;
         SaveSettings();
     }
 

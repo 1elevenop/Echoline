@@ -21,7 +21,7 @@
 //                                                 playing, then run a 10 s loopback)
 // Exit code: 0 = PASS, 1 = FAIL, 2 = could not run, 3 = --switch-default found no second device.
 //
-// Build (VS x64 tools prompt): cl /nologo /W4 /EHsc /O2 echoline_test.cpp ole32.lib setupapi.lib
+// Build (VS x64 tools prompt): cl /nologo /W4 /EHsc /O2 echoline_test.cpp
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -459,7 +459,7 @@ struct Packet { size_t firstIndex; UINT64 qpc100ns; };
 struct Capture
 {
     std::vector<uint64_t> frames;         // FrameKey of each captured frame
-    std::vector<BYTE> head;               // device-format bytes of the first frames, for Diagnose
+    std::vector<BYTE> head;               // device-format bytes of the first frames, for Diagnose (shared mode: all frames)
     std::vector<Packet> packets;
     unsigned discontinuities = 0;
     unsigned packetsSeen = 0;
@@ -485,7 +485,7 @@ struct Capture
                 else if (s.raw) p = data + (size_t)i * g_fmt.BlockAlign;
                 else for (unsigned k = 0; k < CH; k++) ((int16_t*)fb)[k] = FloatTo16(src[(size_t)i * CH + k]);   // shared: 16-bit cables only
                 frames.push_back(FrameKey(p));
-                if (head.size() < (size_t)8 * RATE * g_fmt.BlockAlign) head.insert(head.end(), p, p + g_fmt.BlockAlign);
+                if (!s.raw || head.size() < (size_t)8 * RATE * g_fmt.BlockAlign) head.insert(head.end(), p, p + g_fmt.BlockAlign);
             }
             CHECK_HR(s.capture->ReleaseBuffer(n), L"Capture ReleaseBuffer");
         }
@@ -1106,6 +1106,21 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     uint64_t e = k0;
     size_t i = i0;
     int shown = 0;
+    // Shared mode: how far the Windows mixer moved the samples, in 16-bit steps.
+    auto Got = [&](size_t at, unsigned k) { return (int)((const int16_t*)(cap.head.data() + at * g_fmt.BlockAlign))[k]; };
+    auto Off = [&](size_t at, uint64_t n) { int w = 0; for (unsigned k = 0; k < CH; k++) w = std::max(w, abs(Got(at, k) - (int)Sample16(n, k))); return w; };
+    int worst = 0, worstBefore = 0, worstAfter = 0;
+    bool fadeIn = true;     // the frames before k0 are the signal, only quieter
+    if (!rs.raw)
+    {
+        const size_t first = i0 >= k0 ? i0 - (size_t)k0 : 0;         // where signal frame 0 belongs
+        for (size_t j = idleEnd; j < first; j++) for (unsigned k = 0; k < CH; k++) worstBefore = std::max(worstBefore, abs(Got(j, k)));
+        for (size_t j = first; j < i0; j++) for (unsigned k = 0; k < CH; k++)
+        {
+            const int want = Sample16(k0 - (i0 - j), k), got = want < 0 ? -Got(j, k) : Got(j, k);
+            if (got < -1 || got > abs(want) + 1) fadeIn = false;
+        }
+    }
     while (i < c.size() && e < total)
     {
         if (c[i] == S(e)) { matched++; i++; e++; continue; }
@@ -1137,12 +1152,18 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
                 wprintf(L"  mismatch at signal frame %llu (received frame %zu is not that frame)\n", (unsigned long long)e, i);
                 shown++;
             }
+            if (!rs.raw) worst = std::max(worst, Off(i, e));
             corrupt++; i++; e++;
         }
     }
     uint64_t missingAtEnd = total > e ? total - e : 0;
     size_t tailNonZero = 0, tailStart = i, tailFirst = 0;
-    for (; i < c.size(); i++) if (c[i]) { if (!tailNonZero) tailFirst = i; tailNonZero++; }
+    for (; i < c.size(); i++) if (c[i])
+    {
+        if (!tailNonZero) tailFirst = i;
+        tailNonZero++;
+        if (!rs.raw) for (unsigned k = 0; k < CH; k++) worstAfter = std::max(worstAfter, abs(Got(i, k)));
+    }
     if (tailNonZero)
     {
         auto it = tailFirst + 3 < c.size() ? head.find(Win(c, tailFirst)) : head.end();
@@ -1170,15 +1191,23 @@ static int Run(int seconds, const std::wstring& renderMatch, const std::wstring&
     wprintf(L"Silence gaps inside signal    : %llu gaps, %llu frames\n", (unsigned long long)silentRuns, (unsigned long long)silentInside);
     wprintf(L"Missing at end                : %llu frames\n", (unsigned long long)missingAtEnd);
     wprintf(L"Silence after stop            : %s (%zu non-zero frames)\n", tailNonZero ? L"FAIL" : L"OK", tailNonZero);
+    if (!rs.raw) wprintf(L"Shared mode                   : largest error %d in the signal, %d before, %d after it (16-bit steps); first %llu frames %s\n",
+                         worst, worstBefore, worstAfter, (unsigned long long)k0, fadeIn ? L"faded in" : L"WRONG");
     wprintf(L"Capture discontinuity flags   : %u\n", cap.discontinuities);
     wprintf(L"Test app render starvation    : %u%s\n", starved, starved ? L"  (test itself was too slow - rerun)" : L"");
     if (latencyMs >= 0) wprintf(L"Latency (Input -> Output)     : %.1f ms  (Windows audio engine + driver)\n", latencyMs);
     else                wprintf(L"Latency (Input -> Output)     : not measured\n");
     cable.Print();
 
-    bool pass = idleNonZero == 0 && k0 == 0 && dropped == 0 && repeated == 0 && corrupt == 0 &&
-                silentInside == 0 && missingAtEnd == 0 && tailNonZero == 0 && starved == 0 && !cable.Fault();
-    wprintf(L"\nRESULT: %s\n", pass ? L"PASS - audio arrived bit-exact, no dropouts, silence when idle" : L"FAIL - see the counts above");
+    // The Windows mixer rounds samples (1 step) and fades a new stream in over 10 ms, so shared
+    // mode is never bit-exact. Lost or repeated frames and gaps still fail.
+    const bool exact = k0 == 0 && corrupt == 0 && tailNonZero == 0;
+    const bool mixed = !rs.raw && k0 <= RATE / 100 && fadeIn && worst <= 1 && worstBefore <= 1 && worstAfter <= 1;
+    bool pass = idleNonZero == 0 && (exact || mixed) && dropped == 0 && repeated == 0 &&
+                silentInside == 0 && missingAtEnd == 0 && starved == 0 && !cable.Fault();
+    wprintf(L"\nRESULT: %s\n", !pass ? L"FAIL - see the counts above" :
+            exact ? L"PASS - audio arrived bit-exact, no dropouts, silence when idle" :
+                    L"PASS - no dropouts; the Windows mixer changed samples by 1 step at most");
     return pass ? 0 : 1;
 }
 

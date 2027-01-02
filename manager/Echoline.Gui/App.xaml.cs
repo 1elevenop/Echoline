@@ -39,6 +39,7 @@ public partial class App : Application
         ThemeManager.Apply(settings.Theme);
         ThemeManager.WatchSystem();
         Motion.Set(settings.ReduceMotion);
+        Controls.RangeControl.Jump = settings.FadersJump;
 
         bool preview = e.Args.Contains("--preview", StringComparer.OrdinalIgnoreCase);
         // --via-service: make changes through the Echoline service even when elevated (tests).
@@ -79,6 +80,7 @@ public partial class App : Application
             _updater.Start();
         }
 
+        _window.StartMixerIfOn();
         if (!e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase)) ShowWindow();
     }
 
@@ -133,7 +135,7 @@ public partial class App : Application
         _window.Activate();
         // Activate alone can leave the window behind others when another app has focus.
         _window.Topmost = true;
-        _window.Topmost = false;
+        _window.Topmost = _window.Settings.PinMixer;
         _window.Focus();
     }
 
@@ -150,6 +152,8 @@ public partial class App : Application
     /// <summary>Removes the tray icon and ends the process (the window is already closed).</summary>
     public void Quit()
     {
+        // Exit means exit: no hidden program keeps the sound running.
+        _window?.StopMixer();
         if (_tray != null)
         {
             _tray.Visible = false;
@@ -175,20 +179,30 @@ public partial class App : Application
         w.Top = 0;
         w.ShowActivated = false;
         w.Show();
+        // Windows makes no window larger than the screen, and a window clips its content. A canvas
+        // does not, so the pictures have the wanted size on every machine.
+        var content = (FrameworkElement)w.Content;
+        var canvas = new System.Windows.Controls.Canvas();
+        w.Content = canvas;
+        canvas.Children.Add(content);
         await Task.Delay(2500);                    // meters and apps settle
         foreach (var theme in new[] { "Light", "Midnight" })
         {
             ThemeManager.Apply(theme);
-            foreach (var (width, height) in new[] { (1920, 1080), (1600, 900), (1366, 768) })
+            foreach (var (width, height) in new[] { (1920, 1080), (1366, 768), (960, 620) })
             {
                 w.Width = width;
                 w.Height = height;
-                foreach (var page in new[] { "Cables", "Settings", "About", "End" })
+                content.Width = width - 16;
+                content.Height = height - 39;
+                foreach (var page in new[] { "Cables", "Mixer", "Mixer-input", "Mixer-app", "Mixer-bus", "Mixer-recorder", "Settings", "About", "End" })
                 {
-                    w.ShowPage(page == "End" ? "Cables" : page);
+                    w.ShowPage(page == "End" ? "Cables" : page.Split('-')[0]);
                     if (page == "End") w.ScrollCablesToEnd();
+                    w.ShowMixerChannel(page switch { "Mixer-input" => 0, "Mixer-app" => 5, "Mixer-bus" => 9, _ => -1 });
+                    w.ShowMixerRecorder(page == "Mixer-recorder");
                     await Task.Delay(500);
-                    Save(w, Path.Combine(dir, $"{theme.ToLowerInvariant()}-{page.ToLowerInvariant()}-{width}x{height}.png"));
+                    Save(w, content, Path.Combine(dir, $"{theme.ToLowerInvariant()}-{page.ToLowerInvariant()}-{width}x{height}.png"));
                 }
                 w.ShowPage("Cables");
                 ((System.Windows.Controls.ScrollViewer)w.FindName("CablesPage")).ScrollToHome();
@@ -207,7 +221,7 @@ public partial class App : Application
                 d.ShowActivated = false;
                 d.Show();
                 await Task.Delay(400);
-                Save(d, Path.Combine(dir, $"{theme.ToLowerInvariant()}-dialog{i + 1}.png"));
+                Save(d, (FrameworkElement)d.Content, Path.Combine(dir, $"{theme.ToLowerInvariant()}-dialog{i + 1}.png"));
                 d.Close();
             }
         }
@@ -216,11 +230,13 @@ public partial class App : Application
         Shutdown();
     }
 
-    private static void Save(Window w, string file)
+    private static void Save(Window w, FrameworkElement root, string file)
     {
-        var root = (FrameworkElement)VisualTreeHelper.GetChild(w, 0);    // the window's whole client area
-        root.UpdateLayout();
+        w.UpdateLayout();
         var bmp = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        var back = new DrawingVisual();
+        using (var dc = back.RenderOpen()) dc.DrawRectangle(w.Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        bmp.Render(back);
         bmp.Render(root);
         var png = new PngBitmapEncoder();
         png.Frames.Add(BitmapFrame.Create(bmp));

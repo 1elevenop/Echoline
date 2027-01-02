@@ -1,0 +1,16 @@
+[package]
+name = "echoline-vban"
+description = "Echoline Mixer: VBAN network protocol codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+echoline-dsp.workspace = true
+
+[dev-dependencies]
+echoline-testkit.workspace = true
+
+[lints]
+workspace = true

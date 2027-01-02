@@ -1,0 +1,18 @@
+[package]
+name = "echoline-mixer"
+description = "Echoline Mixer: parameter table, saved settings and the 8 x 8 mix"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+echoline-dsp.workspace = true
+rtrb = "0.3"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[dev-dependencies]
+echoline-testkit.workspace = true
+
+[lints]
+workspace = true
